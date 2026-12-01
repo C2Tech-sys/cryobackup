@@ -62,17 +62,20 @@
 //	dump        ls, dump or dump -a tar        one zip streamed over the socket; nothing on disk (ADR 0008, 0028)
 //	stats       stats --json --mode <mode>     raw-data feeds usage_samples; debug is not offered
 //	unlock      unlock [--remove-all]          RemoveAll only with Quiesced; recorded as a run
-//	forget      -                              unavailable, names M5
-//	prune       -                              unavailable, names M5
-//	check       -                              unavailable, names M5
+//	forget      forget --json [--dry-run] ...  guarded: dry run, safety guard, real forget (retention.go); never --prune
+//	prune       prune [--max-unused ...]       no JSON: numbers by restic.ParsePruneText; recorded as a run
+//	check       check --json                   structure only; num_errors or broken packs make it failed; recorded
 //	purge_repo  rclone size, purge, lsjson     ADR 0019: deletes a retired device's whole prefix (below); no restic, no key
 //
 // Read-only calls turn a failed run into an *adminpath.Error: exit 10 repo_missing,
 // 12 wrong_password, 11 locked, network, tls and storage classes
 // storage_unreachable, anything else restic_failed with the path-free class, a
-// timeout timeout. Init and Unlock return results instead (a restic run that
-// reached an exit code is a result): the ResultMeta carries the exit code and the
-// restic.Map outcome, and exit 11 is "deferred", never an error.
+// timeout timeout. Init, Unlock, Forget, Prune and Check return results instead
+// (a restic run that reached an exit code is a result): the ResultMeta carries the
+// exit code and the restic.Map outcome, and exit 11 is "deferred", never an error.
+// A forget the safety guard refuses is a result with Outcome failed and
+// ErrorClass guard_refused, and nothing was removed. In drill mode the Worker
+// itself refuses forget, prune and check (drill.go refuses them on the socket).
 //
 // Init is idempotent (architecture DH17). If `restic init` fails, the worker runs
 // `cat config`: success means the repository exists and the key verifies, and the
@@ -224,9 +227,19 @@
 // not get the lease logs the skip locally, returns CycleReport.Skipped and writes no
 // row, so it can neither refresh last_finished_at nor overwrite the holder's "error"
 // status (fail loudly: a failing scheduler must not look alive because a standby ran).
-// Forget, prune and check that are due are counted and logged as "scheduled for M5"
-// (at most once an hour) and not run; the schedule columns are left untouched so M5
-// picks them up. A device whose usage refresh failed makes the job's status
+// Forget, prune and check that are due are counted (CycleReport.RetentionDue) and
+// NOT run by the pass: the retention step (RetentionStep, retention.go, ADR 0034)
+// runs them beside the pass, as the self-backup runs, because one prune can take
+// longer than the 30 minutes after which C07 calls the scheduler stopped. Loop
+// starts one retention step per tick when none is running in the process; it takes
+// the due devices of step 0 in id order, at most retentionDevicesPerStep of them
+// and none after retentionStepBudget, applies step 1 and a per-device lease of its
+// own holder (renewed while an operation runs), and runs, holding one restic slot:
+// forget --dry-run, the safety guard (refuses a removal above 50 percent, of every
+// snapshot, of a group's newest snapshot, or a newest snapshot from the future),
+// the real forget, prune and check when due, and a stale-lock unlock when a run may
+// have left a lock. Each operation is one runs row and its maintenance_schedule
+// columns. `maintain --once` does not run the retention step. A device whose usage refresh failed makes the job's status
 // "error" with the dominant path-free class: no data is an alarm, not a quiet pass.
 // The store has no methods for the scheduler's reads and the usage upsert, so
 // loop.go runs that SQL through store.Read and store.Write.

@@ -71,7 +71,10 @@ type Worker struct {
 
 	mu         sync.Mutex
 	retryAfter map[string]time.Time // step 1 reschedule, per device
-	lastM5Log  time.Time
+
+	// retentionRunning is set while a retention step (retention.go, ADR 0034)
+	// runs in this process: one at a time, beside the scheduler pass.
+	retentionRunning atomic.Bool
 
 	// The self-backup (selfbackup.go, ADR 0029).
 	// selfKeys supplies the repository password, the master key id and the
@@ -487,6 +490,18 @@ func (w *Worker) execSlot(ctx context.Context, t *target, cmd restic.Command, ti
 // summary maps to a parse failure and a check that counted damage to a
 // failure, as the exit-code table says (the self-backup uses it).
 func (w *Worker) execEv(ctx context.Context, t *target, cmd restic.Command, timeout, slotWait time.Duration, onStdout func(io.Reader) error, ev *restic.Evidence) (execResult, error) {
+	release, err := w.acquireSlot(ctx, slotWait)
+	if err != nil {
+		return execResult{}, err
+	}
+	defer release()
+	return w.execHeld(ctx, t, cmd, timeout, onStdout, ev)
+}
+
+// acquireSlot takes one concurrency slot (Config.MaxConcurrent) and returns the
+// function that gives it back. With slotWait > 0 a slot that does not come free
+// in time is adminpath.CodeBusy; otherwise it waits until ctx ends.
+func (w *Worker) acquireSlot(ctx context.Context, slotWait time.Duration) (func(), error) {
 	var busy <-chan time.Time
 	if slotWait > 0 {
 		tm := time.NewTimer(slotWait)
@@ -495,12 +510,17 @@ func (w *Worker) execEv(ctx context.Context, t *target, cmd restic.Command, time
 	}
 	select {
 	case w.sem <- struct{}{}:
-		defer func() { <-w.sem }()
+		return func() { <-w.sem }, nil
 	case <-busy:
-		return execResult{}, adminpath.NewError(adminpath.CodeBusy, "")
+		return nil, adminpath.NewError(adminpath.CodeBusy, "")
 	case <-ctx.Done():
-		return execResult{}, ctx.Err()
+		return nil, ctx.Err()
 	}
+}
+
+// execHeld is execEv for a caller that already holds a concurrency slot (the
+// retention step holds one for a device's whole sequence, retention.go).
+func (w *Worker) execHeld(ctx context.Context, t *target, cmd restic.Command, timeout time.Duration, onStdout func(io.Reader) error, ev *restic.Evidence) (execResult, error) {
 	environ, err := t.env.Environ(w.baseEnv())
 	if err != nil {
 		return execResult{}, adminpath.NewError(adminpath.CodeInternal, "")

@@ -165,7 +165,10 @@ func (s *Service) escrowPanel(ctx context.Context, p *auth.Principal, id string,
 	switch t.Custody {
 	case "customer_held":
 		pn.State, pn.Chip = escHeld, chip("CUSTOMER-HELD", "", ClassNeutral)
-		pn.Rows = []Fact{{Key: "Custody", Value: "Customer-held. CryoBackup never holds this key."}}
+		pn.Rows = []Fact{{Key: "Custody", Value: "Customer-held. CryoBackup never holds this key."},
+			// ADR 0034: retention runs only where the console holds the key; the state engine raises no
+			// forget-overdue for this device, so the panel says why instead.
+			{Key: "Retention", Value: "Not run by the console: without the key it cannot forget, prune or check this repository. Its growth is reported, not controlled."}}
 		pn.Why = "Nothing to verify: the console cannot open this repository, so it cannot check the key, and there is no technician restore."
 		return pn
 	case "escrowed":

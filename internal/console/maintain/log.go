@@ -21,6 +21,8 @@ const (
 	keyOutcome = "outcome"
 	keyCount   = "count"
 	keyElapsed = "elapsed_ms"
+	// keyGuard is the safety guard's refusal reason of a forget (retention.go).
+	keyGuard = "guard"
 	// keyStorageHost carries Config.StorageHost (logx.Host) on a run that
 	// could not reach the storage.
 	keyStorageHost = "storage_host"
@@ -34,6 +36,9 @@ func attrExit(code int) logx.Attr     { return logx.Int(keyExit, code) }
 func attrClass(c string) logx.Attr    { return logx.Class(c) }
 func attrOutcome(o string) logx.Attr  { return logx.Str(keyOutcome, o) }
 func attrCount(n int) logx.Attr       { return logx.Count(keyCount, n) }
+func attrGuard(r string) logx.Attr    { return logx.Str(keyGuard, r) }
+func attrSnapshots(n int) logx.Attr   { return logx.Count("snapshots", n) }
+func attrRemove(n int) logx.Attr      { return logx.Count("remove", n) }
 func attrElapsed(d time.Duration) logx.Attr {
 	return logx.Dur(keyElapsed, d)
 }

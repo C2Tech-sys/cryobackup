@@ -479,23 +479,6 @@ func TestUnlock(t *testing.T) {
 	})
 }
 
-func TestM5OperationsAreUnavailable(t *testing.T) {
-	e := newTenv(t, nil, nil)
-	for name, err := range map[string]error{
-		"forget": func() error { _, err := e.w.Forget(e.ctx, adminpath.ForgetRequest{}); return err }(),
-		"prune":  func() error { _, err := e.w.Prune(e.ctx, adminpath.PruneRequest{}); return err }(),
-		"check":  func() error { _, err := e.w.Check(e.ctx, adminpath.CheckRequest{}); return err }(),
-	} {
-		wantCode(t, err, adminpath.CodeUnavailable, "")
-		if !strings.Contains(err.Error(), "M5") {
-			t.Errorf("%s: message does not name M5: %v", name, err)
-		}
-	}
-	if len(e.repoCalls()) != 0 {
-		t.Fatal("an M5 stub ran restic")
-	}
-}
-
 // TestNoRawOutputRetained feeds the sentinel path of architecture §8.4 through
 // stderr and stdout and requires that no log line and no error carries it.
 func TestNoRawOutputRetained(t *testing.T) {

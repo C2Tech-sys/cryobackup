@@ -372,12 +372,15 @@ func (l *factLoader) deviceFacts(ctx context.Context, d Device, c Customer) stat
 		f.Escrow = ef
 	}
 
-	// maintenance (does not apply to customer-held keys)
-	custody := c.KeyCustody
-	if f.Escrow != nil && f.Escrow.Custody != "" {
-		custody = f.Escrow.Custody
-	}
-	if custody != "customer_held" {
+	// maintenance (does not apply to customer-held keys). The worker's retention runs only for the devices
+	// its step 0 lets through (maintain.candidates, ADR 0034): maintenance enabled, not retired or purging
+	// (retired returned above), the customer escrowed and not archived, the active escrow row not
+	// customer-held, the enrollment confirmed. A device it never maintains must not show a forget overdue,
+	// so MaintFacts is set for exactly those devices; the row itself is still required for any device that
+	// is not customer-held (a missing row is an inconsistent row, and loud).
+	heldByCustomer := c.KeyCustody == "customer_held" || (f.Escrow != nil && f.Escrow.Custody == "customer_held")
+	maintained := c.State != "archived" && d.EnrollConfirmedAt != nil && d.PurgeRequestedAt == nil
+	if !heldByCustomer {
 		m, err := one(l.tx, `SELECT `+maintCols+` FROM maintenance_schedule WHERE device_id = ?`, []any{d.ID}, scanMaint)
 		switch {
 		case errors.Is(err, ErrNotFound):
@@ -385,7 +388,7 @@ func (l *factLoader) deviceFacts(ctx context.Context, d Device, c Customer) stat
 		case err != nil:
 			return fail("maintenance", err)
 		}
-		if m.Enabled {
+		if m.Enabled && maintained {
 			mf := &state.MaintFacts{DeferredCount: m.DeferredCount,
 				ForgetCadence: time.Duration(pol.Maintenance.ForgetEveryDays) * 24 * time.Hour}
 			if mf.LastForget, err = l.maintRun(d.ID, "forget"); err != nil {

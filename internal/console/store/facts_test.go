@@ -248,6 +248,15 @@ func TestFactsPartialCountsAndVSS(t *testing.T) {
 func TestFactsEscrowMaintenanceAckAndVersions(t *testing.T) {
 	w := seed(t)
 	ctx := context.Background()
+	// ADR 0034: the worker maintains no device whose enrollment is unconfirmed, so its facts carry no
+	// maintenance picture (no forget overdue for a device with no repository content yet).
+	if f := facts(t, w, w.devA.ID); f.Maintenance != nil {
+		t.Fatalf("unconfirmed device has maintenance facts: %+v", f.Maintenance)
+	}
+	ok(t, w.s.Write(ctx, func(tx *Tx) error {
+		_, err := tx.Exec(`UPDATE devices SET enroll_confirmed_at = ? WHERE id = ?`, t0.UnixMilli(), w.devA.ID)
+		return err
+	}))
 	f := facts(t, w, w.devA.ID)
 	if f.Escrow == nil || f.Escrow.Custody != "escrowed" || f.Escrow.VerifiedAt != 0 || f.Escrow.CreatedAt != ms(t0) {
 		t.Fatalf("escrow = %+v", f.Escrow)
