@@ -237,8 +237,8 @@ func Run(args []string, stdout, stderr io.Writer, keys KeyUnwrapperFactory) int 
 
 	if *once {
 		rep, err := w.RunOnce(ctx)
-		fmt.Fprintf(stdout, "maintain: considered=%d sampled=%d preflight=%d deferred=%d unlocked=%d failed=%d m5_due=%d skipped=%t\n",
-			rep.Considered, rep.Sampled, rep.Preflight, rep.Deferred, rep.Unlocked, rep.Failed, rep.M5Due, rep.Skipped)
+		fmt.Fprintf(stdout, "maintain: considered=%d sampled=%d preflight=%d deferred=%d unlocked=%d failed=%d retention_due=%d skipped=%t\n",
+			rep.Considered, rep.Sampled, rep.Preflight, rep.Deferred, rep.Unlocked, rep.Failed, rep.RetentionDue, rep.Skipped)
 		sb, serr := w.SelfBackupStep(ctx)
 		fmt.Fprintf(stdout, "maintain: self-backup %s\n", selfBackupLine(sb))
 		selfFailed := serr != nil || sb.NoSlot || sb.BackupRan && !sb.BackupOK || sb.VerifyRan && !(sb.VerifyVerdict && sb.VerifyOK)

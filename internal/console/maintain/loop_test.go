@@ -2,6 +2,7 @@ package maintain
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,7 +32,7 @@ func TestRunOnceSamplesUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Considered != 1 || rep.Sampled != 1 || rep.Failed != 0 || rep.Skipped || rep.M5Due != 3 {
+	if rep.Considered != 1 || rep.Sampled != 1 || rep.Failed != 0 || rep.Skipped || rep.RetentionDue != 1 {
 		t.Fatalf("report = %+v", rep)
 	}
 	if n, b := usageRows(t, e, e.esc); n != 1 || b != 2111764 {
@@ -263,6 +264,9 @@ func TestLoopServesTheAdminPath(t *testing.T) {
 	e := newTenv(t, []fakeRule{
 		{Cmd: "cat", Stdout: "cat_config.json"},
 		{Cmd: "stats", Stdout: "stats_raw_data.json"},
+		{Cmd: "forget", Contains: "--dry-run", Stdout: "forget_dry_run.json"},
+		{Cmd: "forget", Stdout: "forget.json"},
+		{Cmd: "unlock"},
 	}, func(c *Config) { c.SocketPath = sock; c.TickEvery = time.Hour })
 	e.onlyDevice(e.esc)
 
@@ -288,8 +292,38 @@ func TestLoopServesTheAdminPath(t *testing.T) {
 	}
 	_, err = cl.CatConfig(ctx, dev(e.held))
 	wantCode(t, err, adminpath.CodeCustodyCustomerHeld, "")
-	_, err = cl.Forget(ctx, adminpath.ForgetRequest{DeviceRequest: dev(e.esc), KeepWithin: "30d", Rules: adminpath.KeepRules{KeepLast: 3}})
-	wantCode(t, err, adminpath.CodeUnavailable, "")
+	// P23-RET (ADR 0034): forget runs on the admin path. A dry run returns restic's groups and
+	// records nothing; a real forget is guarded, and the fixture's newest snapshot lies hours
+	// after the frozen clock, so the guard refuses it and the refusal travels as a result.
+	// The running loop's own usage refresh and retention step take the same per-device lease, so a
+	// call can meet busy (the RPC takes the lease too); it is retried for a few seconds.
+	var dry adminpath.ForgetResult
+	for i := 0; i < 100; i++ {
+		dry, err = cl.Forget(ctx, adminpath.ForgetRequest{DeviceRequest: dev(e.esc), KeepWithin: "30d", Rules: adminpath.KeepRules{KeepLast: 3}, DryRun: true})
+		if !errors.Is(err, &adminpath.Error{Code: adminpath.CodeBusy}) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil || len(dry.Groups) != 1 || len(dry.Groups[0].Remove) != 2 || dry.Outcome != restic.OutcomeSuccess {
+		t.Fatalf("dry-run forget over the socket = %+v, %v", dry.ResultMeta, err)
+	}
+	var real adminpath.ForgetResult
+	for i := 0; i < 100; i++ {
+		real, err = cl.Forget(ctx, adminpath.ForgetRequest{DeviceRequest: dev(e.esc), KeepWithin: "30d", Rules: adminpath.KeepRules{KeepLast: 3}})
+		if !errors.Is(err, &adminpath.Error{Code: adminpath.CodeBusy}) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil || real.Outcome != restic.OutcomeFailed || real.ErrorClass != restic.ClassGuardRefused {
+		t.Fatalf("guarded forget over the socket = %+v, %v", real.ResultMeta, err)
+	}
+	for _, c := range e.repoCalls() {
+		if len(c.Args) > 0 && c.Args[0] == "forget" && !argsHave(c, "--dry-run") {
+			t.Fatalf("a real forget ran after the guard refused: %v", c.Args)
+		}
+	}
 
 	// The loop's first pass ran as soon as it started.
 	deadline := time.Now().Add(10 * time.Second)

@@ -333,31 +333,83 @@ func (w *Worker) Stats(ctx context.Context, req adminpath.StatsRequest) (restic.
 	return stats, nil
 }
 
-// errM5 names the milestone that delivers the operations v0 does not run. The
-// admin-path Handler replaces Message with the fixed sentence of the code on the
-// wire; the sentence below is what in-process callers and the log see.
-const errM5 = "this operation is delivered in milestone M5 and is not available in worker v0"
-
-func m5Unavailable() error {
-	e := adminpath.NewError(adminpath.CodeUnavailable, "")
-	e.Message = errM5
-	return e
+// Forget implements adminpath.Backend (architecture §7.3 steps 3-4; ADR 0034).
+// DryRun runs `forget --dry-run` only and records nothing. Otherwise the call
+// is the scheduler's own guarded sequence (retention.go, forgetIn): the dry
+// run, the safety guard, and only then the real forget (never --prune), one
+// runs row of kind forget, trigger manual. A guard refusal is a result with
+// Outcome failed and ErrorClass guard_refused, and nothing is removed. Exit 11
+// is a result with Outcome deferred (adminpath doc, "Deferral is not an
+// error"); exit 3 is partial. A worker in drill mode refuses before anything
+// runs (drill.go also refuses on the socket). Like Prune and Check it goes
+// through openRPCSession: step 0 (store.MaintainableWhere) refuses a device that
+// is retired, purging, disabled, of an archived customer or unconfirmed with
+// adminpath.CodeNotApplicable before any restic call, and the per-device lease is
+// taken (adminpath.CodeBusy while another holder has it).
+func (w *Worker) Forget(ctx context.Context, req adminpath.ForgetRequest) (adminpath.ForgetResult, error) {
+	if w.inDrill() {
+		return adminpath.ForgetResult{}, w.drillRefused(adminpath.MethodForget)
+	}
+	s, ctx, err := w.openRPCSession(ctx, req.DeviceID)
+	if err != nil {
+		return adminpath.ForgetResult{}, err
+	}
+	defer s.close()
+	if req.DryRun {
+		return w.forgetDryIn(ctx, s, req)
+	}
+	res, o := w.forgetIn(ctx, s, req, triggerManual)
+	if o.err != nil {
+		return adminpath.ForgetResult{}, o.err
+	}
+	if o.mayLock && ctx.Err() == nil {
+		w.unlockIn(ctx, s, triggerManual)
+	}
+	return res, nil
 }
 
-// Forget implements adminpath.Backend. v0 returns "unavailable" naming M5
-// (architecture §7.3 steps 3-4).
-func (w *Worker) Forget(context.Context, adminpath.ForgetRequest) (adminpath.ForgetResult, error) {
-	return adminpath.ForgetResult{}, m5Unavailable()
+// Prune implements adminpath.Backend (architecture §7.3 step 5): `restic prune`,
+// no JSON, the summary numbers parsed (restic.ParsePruneText), exit 0 success.
+// A real prune is one runs row of kind prune, trigger manual; a dry run records
+// nothing. Refused in drill mode.
+func (w *Worker) Prune(ctx context.Context, req adminpath.PruneRequest) (adminpath.PruneResult, error) {
+	if w.inDrill() {
+		return adminpath.PruneResult{}, w.drillRefused(adminpath.MethodPrune)
+	}
+	s, ctx, err := w.openRPCSession(ctx, req.DeviceID)
+	if err != nil {
+		return adminpath.PruneResult{}, err
+	}
+	defer s.close()
+	res, o := w.pruneIn(ctx, s, req, triggerManual)
+	if o.err != nil {
+		return adminpath.PruneResult{}, o.err
+	}
+	if o.mayLock && ctx.Err() == nil {
+		w.unlockIn(ctx, s, triggerManual)
+	}
+	return res, nil
 }
 
-// Prune implements adminpath.Backend. v0 returns "unavailable" naming M5
-// (architecture §7.3 step 5).
-func (w *Worker) Prune(context.Context, adminpath.PruneRequest) (adminpath.PruneResult, error) {
-	return adminpath.PruneResult{}, m5Unavailable()
-}
-
-// Check implements adminpath.Backend. v0 returns "unavailable" naming M5
-// (architecture §7.3 step 6).
-func (w *Worker) Check(context.Context, adminpath.CheckRequest) (adminpath.CheckResult, error) {
-	return adminpath.CheckResult{}, m5Unavailable()
+// Check implements adminpath.Backend (architecture §7.3 step 6): `restic check
+// --json`; num_errors or broken packs make the result failed with the counts.
+// suggest_repair_index and suggest_prune are reported, never acted on. One runs
+// row of kind check, trigger manual. Refused in drill mode.
+func (w *Worker) Check(ctx context.Context, req adminpath.CheckRequest) (adminpath.CheckResult, error) {
+	if w.inDrill() {
+		return adminpath.CheckResult{}, w.drillRefused(adminpath.MethodCheck)
+	}
+	s, ctx, err := w.openRPCSession(ctx, req.DeviceID)
+	if err != nil {
+		return adminpath.CheckResult{}, err
+	}
+	defer s.close()
+	res, o := w.checkIn(ctx, s, req, triggerManual)
+	if o.err != nil {
+		return adminpath.CheckResult{}, o.err
+	}
+	if o.mayLock && ctx.Err() == nil {
+		w.unlockIn(ctx, s, triggerManual)
+	}
+	return res, nil
 }

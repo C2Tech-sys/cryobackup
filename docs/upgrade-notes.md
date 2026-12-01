@@ -12,6 +12,42 @@ create the -shm file next to it, and doctor says so when it cannot. On a databas
 schema version, the version the first start will migrate it to and the pending migrations, and
 reports the checks that need the new schema as NOT CHECKED.
 
+## Device retention now runs (ADR 0034)
+
+This build ends ruling C7 of ADR 0026: the maintenance worker now runs forget, prune and check on device repositories
+([ADR 0034](decisions/0034-device-retention-runs-before-the-pilot.md)). It replaces the 0.4.0 bullet "No forget, prune or check on
+device repositories during the pilot", below. No schema change and no new configuration key.
+
+- **The first steps after the upgrade run everything once.** Every eligible device has `next_*` empty, so its first retention
+  runs forget, prune and check. The worker takes three devices a step, one operation at a time, beside its normal pass (usage
+  sampling, escrow verify and the self-backup are not held up), so a fleet is worked through over several minutes to hours,
+  depending on repository sizes. A device's "forget overdue" clears when its forget succeeds.
+- **Eligible** means: an escrowed key, maintenance enabled, not retired or purging, customer not archived, enrollment confirmed.
+  Customer-held devices are not maintained; their escrow panel says so, and they can no longer show "forget overdue". The same
+  holds for a customer switched to customer-held whose devices still carry an escrowed key, and for an archived customer's devices.
+- **Run it on the lab device first.** Deploy before the pilot client has a device backing up, let the first step finish on the
+  lab device, and check its run history (forget, prune, check `success`) before enrolling the pilot client. Note the prune's
+  `elapsed_ms` in the worker log as the first L-PRUNE-1 measurement.
+- **Where to see results:** the device page's run history (kinds `forget`, `prune`, `check`, `unlock`, trigger `schedule`,
+  counts only); RETENTION FAILED (MAINT_FAILED) on a device whose operation failed or was refused; the worker log
+  (`journalctl -u cryo-maintain`): `device retention step finished` with counts, `restic run finished` per run, and
+  `forget refused by the safety guard`.
+- **A guard refusal** is a forget run `failed`, class `guard_refused`, with the reason in its counts (`remove_share`,
+  `removes_newest`, `removes_all`, `future_snapshot`); nothing was removed, prune is skipped, check still runs, and the worker
+  retries 12 hours later. The most likely one after the upgrade is `remove_share` on a device with a long, dense history: more
+  than half of its snapshots would go at once. What to do for each reason: [`docs/runbooks/device-retention.md`](runbooks/device-retention.md).
+- **Prune cadence and cost.** The default stays `maintenance.prune_every_days: 30`. On a Wasabi bucket (90-day minimum storage
+  duration) set it to 90 in the customer's policy, and re-check the provider's terms before quoting customers.
+- **`cryo-console maintain --once`** (and `self-backup run` / `verify`) does not run retention; only the running worker does. Its
+  summary line now ends `retention_due=<n> skipped=...` instead of `m5_due=<n> skipped=...`.
+- **Step counters and the admin-path methods.** The step's log line `device retention step finished` also carries `ineligible` (a
+  device retired, set purging, disabled or archived after the step read its candidates: nothing ran, not a failure) and `no_room`
+  (an operation deferred so that one restic slot stays free for browse, usage refresh, escrow verify and purge: not a failure, due
+  again in 15 to 60 minutes). The admin-path `forget`, `prune` and `check` refuse such a device with `not_applicable` and take the
+  device lease (`busy` while a scheduled operation or another call holds it).
+- **Rollback:** an older worker stops running retention. The rows written stay valid; devices then show "forget overdue" again
+  14 days after their last forget.
+
 ## 0.4.0: the pilot slice (ADRs 0026 to 0031)
 
 Release 0.4.0 puts restore in the console, the console's own backup, the escrow recheck and restore from a retired device

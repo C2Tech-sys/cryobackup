@@ -28,8 +28,6 @@ const (
 	// a per-device jitter of up to 45 more.
 	preflightMin  = 15 * time.Minute
 	preflightSpan = 45 * time.Minute
-	// m5LogEvery limits the "scheduled for M5" line to once an hour.
-	m5LogEvery = time.Hour
 	// usageRefreshPerPass and usageRefreshBudget bound step 8 of one pass: at most
 	// usageRefreshPerPass stats runs start, and none after usageRefreshBudget, so a
 	// large fleet or a slow storage endpoint cannot keep one pass running past the
@@ -65,9 +63,11 @@ type CycleReport struct {
 	Unlocked int
 	// Failed is the number of devices whose usage refresh failed.
 	Failed int
-	// M5Due is the number of forget, prune and check operations that are due and
-	// that this version does not run.
-	M5Due int
+	// RetentionDue is the number of devices this pass saw with a forget, prune or
+	// check due. The pass does not run them: the retention step does, beside the
+	// pass (retention.go, ADR 0034), because a prune can outlast the 30 minutes
+	// after which banner C07 calls a scheduler that has not finished stopped.
+	RetentionDue int
 	// EscrowVerified is the number of due escrowed keys this pass proved with
 	// cat config (the escrow verifier, ADR 0030, escrowverify.go).
 	EscrowVerified int
@@ -133,8 +133,25 @@ func (w *Worker) Loop(ctx context.Context) error {
 			}
 		}()
 	}
+	// Device retention (forget, prune, check: retention.go, ADR 0034) runs
+	// beside the pass for the same reason: one prune can take hours. One step at
+	// a time in this process, bounded per step (retentionDevicesPerStep,
+	// retentionStepBudget), holding at most one restic slot.
+	retention := func() {
+		if w.retentionRunning.Load() {
+			return
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := w.RetentionStep(ctx); err != nil && ctx.Err() == nil {
+				w.log.Error("device retention step failed")
+			}
+		}()
+	}
 	w.cycle(ctx) // one pass straight away: a restart must not wait a minute
 	selfBackup()
+	retention()
 loop:
 	for {
 		select {
@@ -143,6 +160,7 @@ loop:
 		case <-tick.C:
 			w.cycle(ctx)
 			selfBackup()
+			retention()
 		}
 	}
 	cancel()
@@ -162,10 +180,10 @@ func (w *Worker) cycle(ctx context.Context) {
 
 // RunOnce performs one scheduler pass (`cryo-console maintain --once`): it takes
 // the maintenance-scheduler lease, applies steps 0 to 2 of architecture §7.3 to
-// every device, performs step 8 (usage refresh) when due, notes the forget,
-// prune and check operations that are due but belong to M5, and records the
-// pass with store.RecordJobRun. A pass that finds the lease held elsewhere
-// returns a CycleReport with Skipped set and writes nothing to job_state (C07
+// every device, performs step 8 (usage refresh) when due, counts the devices
+// whose forget, prune or check is due (the retention step runs those, beside
+// the pass: RetentionStep), and records the pass with store.RecordJobRun. A
+// pass that finds the lease held elsewhere returns a CycleReport with Skipped set and writes nothing to job_state (C07
 // reads that row, so only the lease holder may write it); it is logged locally.
 // The returned error is non-nil only when the scheduler could not run at all
 // (lease or database failure).
@@ -239,9 +257,6 @@ func (w *Worker) RunOnce(ctx context.Context) (CycleReport, error) {
 	if rep.Failed > 0 {
 		rep.ErrorClass = classes.Dominant()
 	}
-	if rep.M5Due > 0 {
-		w.logM5(rep.M5Due)
-	}
 	status, class := "ok", ""
 	if rep.Failed > 0 {
 		status, class = "error", string(rep.ErrorClass)
@@ -294,19 +309,6 @@ func (w *Worker) leaseTTL() time.Duration {
 	return ttl
 }
 
-func (w *Worker) logM5(n int) {
-	w.mu.Lock()
-	now := w.clock()
-	due := now.Sub(w.lastM5Log) >= m5LogEvery
-	if due {
-		w.lastM5Log = now
-	}
-	w.mu.Unlock()
-	if due {
-		w.log.Info("forget, prune and check are scheduled for milestone five and not run by this version", attrCount(n))
-	}
-}
-
 // recordJob stores the pass in job_state (architecture §7.5: maintenance health
 // is job_state rows, which feed C07).
 func (w *Worker) recordJob(ctx context.Context, status, class string, start time.Time) {
@@ -332,22 +334,21 @@ type candidate struct {
 	lastUsageSample sql.NullInt64
 }
 
-// candidates is architecture §7.3 step 0 (applicability): devices with
-// maintenance_schedule.enabled = 1, not retired, whose customer holds escrowed
-// keys (customer-held custody has no server-side maintenance, DH22), and whose
-// enrollment was confirmed (an unconfirmed device has no repository content).
-// The store has no method for this read, so it is a query through store.Read.
+// candidates is architecture §7.3 step 0 (applicability): the devices that
+// satisfy store.MaintainableWhere, the one definition of "maintainable" (see
+// store/maintainable.go for the conditions). The same predicate guards every
+// retention entry point (openSession, Store.DeviceMaintainable) and feeds the
+// state engine's facts (store.factLoader, MaintFacts), so a device this query
+// leaves out is also refused by the RPC and never shows a forget overdue. The
+// store has no method for this read, so it is a query through store.Read.
 func (w *Worker) candidates(ctx context.Context) ([]candidate, error) {
 	var out []candidate
 	err := w.st.Read(ctx, func(tx *store.Tx) error {
 		rows, err := tx.Query(`
 			SELECT d.id, m.next_forget_after, m.next_prune_after, m.next_check_after, m.deferred_count,
 			       (SELECT MAX(u.sampled_at) FROM usage_samples u WHERE u.device_id = d.id)
-			FROM maintenance_schedule m
-			JOIN devices d   ON d.id = m.device_id
-			JOIN customers c ON c.id = d.customer_id
-			WHERE m.enabled = 1 AND d.retired_at IS NULL AND d.enroll_confirmed_at IS NOT NULL
-			  AND c.key_custody = 'escrowed' AND c.state <> 'archived'
+			FROM ` + store.MaintainableFrom + `
+			WHERE ` + store.MaintainableWhere + `
 			ORDER BY d.id`)
 		if err != nil {
 			return err
@@ -365,17 +366,16 @@ func (w *Worker) candidates(ctx context.Context) ([]candidate, error) {
 	return out, err
 }
 
-// step applies steps 1, 2 and 8 to one candidate and counts the M5 operations
-// that are due. allowUsage is false once the pass's usage bound is reached: a
-// due refresh is then deferred to a later pass. It reports whether it started a
+// step applies steps 1, 2 and 8 to one candidate and counts it in RetentionDue
+// when a forget, prune or check is due (the retention step runs those).
+// allowUsage is false once the pass's usage bound is reached: a due refresh is
+// then deferred to a later pass. It reports whether it started a
 // usage refresh (a stats run), which is what the bound counts.
 func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classes restic.ErrorCounts, allowUsage bool) bool {
 	now := w.clock()
 	rep.Considered++
-	for _, n := range []sql.NullInt64{c.nextForget, c.nextPrune, c.nextCheck} {
-		if !n.Valid || n.Int64 <= now.UnixMilli() {
-			rep.M5Due++
-		}
+	if c.due(now).any() {
+		rep.RetentionDue++
 	}
 	usageDue := !c.lastUsageSample.Valid || now.Sub(time.UnixMilli(c.lastUsageSample.Int64)) >= w.cfg.UsageInterval
 	if !usageDue {
@@ -515,12 +515,20 @@ func jitter(deviceID string, now time.Time, span time.Duration) time.Duration {
 
 // leaseDevice takes the per-device lease on maintenance_schedule.
 func (w *Worker) leaseDevice(ctx context.Context, deviceID string, now time.Time) (bool, error) {
+	return w.leaseDeviceAs(ctx, deviceID, w.holder, now)
+}
+
+// leaseDeviceAs takes the per-device lease for holder until now + leaseTTL. The
+// retention step leases under a holder of its own (retentionHolder), so the
+// pass's usage refresh, which leases as w.holder, cannot take or release a
+// device whose retention is running in the same process.
+func (w *Worker) leaseDeviceAs(ctx context.Context, deviceID, holder string, now time.Time) (bool, error) {
 	var got bool
 	until := now.Add(w.leaseTTL()).UnixMilli()
 	err := w.st.Write(ctx, func(tx *store.Tx) error {
 		res, err := tx.Exec(`UPDATE maintenance_schedule SET lease_holder = ?, lease_until = ?, updated_at = ?
 			WHERE device_id = ? AND (lease_holder IS NULL OR lease_until <= ? OR lease_holder = ?)`,
-			w.holder, until, tx.Now().UnixMilli(), deviceID, now.UnixMilli(), w.holder)
+			holder, until, tx.Now().UnixMilli(), deviceID, now.UnixMilli(), holder)
 		if err != nil {
 			return err
 		}
@@ -532,11 +540,15 @@ func (w *Worker) leaseDevice(ctx context.Context, deviceID string, now time.Time
 }
 
 func (w *Worker) releaseDevice(ctx context.Context, deviceID string) {
+	w.releaseDeviceAs(ctx, deviceID, w.holder)
+}
+
+func (w *Worker) releaseDeviceAs(ctx context.Context, deviceID, holder string) {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 	defer cancel()
 	_ = w.st.Write(rctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE maintenance_schedule SET lease_holder = NULL, lease_until = NULL, updated_at = ?
-			WHERE device_id = ? AND lease_holder = ?`, tx.Now().UnixMilli(), deviceID, w.holder)
+			WHERE device_id = ? AND lease_holder = ?`, tx.Now().UnixMilli(), deviceID, holder)
 		return err
 	})
 }

@@ -52,6 +52,14 @@ type Timeouts struct {
 	Stats time.Duration
 	// Unlock bounds one unlock (default 55s).
 	Unlock time.Duration
+	// Forget bounds one forget run, the dry run and the real run each (default
+	// 9m50s, under the client's 10m).
+	Forget time.Duration
+	// Prune bounds one prune (default 5h55m, under the client's 6h). prune
+	// resumes where it stopped after an interruption (engine §1.11).
+	Prune time.Duration
+	// Check bounds one structure check (default 5h55m, under the client's 6h).
+	Check time.Duration
 }
 
 func (t Timeouts) withDefaults() Timeouts {
@@ -69,6 +77,9 @@ func (t Timeouts) withDefaults() Timeouts {
 	d(&t.Dump, 11*time.Hour+55*time.Minute)
 	d(&t.Stats, 110*time.Second)
 	d(&t.Unlock, 55*time.Second)
+	d(&t.Forget, 9*time.Minute+50*time.Second)
+	d(&t.Prune, 5*time.Hour+55*time.Minute)
+	d(&t.Check, 5*time.Hour+55*time.Minute)
 	return t
 }
 
