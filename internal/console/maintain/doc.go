@@ -227,6 +227,14 @@
 // not get the lease logs the skip locally, returns CycleReport.Skipped and writes no
 // row, so it can neither refresh last_finished_at nor overwrite the holder's "error"
 // status (fail loudly: a failing scheduler must not look alive because a standby ran).
+// Step 0 is one predicate (store.MaintainableWhere): the candidate query, the
+// session every forget, prune and check opens (scheduler and admin-path RPC; a
+// device that fails it is refused with adminpath not_applicable before any restic
+// call) and the state engine's facts all use it. The RPC also takes the
+// per-device lease (busy when held). The scheduled step re-reads it after its
+// lease and before each destructive operation, and starts an operation only while
+// a restic slot would stay free for other work.
+//
 // Forget, prune and check that are due are counted (CycleReport.RetentionDue) and
 // NOT run by the pass: the retention step (RetentionStep, retention.go, ADR 0034)
 // runs them beside the pass, as the self-backup runs, because one prune can take

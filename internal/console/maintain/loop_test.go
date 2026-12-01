@@ -2,6 +2,7 @@ package maintain
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -294,11 +295,27 @@ func TestLoopServesTheAdminPath(t *testing.T) {
 	// P23-RET (ADR 0034): forget runs on the admin path. A dry run returns restic's groups and
 	// records nothing; a real forget is guarded, and the fixture's newest snapshot lies hours
 	// after the frozen clock, so the guard refuses it and the refusal travels as a result.
-	dry, err := cl.Forget(ctx, adminpath.ForgetRequest{DeviceRequest: dev(e.esc), KeepWithin: "30d", Rules: adminpath.KeepRules{KeepLast: 3}, DryRun: true})
+	// The running loop's own usage refresh and retention step take the same per-device lease, so a
+	// call can meet busy (the RPC takes the lease too); it is retried for a few seconds.
+	var dry adminpath.ForgetResult
+	for i := 0; i < 100; i++ {
+		dry, err = cl.Forget(ctx, adminpath.ForgetRequest{DeviceRequest: dev(e.esc), KeepWithin: "30d", Rules: adminpath.KeepRules{KeepLast: 3}, DryRun: true})
+		if !errors.Is(err, &adminpath.Error{Code: adminpath.CodeBusy}) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err != nil || len(dry.Groups) != 1 || len(dry.Groups[0].Remove) != 2 || dry.Outcome != restic.OutcomeSuccess {
 		t.Fatalf("dry-run forget over the socket = %+v, %v", dry.ResultMeta, err)
 	}
-	real, err := cl.Forget(ctx, adminpath.ForgetRequest{DeviceRequest: dev(e.esc), KeepWithin: "30d", Rules: adminpath.KeepRules{KeepLast: 3}})
+	var real adminpath.ForgetResult
+	for i := 0; i < 100; i++ {
+		real, err = cl.Forget(ctx, adminpath.ForgetRequest{DeviceRequest: dev(e.esc), KeepWithin: "30d", Rules: adminpath.KeepRules{KeepLast: 3}})
+		if !errors.Is(err, &adminpath.Error{Code: adminpath.CodeBusy}) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err != nil || real.Outcome != restic.OutcomeFailed || real.ErrorClass != restic.ClassGuardRefused {
 		t.Fatalf("guarded forget over the socket = %+v, %v", real.ResultMeta, err)
 	}

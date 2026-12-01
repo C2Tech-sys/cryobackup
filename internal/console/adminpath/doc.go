@@ -96,6 +96,7 @@
 //	invalid_request        400  Validate failed, body not JSON, too large (413), wrong verb (405) or media type (415)
 //	not_found              404  no such device, snapshot or route
 //	custody_customer_held  409  customer-held key: browse, restore, escrow and maintenance refused (architecture DH22)
+//	not_applicable         409  forget, prune and check refused: device retired, purging, disabled, archived or not enrolled (ADR 0034)
 //	repo_missing           404  the device repository does not exist (restic exit 10)
 //	wrong_password         401  the key did not unlock the repository (restic exit 12)
 //	locked                 423  the repository is locked and the call reports that as an error
@@ -103,7 +104,7 @@
 //	restic_failed          502  restic failed; Error.Class says how
 //	timeout                504  the operation exceeded its deadline inside the worker
 //	unavailable            503  the worker is shutting down or not ready
-//	busy                   503  dump only: every stream slot is in use; refused at once, never queued
+//	busy                   503  dump: every stream slot is in use; forget, prune, check: the device lease is held; refused at once, never queued
 //	internal               500  a bug or an unclassified failure; also any panic
 //
 // HTTPStatus maps a code to its status for the console to pass through. Client

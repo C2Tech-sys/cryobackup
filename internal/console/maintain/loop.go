@@ -334,28 +334,21 @@ type candidate struct {
 	lastUsageSample sql.NullInt64
 }
 
-// candidates is architecture §7.3 step 0 (applicability): devices with
-// maintenance_schedule.enabled = 1, not retired (ADR 0016, ADR 0030: a retired
-// device's archive stays restorable, so it is never forgotten or pruned) and
-// not purging, whose customer holds escrowed keys and is not archived,
-// whose active escrow row is not customer-held (customer-held custody has
-// no server-side maintenance, DH22; prepare refuses both), and whose enrollment
-// was confirmed (an unconfirmed device has no repository content). The state
-// engine's facts apply the same predicate (store.factLoader, MaintFacts), so a
-// device this query leaves out never shows a forget overdue. The store has no
-// method for this read, so it is a query through store.Read.
+// candidates is architecture §7.3 step 0 (applicability): the devices that
+// satisfy store.MaintainableWhere, the one definition of "maintainable" (see
+// store/maintainable.go for the conditions). The same predicate guards every
+// retention entry point (openSession, Store.DeviceMaintainable) and feeds the
+// state engine's facts (store.factLoader, MaintFacts), so a device this query
+// leaves out is also refused by the RPC and never shows a forget overdue. The
+// store has no method for this read, so it is a query through store.Read.
 func (w *Worker) candidates(ctx context.Context) ([]candidate, error) {
 	var out []candidate
 	err := w.st.Read(ctx, func(tx *store.Tx) error {
 		rows, err := tx.Query(`
 			SELECT d.id, m.next_forget_after, m.next_prune_after, m.next_check_after, m.deferred_count,
 			       (SELECT MAX(u.sampled_at) FROM usage_samples u WHERE u.device_id = d.id)
-			FROM maintenance_schedule m
-			JOIN devices d   ON d.id = m.device_id
-			JOIN customers c ON c.id = d.customer_id
-			WHERE m.enabled = 1 AND d.retired_at IS NULL AND d.purge_requested_at IS NULL AND d.enroll_confirmed_at IS NOT NULL
-			  AND c.key_custody = 'escrowed' AND c.state <> 'archived'
-			  AND NOT EXISTS (SELECT 1 FROM repo_key_escrow k WHERE k.device_id = d.id AND k.retired_at IS NULL AND k.custody = 'customer_held')
+			FROM ` + store.MaintainableFrom + `
+			WHERE ` + store.MaintainableWhere + `
 			ORDER BY d.id`)
 		if err != nil {
 			return err

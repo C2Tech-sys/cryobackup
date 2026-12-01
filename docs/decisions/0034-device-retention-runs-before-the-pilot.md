@@ -52,7 +52,11 @@ restic slot for the device's whole sequence:
   shutdown or a lost lease is `interrupted` and stays due.
 - **The admin-path methods** `forget`, `prune` and `check` now run (trigger `manual`). `forget` without `dry_run` is the same
   guarded sequence: the console cannot remove snapshots past the guard. Exit 11 is a result with outcome `deferred`, as the
-  adminpath contract says ("Deferral is not an error"). No console page calls them yet (Decision 7).
+  adminpath contract says ("Deferral is not an error"). No console page calls them yet (Decision 7). The methods go through the
+  same session as the scheduler: step 0 (`store.MaintainableWhere`, read fresh) refuses a retired, purging, schedule-disabled,
+  archived-customer or unconfirmed device with the adminpath error `not_applicable` (409) before any restic call, and each call
+  takes the per-device lease under a holder of its own (renewed while it runs; `busy` when another holder has it, so an RPC never
+  runs beside a scheduled prune of the same device).
 - **A drill console never runs any of this.** `DrillLoop` starts no scheduler, the drill backend refuses the four methods on the
   socket, and the Worker refuses forget, prune and check in process and skips the retention step in drill mode.
 
@@ -108,9 +112,19 @@ starts one per tick when none runs in the process.
   step after the upgrade finds every device due (`next_*` NULL); three devices a step keeps each step short enough to notice a
   shutdown or a lost lease between devices, and the next step starts on the next tick. Devices are taken in id order, which is
   enrollment order (ids are ULIDs).
-- **One slot.** The step holds one restic slot (`CRYO_MAINTAIN_MAX_STREAMS` default 2, `MaxConcurrent` 4): downloads, the
-  self-backup and the step together never hold every slot (the rule of `Config.MaxStreams`). The step waits at most 30 seconds
-  for a slot per device; none free is a retry 15 to 60 minutes later, not a failure.
+- **One slot, and one left over.** The step holds one restic slot (`CRYO_MAINTAIN_MAX_STREAMS` default 2, `MaxConcurrent` 4). It
+  starts an operation (forget, prune or check) only if, with its own slot held, at least one slot is still free for browse, usage
+  refresh, escrow verify and purge; otherwise it defers that operation and the rest of the device's sequence (not a failure, no
+  runs row, due again 15 to 60 minutes later, counted as `no_room` in the step's log line). Two downloads plus the self-backup
+  plus the step's own slot are all four at the defaults, so a multi-hour prune cannot start then. The check is made when each
+  operation starts: a self-backup that starts during a prune takes the last slot by its own rule (`selfSlotRoom`), so the
+  guarantee is "never start into a full table", not "never full". The step waits at most 30 seconds for a slot per device; none
+  free is a retry 15 to 60 minutes later, not a failure.
+- **Eligibility is read again.** `candidates` is read once at the start of a step, which can last an hour. After the device lease
+  is taken the session re-reads step 0, and it is read again immediately before the real forget, before the prune and before the
+  check: a device retired (or set purging, disabled, archived, customer-held) meanwhile gets nothing more and nothing is
+  recorded as a failure (`ineligible` in the step's log line). A forget refused between its dry run and its real run closes its
+  run row as `interrupted`.
 - **Leases.** The step takes the per-device lease under a holder of its own, so the pass's usage refresh in the same process cannot
   take or release a device whose prune runs, and renews it every third of its TTL while an operation runs. If another holder takes
   it, the operation is stopped. Every operation is bounded by its own timeout (forget 9 min 50 s each run, prune and check

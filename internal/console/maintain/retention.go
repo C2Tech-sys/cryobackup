@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
@@ -214,12 +215,19 @@ func (o opResult) success() bool  { return o.ran && o.outcome == restic.OutcomeS
 type session struct {
 	t       *target
 	release func()
+	// onClose runs after the slot is given back (the RPC's device lease).
+	onClose []func()
 }
 
-// openSession prepares the device (custody, password) and takes one slot,
-// waiting at most slotWait for it when slotWait > 0 (adminpath.CodeBusy then).
+// openSession prepares the device (custody, step 0 eligibility, password) and
+// takes one slot, waiting at most slotWait for it when slotWait > 0
+// (adminpath.CodeBusy then). It is the ONE way into forget, prune and check,
+// for the scheduler and the admin-path RPC alike: a retired, purging, disabled,
+// archived-customer or unconfirmed device is refused here with
+// adminpath.CodeNotApplicable before any restic call
+// (store.MaintainableWhere, read fresh).
 func (w *Worker) openSession(ctx context.Context, deviceID string, slotWait time.Duration) (*session, error) {
-	t, err := w.prepare(ctx, deviceID)
+	t, err := w.prepareFor(ctx, deviceID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +242,64 @@ func (w *Worker) openSession(ctx context.Context, deviceID string, slotWait time
 func (s *session) close() {
 	s.release()
 	s.t.drop()
+	for _, f := range s.onClose {
+		f()
+	}
 }
+
+// rpcHolder is the lease holder of one admin-path forget, prune or check call:
+// unique per call, so the lease is not re-entrant (see Worker.rpcSeq).
+func (w *Worker) rpcHolder() string {
+	return fmt.Sprintf("%s-rpc-%d", w.holder, w.rpcSeq.Add(1))
+}
+
+// openRPCSession is openSession for an admin-path call: besides eligibility it
+// takes the per-device lease the scheduler's retention and usage refresh also
+// use (adminpath.CodeBusy when another holder has it), renews it while the call
+// runs, and returns the context to run under (cancelled when the lease is
+// lost). session.close gives the lease back. The eligibility is read again
+// after the lease is held.
+func (w *Worker) openRPCSession(ctx context.Context, deviceID string) (*session, context.Context, error) {
+	s, err := w.openSession(ctx, deviceID, 0)
+	if err != nil {
+		return nil, ctx, err
+	}
+	holder := w.rpcHolder()
+	leased, err := w.leaseDeviceAs(ctx, deviceID, holder, w.clock())
+	if err != nil || !leased {
+		s.close()
+		if err != nil {
+			return nil, ctx, w.storeErr(ctx, err)
+		}
+		return nil, ctx, adminpath.NewError(adminpath.CodeBusy, "")
+	}
+	dctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.renewDeviceLease(dctx, deviceID, holder, cancel)
+	}()
+	s.onClose = append(s.onClose, func() {
+		cancel()
+		<-done
+		w.releaseDeviceAs(ctx, deviceID, holder)
+	})
+	if err := w.requireMaintained(dctx, deviceID); err != nil {
+		s.close()
+		return nil, ctx, err
+	}
+	return s, dctx, nil
+}
+
+// slotRoomLeft reports whether, with the caller's own slot held, at least one
+// restic slot of Config.MaxConcurrent is free. The scheduled retention starts an
+// operation (one that may run for hours) only then, so browse, usage refresh,
+// escrow verify and purge are never all refused Busy for the length of a prune
+// (Config.MaxStreams). Two downloads, the self-backup and the retention's own
+// slot are all four slots at the default; the retention then defers, it does not
+// fail. The check is made when each operation starts; a slot taken after that
+// is somebody else's start, and is not the retention's to refuse.
+func (w *Worker) slotRoomLeft() bool { return len(w.sem) < cap(w.sem) }
 
 // mayHoldLock reports whether a finished run may have left its lock: it was
 // stopped (timeout, cancel), or it exited with a code other than success (0),
@@ -420,6 +485,12 @@ func (w *Worker) forgetIn(ctx context.Context, s *session, req adminpath.ForgetR
 		return adminpath.ForgetResult{ResultMeta: dres.meta(), Groups: groups}, o
 	}
 
+	// The dry run took time and the guard passed: read step 0 again, fresh, before anything is
+	// removed (a device retired or set purging meanwhile keeps its snapshots).
+	if err := w.requireMaintained(ctx, id); err != nil {
+		w.abortRun(ctx, runID, id, restic.KindForget)
+		return adminpath.ForgetResult{}, opResult{err: err, guard: guardPassed}
+	}
 	var removed []restic.ForgetGroup
 	rres, err := w.execHeld(ctx, s.t, rcmd, w.cfg.Timeouts.Forget, decodeForgetInto(&removed), nil)
 	if err != nil {
@@ -453,6 +524,9 @@ func (w *Worker) pruneIn(ctx context.Context, s *session, req adminpath.PruneReq
 	})
 	if err != nil {
 		return adminpath.PruneResult{}, opResult{err: adminpath.NewError(adminpath.CodeInvalidRequest, "")}
+	}
+	if err := w.requireMaintained(ctx, id); err != nil { // fresh step 0, immediately before the prune
+		return adminpath.PruneResult{}, opResult{err: err}
 	}
 	runID := ""
 	if !req.DryRun {
@@ -493,6 +567,9 @@ func (w *Worker) checkIn(ctx context.Context, s *session, req adminpath.CheckReq
 	cmd, err := restic.Check(restic.CheckOptions{Common: w.common(), ReadDataSubset: req.ReadDataSubset, WithCache: req.WithCache})
 	if err != nil {
 		return adminpath.CheckResult{}, opResult{err: adminpath.NewError(adminpath.CodeInvalidRequest, "")}
+	}
+	if err := w.requireMaintained(ctx, id); err != nil { // fresh step 0, immediately before the check
+		return adminpath.CheckResult{}, opResult{err: err}
 	}
 	runID, err := w.openRun(ctx, id, restic.KindCheck, trigger)
 	if err != nil {
@@ -572,6 +649,15 @@ type RetentionReport struct {
 	// Bounded is the number of due devices left for a later step by the bound
 	// (retentionDevicesPerStep, retentionStepBudget).
 	Bounded int
+	// Ineligible is the number of started devices (or operations) refused because
+	// the device stopped being maintainable after step 0 read the candidates
+	// (retired, purging, disabled, archived, customer-held): re-read fresh when
+	// the session opened and before each destructive operation. Not a failure.
+	Ineligible int
+	// NoRoom is the number of operations deferred because running them would
+	// have left no restic slot free for browse, usage refresh, escrow verify
+	// and purge (slotRoomLeft). Not a failure; due again after 15 to 60 minutes.
+	NoRoom int
 	// Preflight is the number of due devices skipped by step 1 (a backup runs).
 	Preflight int
 	// Busy is the number of due devices whose lease is held elsewhere or for
@@ -658,6 +744,7 @@ func (w *Worker) RetentionStep(ctx context.Context) (RetentionReport, error) {
 	if rep.Due > 0 {
 		w.log.Info("device retention step finished",
 			logx.Count("due", rep.Due), logx.Count("started", rep.Started), logx.Count("bounded", rep.Bounded),
+			logx.Count("ineligible", rep.Ineligible), logx.Count("no_room", rep.NoRoom),
 			logx.Count("forgets", rep.Forgets), logx.Count("removed", rep.Removed), logx.Count("prunes", rep.Prunes),
 			logx.Count("checks", rep.Checks), logx.Count("guard_refused", rep.GuardRefused),
 			logx.Count("deferred", rep.Deferred), logx.Count("failed", rep.Failed))
@@ -742,6 +829,11 @@ func (w *Worker) retain(ctx context.Context, c candidate, due dueOps, rep *Reten
 		case errors.As(err, &ae) && ae.Code == adminpath.CodeBusy:
 			rep.Busy++ // every slot is taken (downloads, self-backup, the pass): a later step
 			w.pushDue(ctx, id, due, w.retryDeferred(id, now))
+		case errors.As(err, &ae) && ae.Code == adminpath.CodeNotApplicable:
+			// Retired, purging, disabled, archived or unconfirmed since step 0 read the candidates:
+			// nothing runs, nothing is recorded, the operations stay as they were.
+			rep.Ineligible++
+			w.log.Info("device retention not run: the device is no longer maintainable", attrDevice(id), attrClass("not_applicable"))
 		case errors.As(err, &ae) && ae.Code == adminpath.CodeCustodyCustomerHeld:
 			// Step 0 leaves these out; a custody change since then is not a failure.
 			w.log.Info("device retention not run: the key is customer-held", attrDevice(id), attrClass("custody_customer_held"))
@@ -776,6 +868,11 @@ func (w *Worker) retain(ctx context.Context, c candidate, due dueOps, rep *Reten
 		switch {
 		case o.err != nil:
 			var ae *adminpath.Error
+			if errors.As(o.err, &ae) && ae.Code == adminpath.CodeNotApplicable {
+				rep.Ineligible++ // retired (or similar) mid-step: no failure, the operation is not run, the rest stays due
+				w.log.Info("device retention stopped: the device is no longer maintainable", attrKind(op), attrDevice(id), attrClass("not_applicable"))
+				return false
+			}
 			if errors.As(o.err, &ae) && ae.Code == adminpath.CodeBusy {
 				rep.Busy++
 				stopAt = w.retryDeferred(id, now)
@@ -812,39 +909,67 @@ func (w *Worker) retain(ctx context.Context, c candidate, due dueOps, rep *Reten
 		stopAt = next
 		return false
 	}
+	// roomFor is checked before each operation: with this device's slot held, is one slot still
+	// free for everything else (slotRoomLeft)? If not, the operation and the rest of the sequence
+	// are deferred (not failed): due again after 15 to 60 minutes.
+	roomed := false
+	roomFor := func(op string) bool {
+		if w.slotRoomLeft() {
+			return true
+		}
+		if !roomed {
+			roomed = true
+			rep.NoRoom++
+			w.log.Info("device retention deferred: no restic slot would stay free for other work",
+				attrKind(op), attrDevice(id), attrClass("no_slot_room"))
+		}
+		stopAt = w.retryDeferred(id, now)
+		w.pushDue(ctx, id, dueOps{forget: op == "forget", prune: op == "prune", check: op == "check"}, stopAt)
+		return false
+	}
 	goOn := true
 	if due.forget {
-		_, o := w.forgetIn(ctx, s, w.forgetRequestFor(id, rules), triggerSchedule)
-		if o.success() || o.outcome == restic.OutcomePartial {
-			rep.Removed += o.removed
+		if !roomFor("forget") {
+			goOn = false
+		} else {
+			_, o := w.forgetIn(ctx, s, w.forgetRequestFor(id, rules), triggerSchedule)
+			if o.success() || o.outcome == restic.OutcomePartial {
+				rep.Removed += o.removed
+			}
+			if o.success() {
+				rep.Forgets++
+			}
+			goOn = account("forget", o, m.ForgetEveryDays)
 		}
-		if o.success() {
-			rep.Forgets++
-		}
-		goOn = account("forget", o, m.ForgetEveryDays)
 	}
 	if goOn && due.prune && !skipPrune {
-		_, o := w.pruneIn(ctx, s, adminpath.PruneRequest{
-			DeviceRequest: adminpath.DeviceRequest{DeviceID: id, RequestID: w.schedulerRequestID()},
-			MaxUnused:     m.MaxUnused, RepackCacheableOnly: m.RepackCacheableOnly,
-		}, triggerSchedule)
-		if o.success() {
-			rep.Prunes++
+		if !roomFor("prune") {
+			goOn = false
+		} else {
+			_, o := w.pruneIn(ctx, s, adminpath.PruneRequest{
+				DeviceRequest: adminpath.DeviceRequest{DeviceID: id, RequestID: w.schedulerRequestID()},
+				MaxUnused:     m.MaxUnused, RepackCacheableOnly: m.RepackCacheableOnly,
+			}, triggerSchedule)
+			if o.success() {
+				rep.Prunes++
+			}
+			goOn = account("prune", o, m.PruneEveryDays)
 		}
-		goOn = account("prune", o, m.PruneEveryDays)
 	} else if due.prune && !stopAt.IsZero() {
 		w.pushDue(ctx, id, dueOps{prune: true}, stopAt)
 	} else if due.prune && skipPrune {
 		w.pushDue(ctx, id, dueOps{prune: true}, w.retryFailed(id, now))
 	}
 	if goOn && due.check {
-		_, o := w.checkIn(ctx, s, adminpath.CheckRequest{
-			DeviceRequest: adminpath.DeviceRequest{DeviceID: id, RequestID: w.schedulerRequestID()},
-		}, triggerSchedule)
-		if o.success() {
-			rep.Checks++
+		if roomFor("check") {
+			_, o := w.checkIn(ctx, s, adminpath.CheckRequest{
+				DeviceRequest: adminpath.DeviceRequest{DeviceID: id, RequestID: w.schedulerRequestID()},
+			}, triggerSchedule)
+			if o.success() {
+				rep.Checks++
+			}
+			account("check", o, m.CheckEveryDays)
 		}
-		account("check", o, m.CheckEveryDays)
 	} else if due.check && !stopAt.IsZero() {
 		w.pushDue(ctx, id, dueOps{check: true}, stopAt)
 	}

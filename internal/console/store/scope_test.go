@@ -270,6 +270,10 @@ func matrix() map[string]matrixCase {
 			_, err := w.s.GetMaintenanceSchedule(w.ctx, sc, t.dev)
 			return nil, err
 		}},
+		"DeviceMaintainable": {kind: byID, call: func(w *world, sc Scope, t *target) ([]string, error) {
+			_, err := w.s.DeviceMaintainable(w.ctx, sc, t.dev)
+			return nil, err
+		}},
 		"GetRun": {kind: byID, call: func(w *world, sc Scope, t *target) ([]string, error) {
 			_, err := w.s.GetRun(w.ctx, sc, t.run)
 			return nil, err

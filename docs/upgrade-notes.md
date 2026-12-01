@@ -40,6 +40,11 @@ device repositories during the pilot", below. No schema change and no new config
   duration) set it to 90 in the customer's policy, and re-check the provider's terms before quoting customers.
 - **`cryo-console maintain --once`** (and `self-backup run` / `verify`) does not run retention; only the running worker does. Its
   summary line now ends `retention_due=<n> skipped=...` instead of `m5_due=<n> skipped=...`.
+- **Step counters and the admin-path methods.** The step's log line `device retention step finished` also carries `ineligible` (a
+  device retired, set purging, disabled or archived after the step read its candidates: nothing ran, not a failure) and `no_room`
+  (an operation deferred so that one restic slot stays free for browse, usage refresh, escrow verify and purge: not a failure, due
+  again in 15 to 60 minutes). The admin-path `forget`, `prune` and `check` refuse such a device with `not_applicable` and take the
+  device lease (`busy` while a scheduled operation or another call holds it).
 - **Rollback:** an older worker stops running retention. The rows written stay valid; devices then show "forget overdue" again
   14 days after their last forget.
 

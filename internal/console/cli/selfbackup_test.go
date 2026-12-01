@@ -210,7 +210,7 @@ func TestSelfRestoreFailureExitCodes(t *testing.T) {
 
 // The self-backup line of `maintain --once`, judged for run and for verify.
 func TestSelfStepOutcome(t *testing.T) {
-	pass := "maintain: considered=0 sampled=0 preflight=0 deferred=0 unlocked=0 failed=0 m5_due=0 skipped=false\n"
+	pass := "maintain: considered=0 sampled=0 preflight=0 deferred=0 unlocked=0 failed=0 retention_due=0 skipped=false\n"
 	for _, tc := range []struct {
 		what, line string
 		code       int

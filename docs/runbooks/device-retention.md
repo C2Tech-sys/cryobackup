@@ -13,7 +13,9 @@ are due. Defaults: forget every 7 days, prune and check every 30 (`maintenance.*
   twice the forget cadence (`forget overdue`). The reason popover names which.
 - **Worker log** (`journalctl -u cryo-maintain`): `device retention step finished` with counts after each step that had work,
   `restic run finished` per run (kind, exit code, outcome, `elapsed_ms`), and `forget refused by the safety guard` with the
-  reason in the `guard` field. No path and no restic text are logged.
+  reason in the `guard` field. No path and no restic text are logged. The step line's `ineligible` counts devices that stopped
+  being maintainable while the step ran (retired and similar: nothing ran, not a failure); `no_room` counts operations deferred so
+  that one restic slot stays free for browse and the rest (not a failure; due again in 15 to 60 minutes).
 
 Not maintained, by design, and never shown as forget overdue: retired and purging devices (their archive stays restorable),
 customer-held keys (the escrow panel's "Retention" row says so), devices with maintenance disabled, devices of an archived

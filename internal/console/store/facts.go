@@ -379,7 +379,6 @@ func (l *factLoader) deviceFacts(ctx context.Context, d Device, c Customer) stat
 	// so MaintFacts is set for exactly those devices; the row itself is still required for any device that
 	// is not customer-held (a missing row is an inconsistent row, and loud).
 	heldByCustomer := c.KeyCustody == "customer_held" || (f.Escrow != nil && f.Escrow.Custody == "customer_held")
-	maintained := c.State != "archived" && d.EnrollConfirmedAt != nil && d.PurgeRequestedAt == nil
 	if !heldByCustomer {
 		m, err := one(l.tx, `SELECT `+maintCols+` FROM maintenance_schedule WHERE device_id = ?`, []any{d.ID}, scanMaint)
 		switch {
@@ -388,7 +387,11 @@ func (l *factLoader) deviceFacts(ctx context.Context, d Device, c Customer) stat
 		case err != nil:
 			return fail("maintenance", err)
 		}
-		if m.Enabled && maintained {
+		maintained, err := deviceMaintainable(l.tx, d.ID) // the shared step 0 predicate (maintainable.go)
+		if err != nil {
+			return fail("maintenance", err)
+		}
+		if maintained {
 			mf := &state.MaintFacts{DeferredCount: m.DeferredCount,
 				ForgetCadence: time.Duration(pol.Maintenance.ForgetEveryDays) * 24 * time.Hour}
 			if mf.LastForget, err = l.maintRun(d.ID, "forget"); err != nil {

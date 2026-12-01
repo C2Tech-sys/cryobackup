@@ -341,12 +341,16 @@ func (w *Worker) Stats(ctx context.Context, req adminpath.StatsRequest) (restic.
 // Outcome failed and ErrorClass guard_refused, and nothing is removed. Exit 11
 // is a result with Outcome deferred (adminpath doc, "Deferral is not an
 // error"); exit 3 is partial. A worker in drill mode refuses before anything
-// runs (drill.go also refuses on the socket).
+// runs (drill.go also refuses on the socket). Like Prune and Check it goes
+// through openRPCSession: step 0 (store.MaintainableWhere) refuses a device that
+// is retired, purging, disabled, of an archived customer or unconfirmed with
+// adminpath.CodeNotApplicable before any restic call, and the per-device lease is
+// taken (adminpath.CodeBusy while another holder has it).
 func (w *Worker) Forget(ctx context.Context, req adminpath.ForgetRequest) (adminpath.ForgetResult, error) {
 	if w.inDrill() {
 		return adminpath.ForgetResult{}, w.drillRefused(adminpath.MethodForget)
 	}
-	s, err := w.openSession(ctx, req.DeviceID, 0)
+	s, ctx, err := w.openRPCSession(ctx, req.DeviceID)
 	if err != nil {
 		return adminpath.ForgetResult{}, err
 	}
@@ -372,7 +376,7 @@ func (w *Worker) Prune(ctx context.Context, req adminpath.PruneRequest) (adminpa
 	if w.inDrill() {
 		return adminpath.PruneResult{}, w.drillRefused(adminpath.MethodPrune)
 	}
-	s, err := w.openSession(ctx, req.DeviceID, 0)
+	s, ctx, err := w.openRPCSession(ctx, req.DeviceID)
 	if err != nil {
 		return adminpath.PruneResult{}, err
 	}
@@ -395,7 +399,7 @@ func (w *Worker) Check(ctx context.Context, req adminpath.CheckRequest) (adminpa
 	if w.inDrill() {
 		return adminpath.CheckResult{}, w.drillRefused(adminpath.MethodCheck)
 	}
-	s, err := w.openSession(ctx, req.DeviceID, 0)
+	s, ctx, err := w.openRPCSession(ctx, req.DeviceID)
 	if err != nil {
 		return adminpath.CheckResult{}, err
 	}

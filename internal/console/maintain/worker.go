@@ -75,6 +75,11 @@ type Worker struct {
 	// retentionRunning is set while a retention step (retention.go, ADR 0034)
 	// runs in this process: one at a time, beside the scheduler pass.
 	retentionRunning atomic.Bool
+	// rpcSeq numbers the admin-path forget, prune and check calls: each takes
+	// the device lease under a holder of its own (rpcHolder), so neither the
+	// scheduler's retention nor a second call of the same process can enter
+	// the lease it holds.
+	rpcSeq atomic.Uint64
 
 	// The self-backup (selfbackup.go, ADR 0029).
 	// selfKeys supplies the repository password, the master key id and the
@@ -396,6 +401,15 @@ func (t *target) drop() { t.env.Password = ""; t.env.Repository = "" }
 // DH22), unwraps the repository password and builds the restic environment.
 // The returned error is an *adminpath.Error, a context error, or nil.
 func (w *Worker) prepare(ctx context.Context, deviceID string) (*target, error) {
+	return w.prepareFor(ctx, deviceID, false)
+}
+
+// prepareFor is prepare; with maintained set it also applies step 0
+// (store.MaintainableWhere, read fresh) after the custody checks and before the
+// password is unwrapped, refusing with adminpath.CodeNotApplicable a device
+// that is retired, purging, disabled, of an archived customer or unconfirmed.
+// Forget, prune and check (the scheduler and the RPC) always set it.
+func (w *Worker) prepareFor(ctx context.Context, deviceID string, maintained bool) (*target, error) {
 	scope := store.ScopeAll()
 	dev, err := w.st.GetDevice(ctx, scope, deviceID)
 	if err != nil {
@@ -414,6 +428,11 @@ func (w *Worker) prepare(ctx context.Context, deviceID string) (*target, error) 
 		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, w.storeErr(ctx, err)
+	}
+	if maintained {
+		if err := w.requireMaintained(ctx, deviceID); err != nil {
+			return nil, err
+		}
 	}
 	pw, err := w.keys.Unwrap(ctx, deviceID)
 	switch {
@@ -436,6 +455,23 @@ func (w *Worker) prepare(ctx context.Context, deviceID string) (*target, error) 
 		NoCache:    true,
 		TempDir:    w.tmpDir(),
 	}}, nil
+}
+
+// requireMaintained refuses (adminpath.CodeNotApplicable) a device for which
+// device maintenance does not apply right now: one fresh read of the shared
+// step 0 predicate (store.MaintainableWhere). It runs when a retention session
+// opens and again just before each destructive operation, so a device retired
+// (or set purging, disabled, archived, customer-held) while a step is under way
+// gets nothing more. No restic call has happened when it refuses.
+func (w *Worker) requireMaintained(ctx context.Context, deviceID string) error {
+	ok, err := w.st.DeviceMaintainable(ctx, store.ScopeAll(), deviceID)
+	switch {
+	case err != nil:
+		return w.storeErr(ctx, err)
+	case !ok:
+		return adminpath.NewError(adminpath.CodeNotApplicable, "")
+	}
+	return nil
 }
 
 // storeErr maps a store error to the admin-path error model.

@@ -20,6 +20,11 @@ const (
 	// customer, so browse, restore, escrow and maintenance are refused
 	// (architecture DH22).
 	CodeCustodyCustomerHeld = "custody_customer_held"
+	// CodeNotApplicable: device maintenance (forget, prune, check) is refused for
+	// this device: it is retired or purging (its archive must stay restorable),
+	// its maintenance schedule is disabled, its customer is archived, or its
+	// enrollment was never confirmed (architecture §7.3 step 0, ADR 0034).
+	CodeNotApplicable = "not_applicable"
 	// CodeRepoMissing: the device repository does not exist (restic exit 10).
 	CodeRepoMissing = "repo_missing"
 	// CodeWrongPassword: the key did not unlock the repository (restic exit 12).
@@ -36,10 +41,11 @@ const (
 	CodeTimeout = "timeout"
 	// CodeUnavailable: the maintenance worker is shutting down or not ready.
 	CodeUnavailable = "unavailable"
-	// CodeBusy: every dump stream slot of the worker is in use. Dump streams
-	// have their own budget below the worker's total, so maintenance always
-	// keeps slots; a stream over the budget is refused at once, never queued,
-	// and the caller may try again later.
+	// CodeBusy: every dump stream slot of the worker is in use, or (forget,
+	// prune and check) the device's maintenance lease is held by another
+	// operation. Dump streams have their own budget below the worker's total, so
+	// maintenance always keeps slots; a stream over the budget is refused at
+	// once, never queued, and the caller may try again later.
 	CodeBusy = "busy"
 	// CodeInternal: a bug or an unclassified failure inside the worker.
 	CodeInternal = "internal"
@@ -58,6 +64,7 @@ var codeTable = []codeInfo{
 	{CodeInvalidRequest, http.StatusBadRequest, "The request was rejected as invalid."},
 	{CodeNotFound, http.StatusNotFound, "The requested device, snapshot or route was not found."},
 	{CodeCustodyCustomerHeld, http.StatusConflict, "The repository key is held by the customer; this operation is not available."},
+	{CodeNotApplicable, http.StatusConflict, "Maintenance is not applicable to this device (retired, purging, disabled, archived or not enrolled)."},
 	{CodeRepoMissing, http.StatusNotFound, "The device repository does not exist."},
 	{CodeWrongPassword, http.StatusUnauthorized, "The repository key did not unlock the repository."},
 	{CodeLocked, http.StatusLocked, "The repository is locked by another operation."},
@@ -65,7 +72,7 @@ var codeTable = []codeInfo{
 	{CodeResticFailed, http.StatusBadGateway, "The repository operation failed."},
 	{CodeTimeout, http.StatusGatewayTimeout, "The operation timed out."},
 	{CodeUnavailable, http.StatusServiceUnavailable, "The maintenance worker is unavailable."},
-	{CodeBusy, http.StatusServiceUnavailable, "Every restore stream is in use; try again shortly."},
+	{CodeBusy, http.StatusServiceUnavailable, "The worker is busy (every restore stream is in use, or the device is being maintained); try again shortly."},
 	{CodeInternal, http.StatusInternalServerError, "An internal error occurred."},
 }
 
@@ -90,7 +97,7 @@ func Codes() []string {
 // HTTPStatus returns the HTTP status that carries code on the wire, and the
 // status the console should answer with when it passes the error through
 // (architecture §6.3): invalid_request 400, not_found 404,
-// custody_customer_held 409, repo_missing 404, wrong_password 401,
+// custody_customer_held 409, not_applicable 409, repo_missing 404, wrong_password 401,
 // locked 423, storage_unreachable 503, restic_failed 502, timeout 504,
 // unavailable 503, busy 503, internal 500. An unknown code is 500.
 func HTTPStatus(code string) int {
