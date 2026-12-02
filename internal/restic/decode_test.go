@@ -504,6 +504,9 @@ func TestDocumentDecodersRejectGarbageWithoutEchoing(t *testing.T) {
 	}
 	for name, dec := range decoders {
 		for _, in := range inputs {
+			if name == "forget" && strings.TrimSpace(in) == "" {
+				continue // forget alone reads no output as "no groups" (below)
+			}
 			err := dec(strings.NewReader(in))
 			// version/config/init/stats accept "{...}" only; a bare string or number is malformed for all.
 			if err == nil {
@@ -518,11 +521,29 @@ func TestDocumentDecodersRejectGarbageWithoutEchoing(t *testing.T) {
 			}
 		}
 	}
-	// null and the empty array both mean "no groups".
-	for _, in := range []string{"null\n", "[]\n"} {
+	// null, the empty array and NO output (what restic 0.19.1 prints for a host with no
+	// snapshot, P23-R1) all mean "no groups". Mutant killed: the empty-output reading
+	// dropped (a new device's first forget fails parse again).
+	for _, in := range []string{"null\n", "[]\n", "", "\n", "  \r\n\t\n"} {
 		g, err := DecodeForget(strings.NewReader(in))
 		if err != nil || len(g) != 0 {
 			t.Errorf("DecodeForget(%q) = %v, %v", in, g, err)
+		}
+	}
+	// ... and ONLY those: anything else unreadable is still malformed for forget. Mutant
+	// killed: every unreadable forget output read as "no groups".
+	for _, in := range []string{`{"x"`, "x", "Fatal: repository is locked\n", " ", "nul", "[", `[{"host":`} {
+		if g, err := DecodeForget(strings.NewReader(in)); !errors.Is(err, ErrMalformed) {
+			t.Errorf("DecodeForget(%q) = %v, %v; want ErrMalformed", in, g, err)
+		}
+	}
+	// The other decoders keep refusing no output (decodeDocument is not loosened).
+	for name, dec := range decoders {
+		if name == "forget" {
+			continue
+		}
+		if err := dec(strings.NewReader("")); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s accepted no output: %v", name, err)
 		}
 	}
 	// A type mismatch inside a well-formed document is malformed, not a partial result.

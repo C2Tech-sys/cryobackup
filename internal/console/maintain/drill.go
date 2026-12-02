@@ -58,7 +58,7 @@ const errDrill = "drill mode: this worker belongs to a restored console copy and
 
 // drillRefused returns the refusal of method and logs it (the method name only).
 func (w *Worker) drillRefused(method string) error {
-	w.log.Warn("admin-path method refused: drill mode", attrMethod(method), attrClass("drill_refused"))
+	w.log.Warn("admin path method refused: drill mode", attrMethod(method), attrClass("drill_refused"))
 	e := adminpath.NewError(adminpath.CodeUnavailable, "")
 	e.Message = errDrill
 	return e
@@ -105,7 +105,7 @@ func (w *Worker) DrillLoop(ctx context.Context) error {
 		return cfgErr("SocketPath is required for DrillLoop")
 	}
 	w.enterDrill()
-	w.log.Warn("drill mode: serving read methods only; no scheduler pass, no self-backup", attrClass("drill"))
+	w.log.Warn("drill mode: serving read methods only; no scheduler pass, no self backup", attrClass("drill"))
 	err := adminpath.Serve(ctx, w.cfg.SocketPath, adminpath.Handler(drillBackend{w}))
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return fmt.Errorf("maintain: admin-path server: %w", err)
