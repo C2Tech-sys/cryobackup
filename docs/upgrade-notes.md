@@ -22,6 +22,8 @@ device repositories during the pilot", below. No schema change and no new config
   runs forget, prune and check. The worker takes three devices a step, one operation at a time, beside its normal pass (usage
   sampling, escrow verify and the self-backup are not held up), so a fleet is worked through over several minutes to hours,
   depending on repository sizes. A device's "forget overdue" clears when its forget succeeds.
+- **A new device with no snapshots yet** (retention can reach it before its first backup) gets a successful, empty forget: restic
+  prints nothing for it, which is recorded as nothing to remove (`dry_run_only`), not as a parse failure; prune and check succeed too.
 - **Eligible** means: an escrowed key, maintenance enabled, not retired or purging, customer not archived, enrollment confirmed.
   Customer-held devices are not maintained; their escrow panel says so, and they can no longer show "forget overdue". The same
   holds for a customer switched to customer-held whose devices still carry an escrowed key, and for an archived customer's devices.

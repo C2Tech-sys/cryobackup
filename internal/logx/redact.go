@@ -63,6 +63,12 @@ func freeTextOK(s string) bool {
 	return true
 }
 
+// FreeTextKept reports whether the handler keeps s unchanged as a message or
+// a free-text string value (every token is an accepted shape), instead of
+// replacing it with one "<path:hmac8>" marker. Packages use it in tests to
+// prove their constant log messages stay readable.
+func FreeTextKept(s string) bool { return freeTextOK(s) }
+
 // redactor holds the per-process random key that makes "<path:hmac8>" stable
 // inside one process (the same value hashes to the same marker, so two log
 // lines can be correlated) and meaningless outside it.

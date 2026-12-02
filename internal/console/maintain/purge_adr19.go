@@ -538,7 +538,7 @@ func (w *Worker) leasePurge(ctx context.Context, deviceID string) (func(), error
 		return nil, w.storeErr(ctx, err)
 	}
 	if !got && exists {
-		w.log.Warn("repository purge deferred: the device's maintenance lease is held", attrMethod(adminpath.MethodPurgeRepo),
+		w.log.Warn("repository purge deferred: the device maintenance lease is held", attrMethod(adminpath.MethodPurgeRepo),
 			attrDevice(deviceID), attrClass(string(restic.ClassLock)))
 		return nil, adminpath.NewError(adminpath.CodeLocked, restic.ClassLock)
 	}

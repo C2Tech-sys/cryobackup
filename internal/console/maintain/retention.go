@@ -459,7 +459,7 @@ func (w *Worker) forgetIn(ctx context.Context, s *session, req adminpath.ForgetR
 		})
 		m := dres.meta()
 		m.Outcome, m.ErrorClass = restic.OutcomeFailed, restic.ClassParse
-		w.log.Warn("forget not run: the dry run's answer could not be read", attrDevice(id), attrClass(string(restic.ClassParse)))
+		w.log.Warn("forget not run: the dry run answer could not be read", attrDevice(id), attrClass(string(restic.ClassParse)))
 		return adminpath.ForgetResult{ResultMeta: m, Groups: []restic.ForgetGroup{}}, opResult{ran: true, outcome: restic.OutcomeFailed, class: restic.ClassParse, guard: guardUnreadable}
 	}
 
@@ -836,7 +836,7 @@ func (w *Worker) retain(ctx context.Context, c candidate, due dueOps, rep *Reten
 			w.log.Info("device retention not run: the device is no longer maintainable", attrDevice(id), attrClass("not_applicable"))
 		case errors.As(err, &ae) && ae.Code == adminpath.CodeCustodyCustomerHeld:
 			// Step 0 leaves these out; a custody change since then is not a failure.
-			w.log.Info("device retention not run: the key is customer-held", attrDevice(id), attrClass("custody_customer_held"))
+			w.log.Info("device retention not run: the key is held by the customer", attrDevice(id), attrClass("custody_customer_held"))
 			w.pushDue(ctx, id, due, w.retryFailed(id, now))
 		default:
 			class := restic.ClassInternal

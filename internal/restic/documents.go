@@ -132,10 +132,24 @@ func DecodeFind(r io.Reader) ([]FindResult, error) {
 	return decodeAs[[]FindResult](r)
 }
 
-// DecodeForget reads the array that "forget --json" prints (null and an empty
-// array both give an empty slice).
+// DecodeForget reads the array that "forget --json" prints. null, an empty
+// array, and no output at all (empty, or ASCII white space only) give an empty
+// slice: restic 0.19.1 prints NOTHING on stdout, exit 0, when the --host /
+// --group-by selection holds no snapshot (a new device whose repository has no
+// backup yet; proven by TestLiveRetentionEmptyRepository). Anything else that is
+// not the document is ErrMalformed, as for every decoder; only forget gets the
+// empty-output reading, because only forget answers "nothing to group" that way.
 func DecodeForget(r io.Reader) ([]ForgetGroup, error) {
-	return decodeAs[[]ForgetGroup](r)
+	data, err := readDocument(r)
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.Trim(data, " \t\r\n")) == 0 {
+		return []ForgetGroup{}, nil
+	}
+	var g []ForgetGroup
+	err = decodeBytes(data, &g)
+	return g, err
 }
 
 // DecodeVersion reads the object that "version --json" prints.
@@ -158,13 +172,27 @@ func DecodeInit(r io.Reader) (InitResult, error) {
 // stream a caller may have merged), and decodes the first JSON value that starts
 // a line. On failure it returns ErrMalformed and keeps none of the input.
 func decodeDocument(r io.Reader, v any) error {
-	data, err := io.ReadAll(io.LimitReader(r, maxDocument+1))
+	data, err := readDocument(r)
 	if err != nil {
 		return err
 	}
-	if len(data) > maxDocument {
-		return ErrMalformed
+	return decodeBytes(data, v)
+}
+
+// readDocument reads r, at most maxDocument bytes; more is ErrMalformed.
+func readDocument(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxDocument+1))
+	if err != nil {
+		return nil, err
 	}
+	if len(data) > maxDocument {
+		return nil, ErrMalformed
+	}
+	return data, nil
+}
+
+// decodeBytes is decodeDocument on bytes already read.
+func decodeBytes(data []byte, v any) error {
 	start := documentStart(data)
 	if start < 0 {
 		return ErrMalformed
