@@ -1,6 +1,6 @@
 # P22-D - restore to the device as SYSTEM: lab checks of ADR 0027
 
-Status: **every check below is NOT RUN.** The build PC of ticket P22-D gave no SYSTEM context that could be used
+Status: **run on the lab VM, 2026-12-01 to 2026-12-04: checks 1, 2 and 4 to 11 PASS, check 3 DEFERRED; results in the evidence table at the end.** When this file was written, the build PC of ticket P22-D gave no SYSTEM context that could be used
 without a password or a download (the worker's shell was not elevated, so `schtasks /create /ru SYSTEM` was not
 available). This file is the runnable script and the checklist for the lab VM. The operator runs it, records the
 evidence in the table at the end and commits it. If a check fails, the device mode concerned does not ship in the
