@@ -116,7 +116,7 @@ The pilot client is not enrolled until each has passed.
 | Expect | The device enrolls (escrowed key), `Get-Service CryoBackup` is Running, the device page shows agent 0.4.0, the first backup is green. The seed script printed a manifest of 9 files and the ACL of the custom-ACL file. |
 | Look | The device page; `C:\ProgramData\CryoBackup\logs\agent.log`; `Get-AuthenticodeSignature` of the MSI says Valid (a release build) or the build report says unsigned. |
 | Fail if | Enrollment fails; the backup is not green; the version is not 0.4.0. |
-| Evidence | |
+| Evidence | PASS, 2026-12-01. Agent 0.4.0 MSI installed: hash ok, signature Valid; the enrollment token came from a file and is not in the MSI log. Service Running, agent log says started 0.4.0, gateway credential received. Seed script: 9 files, Guests:(R) ACL on protected.txt, manifest written outside the backed-up tree. Snapshot 0aaf5569 is the step-5 snapshot used by steps 6, 7, 10 and 11. |
 
 The seed script (run elevated on the lab VM; creates the sample tree, a long path over 260 characters, names with `[` and
 `$`, and a file with a custom ACL, and writes a SHA-256 manifest **outside** the backed-up tree):
@@ -225,7 +225,7 @@ affected.
 | | |
 | --- | --- |
 | Expect | The test binary ends `ok`; every `LAB n` line of checks 5, 6, 7 and 11 is in the log; the checklist table has a result and evidence for all eleven checks. |
-| Evidence | |
+| Evidence | PASS with a known test fault, 2026-12-01 (SYSTEM gate, binary from the commit under test, run twice): 32 of 33 tests pass, including every `TestLabSystem*` and `TestV2*` test; the `LAB 6`, `LAB 7`, `LAB 10` and `LAB 11` lines are present. The one failure is `TestRootRule`, which fails only as SYSTEM and was ruled a test defect on 2026-12-02 (see the Known test fault in p22-agent-system.md), so the binary does not end `ok`. Checklist: items 1, 2, 4, 5, 6, 7, 8, 9, 10, 11 PASS on 2026-12-04; item 3 DEFERRED (needs the repository password; informational). Details in p22-agent-system.md. |
 
 ## Step 6. Delete a file, restore it to its original place, keep existing files (operator or anyone)
 
@@ -235,7 +235,7 @@ affected.
 | Expect | Status RESTORED with counts "N restored, M skipped because they already exist": `report.docx` and `protected.txt` restored, `notes.txt` skipped (record the numbers). The compare script prints `EQUAL` for every file. `protected.txt` has the Guests read entry back, and its owner is what it was. The two folders' permissions and attributes are identical to the record from before (their last-write time may have changed: a file was added). |
 | Look | The restore status page; `agent.log` (no path in it); Event Log source `CryoBackup`, event 1020. |
 | Fail if | A file differs; the custom ACL is lost; a folder's permissions changed; a path appears in the log or the console. |
-| Evidence | |
+| Evidence | PASS, 2026-12-02. Restore 01M8WTKS76F6CA1NJZ0B3TZGB5 from snapshot 0aaf5569, folders docs and acl, original, keep: RESTORED, 2 restored (1.0 MB), 3 skipped (notes.txt and the existing docs and acl folders). Compare script: 9 compared, 0 not equal. protected.txt has the Guests read entry back, owner BA, SDDL identical to before; the folders' icacls, owner and attributes identical to before. agent.log has counts only, 0 path hits; Event 1020 `restore finished: success`. |
 
 ## Step 7. Modify a file, restore with replace (operator or anyone)
 
@@ -245,7 +245,7 @@ affected.
 | Expect | First run: `notes.txt` is back to the manifest hash (`EQUAL`), the unchanged `report.docx` is counted skipped. A wrong host name is refused and nothing is queued. Second run with the file held open: **RESTORED WITH ERRORS**, class `target_locked` count 1, the rest placed; after `$f.Close()` a third restore replaces it. |
 | Look | The class table on the status page; the log says only counts. |
 | Fail if | The file is replaced before the host name matches; the held file is overwritten or the restore hangs. |
-| Evidence | |
+| Evidence | PASS with a finding, 2026-12-02. Wrong host name refused. Run 1, restore 01M8WVCFH9CBVYC98F2KG2C5Y4: 2 restored, 1 skipped; compare 9 of 9 EQUAL. Run 2 with notes.txt held open, restore 01M8WW5YTKT2J6DZ8NJJ9R3PY8: RESTORED WITH ERRORS, 1 restored, 1 skipped, target_locked 1, done in about 5 s with no hang; the held file untouched; 0 path hits. Run 3 (01M8WX5765FD819EJPA253CM7Z, from 0aaf5569): 2 restored, 1 skipped; compare 9 of 9 EQUAL. Run 3 first attempt (01M8WWMND0A06ZD5C8BYY076TP) used the newest scheduled snapshot, which held the changed file, so notes.txt matched that snapshot; not a defect, but the wizard defaults to the newest snapshot. Finding: replace mode replaces every existing file (ADR 0027), so the unchanged report.docx is rewritten and counted restored, not skipped as this step expects; the UI wording and this step are wrong against the ADR. The operator ruled to make replace skip files identical to the snapshot, after the lab. |
 
 ## Step 8. Restore into a new folder (operator or anyone)
 
@@ -255,7 +255,7 @@ affected.
 | Expect | The layout is `C:\CryoBackup-Restore\<restore id>\C\LabRestore\acl\...` and `...\data\...`. The folder is open only to Administrators and SYSTEM. The owner list is exactly `BUILTIN\Administrators`. Files are `EQUAL`; the name with `[` and `$` is intact. `labuser` is refused (Access is denied). |
 | Look | The status page text: "The files are in the CryoBackup-Restore folder ... named after this restore". |
 | Fail if | Another owner, another trustee in the permissions, or `labuser` can read. |
-| Evidence | |
+| Evidence | PASS with a finding, 2026-12-03. Restore 01M8YDZNX8BP8AHP8J9KJPBC74 (acl and data, new folder): layout C:\CryoBackup-Restore\<restore id>\C\LabRestore\{acl,data}; DACL SYSTEM and Administrators only (inherited); every owner BUILTIN\Administrators; both files EQUAL, including `[Q3] $budget (final).txt`; 0 path hits. As labuser, `Get-Content` on a side-folder file: Access is denied. Finding (low): the page says 4 restored, 4 files, 10.0 KB, but there are 2 files (2 KB and 8 KB); the side-folder count includes the 2 folders. The cancel-and-clean check was not run. |
 
 ```powershell
 dir C:\CryoBackup-Restore\<restore id>\C\LabRestore
@@ -278,7 +278,7 @@ not succeed removes its folder, ADR 0031) and the run ends cancelled.
 | Expect | After the VM is back and the agent is up: the restore reads FAILED, class `interrupted` ("cut short"), and is **not run again by itself**. `C:\.cryobackup-restore\<restore id>` is gone (the agent removes leftovers at start). Event Log 1021. The next scheduled backup runs normally. Running the restore again places only what is missing. |
 | Look | The status page; `agent.log` (start-up sweep line, no path); the list of runs for this device (one restore run with this id). |
 | Fail if | The restore starts again after the boot; the status stays RUNNING; a staging folder is left. |
-| Evidence | |
+| Evidence | PASS with a finding, 2026-12-03. Snapshot c6451f76 (big, 3 GiB), then big deleted. Graceful reboot: restore 01M8YJ6C9SNJMTDDHSAFAKN8CZ accepted 12:20:46, restart 12:21:15; the agent logged `restic unlock after the stopped restore`, outcome=interrupted, Event 1021 on service stop; after boot no re-run, staging empty, big absent. Hard reset of the VM: restore 01M8YJQR1A61KZCZ7C2FY9CP6A; at start-up the agent logged `closed a run left open by the previous process` (interrupted) and `removed a staging folder left by an interrupted restore`; staging empty, no re-run, big absent. Rerun 01M8YKBTWSHXM93YK9CHWC6XKC from c6451f76: success, 3 GiB in about 92 s, 3 files EQUAL, staging empty, 0 path hits. Finding (low to medium): the hard-reset start-up path writes no Event 1021 (only an agent.log WARN), so an RMM watching the Event Log misses a power-cut restore; fix is to emit 1021 for restore runs closed at start. Count finding: 4 restored is 3 files plus the folder. Not recorded: the next scheduled backup after the reboot. |
 
 ## Step 10. VM off: queue a restore (operator [OP], lab VM power)
 
@@ -288,7 +288,7 @@ not succeed removes its folder, ADR 0031) and the run ends cancelled.
 | Expect | The review step says the device is offline, since when, and until when the request waits (24 hours). The status page reads **QUEUED**, "<host> is offline. Last seen ... Starts when online, until <expiry>. For files now, use Download as zip." After power-on and the agent's check-in (about a minute) it becomes RUNNING, then RESTORED. `notes.txt` is back (`EQUAL`). |
 | Look | The status page; the device's last-seen time. |
 | Fail if | The page says nothing about the device being offline; the restore does not start after power-on; it starts twice. |
-| Evidence | |
+| Evidence | PASS, 2026-12-03. VM off 12:48; the operator queued the docs restore from 0aaf5569; review and status pages said offline and QUEUED. VM started 13:00:56, agent started 13:03:16, restore 01M8YMD6ZC2CX0DKMS1Z5MJTHJ accepted once at 13:03:17: success, 1 restored, 2 skipped; compare 9 of 9 EQUAL; 0 path hits. |
 
 ## Step 11. VM off: a zip of two folders and one file (operator [OP], lab VM power)
 
@@ -298,7 +298,7 @@ not succeed removes its folder, ADR 0031) and the run ends cancelled.
 | Expect | The zip holds `folderA\a1.bin`, `folderA\sub\a2.bin`, `folderB\b1.bin` and `single.bin` and nothing else (no `CRYOBACKUP-SKIPPED.txt`: there are no links). All four files are `EQUAL`. Status page: DELIVERED. The device was off the whole time. |
 | Look | Nothing was left on the console host (`df` before and after; no new file under the data or artifact directories). |
 | Fail if | A hash differs; an entry has a drive letter or `..`; the download asks the device for anything. |
-| Evidence | |
+| Evidence | PASS, 2026-12-03. Restore 01M8Z4PDFP2YWQXBNTZNG18XQJ from snapshot 0aaf5569, VM off since 13:10; status DELIVERED. Zip 1,171,015 B; entries folderA/, folderA/a1.bin, folderA/sub/, folderA/sub/a2.bin, folderB/, folderB/b1.bin, single.bin: relative paths only, no drive letter, no `..`, no CRYOBACKUP-SKIPPED.txt. 4 of 4 SHA-256 equal to the manifest. Console host after the download: a search for recent large files found only console.db and its WAL, nothing left behind. |
 
 ## Step 12. Stop the worker in the middle of a download (operator [OP], sudo)
 
@@ -308,7 +308,7 @@ not succeed removes its folder, ADR 0031) and the run ends cancelled.
 | Expect | The browser reports the download failed. What it saved is **not a usable zip**: opening it with `Expand-Archive` or `unzip -t` fails (the table of contents is only written after every part has been read). The status page reads "The last download did not finish (class: <class>). No zip was saved: a part-file in the browser's downloads is not a usable zip." (class `disconnected` when the console saw the browser stream end). The System page shows the worker banner (C07) while it is stopped and clears when it starts. The second download is complete and `EQUAL`. No path appears in the console or worker journal. |
 | Look | `journalctl -u cryo-console -u cryo-maintain`; the status page. |
 | Fail if | A cut download opens as a zip; the console keeps part of it; the worker's restic child stays running after the stop. |
-| Evidence | |
+| Evidence | PASS with findings, 2026-12-03. Cut download 01M8Z93TV6Z2482SZQ2DBVY4TK: worker stopped 19:01:38, restic dump exit 130 interrupted after 12.4 s, unit stopped in 2 s, no restic process left; console recorded `restore: download failed`; storage and maintain probes reported unreachable while down and passed again after the start at 19:03:05. Second download 01M8Z999WTG9TQS815WE6J0AGB delivered 3,221,471,779 B in 321 s; no paths in the journal. The cut partial file does not open as a zip; the second zip's three 1 GiB files are EQUAL to the manifest; the worker banner showed on the System page while the worker was down. Finding (medium): an interrupt by service stop is classed `network` and logged as the storage being unreachable (exit 130 is a signal), so the status page names the wrong cause; the step expects `disconnected` or `interrupted`. Finding (low): a systemd notice that ConfigurationDirectory mode is 750 against 755 (the unit's mode should be 0750). |
 
 ## Step 13. Retire the device: download works, device restore refused, Verify now passes (operator)
 
