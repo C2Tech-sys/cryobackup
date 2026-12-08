@@ -76,6 +76,10 @@ func TestC14UsesTheDisplayZoneNotUTC(t *testing.T) {
 			if b != nil && !strings.Contains(b.Text, "7:30 AM") {
 				t.Fatalf("C14 must cite 7:30 AM in the display zone: %q", b.Text)
 			}
+			// The text alone cannot tell the zones apart (UTC also reads "7:30 AM"); At can.
+			if want := time.Date(2026, 12, 8, 13, 30, 0, 0, time.UTC); b != nil && !b.At.Equal(want) {
+				t.Fatalf("C14 due time = %v, want %v (07:30 CST)", b.At, want)
+			}
 		})
 	}
 }
