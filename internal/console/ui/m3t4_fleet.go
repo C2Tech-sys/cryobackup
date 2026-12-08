@@ -156,16 +156,17 @@ type FleetFilter struct {
 
 // OverdueRow is one overdue device.
 type OverdueRow struct {
-	ID      string
-	Host    string
-	Meta    string
-	Reasons []Chip
-	State   Chip
-	Age     string
-	AgeSub  string
-	AgeCls  string
-	Glyph   string
-	Ack     bool
+	ID       string
+	Host     string
+	NameHint string // PL-D: tells two devices of one name apart
+	Meta     string
+	Reasons  []Chip
+	State    Chip
+	Age      string
+	AgeSub   string
+	AgeCls   string
+	Glyph    string
+	Ack      bool
 }
 
 // OverdueGroup is one customer's overdue devices on the page.
@@ -225,7 +226,8 @@ func (s *Service) overduePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := s.fcAt(r.Context(), fleet.Computed)
-	pg := OverduePage{Page: s.page(r.Context(), p, fleet, "Overdue", "overdue", "/ui/events"), AsOf: c.clock(fleet.Computed), Zone: c.Zone, Live: r.URL.RequestURI(), Retired: retiredFold(fleet, c, q.Customer)}
+	hints := s.sameNameHints(r.Context(), p, c) // PL-D (f)
+	pg := OverduePage{Page: s.page(r.Context(), p, fleet, "Overdue", "overdue", "/ui/events"), AsOf: c.clock(fleet.Computed), Zone: c.Zone, Live: r.URL.RequestURI(), Retired: hints.markFold(retiredFold(fleet, c, q.Customer))}
 	pg.Filter = s.fleetFilter(r, p, "/fleet/overdue", q)
 	var resp adminapi.FleetOverdueResponse
 	page, clamped := q.Page, false
@@ -264,7 +266,7 @@ func (s *Service) overduePage(w http.ResponseWriter, r *http.Request) {
 			groups[d.CustomerID] = g
 			order = append(order, d.CustomerID)
 		}
-		row := OverdueRow{ID: d.ID, Host: d.Hostname, Meta: m3DeviceMeta(d.DeviceClass, d.OSVersion),
+		row := OverdueRow{ID: d.ID, Host: d.Hostname, NameHint: hints.of(d.ID), Meta: m3DeviceMeta(d.DeviceClass, d.OSVersion),
 			Reasons: overdueReasonChips(d.ID, d, c), State: chipForState("ds-"+d.ID, d.State), Ack: d.Acknowledged}
 		switch {
 		case d.LastSuccessAgeS == nil:
@@ -330,6 +332,7 @@ type UnseenRow struct {
 	Silence    bool
 	ID         string // device id
 	Host       string
+	NameHint   string // PL-D: tells two devices of one name apart
 	Meta       string
 	CustomerID string
 	Customer   string
@@ -353,10 +356,11 @@ type UnseenRow struct {
 
 // UnseenDev is one device of an expanded silence row.
 type UnseenDev struct {
-	ID    string
-	Host  string
-	State Chip
-	Last  string
+	ID       string
+	Host     string
+	NameHint string // PL-D: tells two devices of one name apart
+	State    Chip
+	Last     string
 }
 
 // UnseenPage is B05.
@@ -396,8 +400,9 @@ func (s *Service) unseenPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := s.fcAt(r.Context(), fleet.Computed)
+	hints := s.sameNameHints(r.Context(), p, c) // PL-D (f)
 	pg := UnseenPage{Page: s.page(r.Context(), p, fleet, "Devices not seen", "unseen", "/ui/events"), AsOf: c.clock(fleet.Computed), Zone: c.Zone, Live: r.URL.RequestURI(),
-		CanRetire: p.Role >= auth.RoleAdmin, Retired: retiredFold(fleet, c, q.Customer), Notice: noticeFrom(r)}
+		CanRetire: p.Role >= auth.RoleAdmin, Retired: hints.markFold(retiredFold(fleet, c, q.Customer)), Notice: noticeFrom(r)}
 	pg.Filter = s.fleetFilter(r, p, "/fleet/unseen", q)
 	var resp adminapi.FleetUnseenResponse
 	page, clamped := q.Page, false
@@ -433,6 +438,9 @@ func (s *Service) unseenPage(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, rw := range resp.Rows {
 		row := unseenRow(rw, c)
+		if !row.Silence {
+			row.NameHint = hints.of(row.ID)
+		}
 		if row.Silence {
 			// "Show the devices" lists exactly the devices the row counts: the engine's collapse set (DeviceIDs),
 			// not a state filter, which matches primary states only and would list fewer.
@@ -454,6 +462,7 @@ func (s *Service) unseenPage(w http.ResponseWriter, r *http.Request) {
 							ud.Last = ageLong(c.Now.Sub(d.Detail.LastSeen))
 						}
 					}
+					ud.NameHint = hints.of(id)
 					row.Devices = append(row.Devices, ud)
 				}
 				sort.Slice(row.Devices, func(i, j int) bool { return row.Devices[i].Host < row.Devices[j].Host })
@@ -524,11 +533,12 @@ type DayHead struct {
 
 // ActRow is one device row of the grid.
 type ActRow struct {
-	ID      string
-	Host    string
-	State   Chip
-	Cells   []ActCell
-	Missing bool // the answer had no strip for this device
+	ID       string
+	Host     string
+	NameHint string // PL-D: tells two devices of one name apart
+	State    Chip
+	Cells    []ActCell
+	Missing  bool // the answer had no strip for this device
 }
 
 // ActGroup is one customer: its header, an all-devices rollup row and its device rows.
@@ -678,7 +688,8 @@ func (s *Service) activityPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := s.fcAt(r.Context(), fleet.Computed)
-	pg := ActivityPage{Page: s.page(r.Context(), p, fleet, "Activity", "activity", "/ui/events"), AsOf: c.clock(fleet.Computed), Zone: c.Zone, Live: r.URL.RequestURI(), Retired: retiredFold(fleet, c, q.Customer)}
+	hints := s.sameNameHints(r.Context(), p, c) // PL-D (f)
+	pg := ActivityPage{Page: s.page(r.Context(), p, fleet, "Activity", "activity", "/ui/events"), AsOf: c.clock(fleet.Computed), Zone: c.Zone, Live: r.URL.RequestURI(), Retired: hints.markFold(retiredFold(fleet, c, q.Customer))}
 	opts, lok := s.filterCustomers(r.Context(), p, nonEmpty1(q.Customer), "All customers")
 	pg.Filter = ActFilter{Customers: opts, Customer: q.Customer, ListErr: !lok, Problems: q.Problems, Size: q.Size}
 	pg.Legend = []LegendItem{{"success", "All succeeded"}, {"failed", "Any failed"}, {"mixed", "Succeeded and failed"}, {"missed", "Expected, none ran"}, {"none", "No runs"}}
@@ -827,7 +838,7 @@ func (s *Service) activityPage(w http.ResponseWriter, r *http.Request) {
 			g.Rollup = append(g.Rollup, rollupCell(cu, day, i == len(cu.Days)-1, c.Zone))
 		}
 		for _, d := range pk.devs {
-			row := ActRow{ID: d.ID, Host: d.Hostname, State: chipForState("ds-"+d.ID, d.State)}
+			row := ActRow{ID: d.ID, Host: d.Hostname, NameHint: hints.of(d.ID), State: chipForState("ds-"+d.ID, d.State)}
 			for i, day := range d.Days {
 				row.Cells = append(row.Cells, deviceCell(d, day, i == len(d.Days)-1, cu.Zone, c.Zone))
 			}

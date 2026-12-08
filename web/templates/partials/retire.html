@@ -8,7 +8,7 @@
         <ul class="retire-does">
           <li>Revokes its device token now, and removes its gateway login from the gateway's file at the next sync, within seconds. If that sync fails, the console says so and a banner stays up until a read of the file finds the login gone.</li>
           <li>Stops its maintenance, and it leaves every alarm and health count. If it is an expected customer's last active device, that customer reads MISSING, or ONBOARDING while its onboarding window is open.</li>
-          <li>Deletes nothing: the repository and its snapshots stay in storage. Restoring from a retired device is not available in the console yet.</li>
+          <li>Deletes nothing: the repository and its snapshots stay in storage. Files can still be downloaded from it as a zip; they cannot be restored to the machine.</li>
           <li>Cannot be undone. Uninstall the agent from the machine: an agent 0.3.0 or later goes quiet by itself (about one request an hour), an older one keeps trying every few minutes. While an enrollment token is active, a recurring RMM script enrolls the same machine again as a new device, so stop the script or revoke the token.</li>
         </ul>
         <div class="field"><label for="retire-reason">Reason <span class="muted">(required, kept in the audit log)</span></label>
@@ -29,7 +29,7 @@
 {{define "retired_fold"}}{{with .}}<details class="retired-fold"><summary><svg aria-hidden="true"><use href="#i-chev"/></svg>Retired ({{.N}}){{if .Purging}}<span class="purge-n">· {{.Purging}} purging</span>{{end}}{{if .Failing}}<span class="purge-n bad"><i class="g g-crit" aria-hidden="true"></i>{{.Failing}} purge failing</span>{{end}}{{if .PurgeErr}}<span class="purge-unread"><i class="g g-warn" aria-hidden="true"></i>purge state not read</span>{{end}}</summary>
   <ul class="retired-list{{if .ShowCustomer}} has-cust{{end}}">{{$chip := .Chip}}{{$cust := .ShowCustomer}}
     <li class="rl-head" aria-hidden="true"><span>Device</span>{{if $cust}}<span>Customer</span>{{end}}<span>Retired</span><span>State</span></li>{{range .Rows}}
-    <li id="retired-{{.ID}}"><a href="/devices/{{.ID}}" class="hostname">{{.Host}}</a>{{if $cust}}<span class="rl-cell">{{if .Customer}}<a class="rl-cust" href="/customers/{{.CustomerID}}">{{.Customer}}</a>{{end}}</span>{{end}}<span class="rl-cell rl-when">{{if .When}}<span class="sr-only">retired </span><time class="meta-mono" datetime="{{.ISO}}">{{.When}}</time>{{end}}</span><span class="rl-cell rl-state">{{if .Purge}}{{template "chip" .Purge}}{{else}}{{template "chip" $chip}}{{end}}</span></li>{{end}}</ul>
+    <li id="retired-{{.ID}}"><span class="rl-host"><a href="/devices/{{.ID}}" class="hostname">{{.Host}}</a>{{if .NameHint}}<span class="devhint">{{.NameHint}}</span>{{end}}</span>{{if $cust}}<span class="rl-cell">{{if .Customer}}<a class="rl-cust" href="/customers/{{.CustomerID}}">{{.Customer}}</a>{{end}}</span>{{end}}<span class="rl-cell rl-when">{{if .When}}<span class="sr-only">retired </span><time class="meta-mono" datetime="{{.ISO}}">{{.When}}</time>{{end}}</span><span class="rl-cell rl-state">{{if .Purge}}{{template "chip" .Purge}}{{else}}{{template "chip" $chip}}{{end}}</span></li>{{end}}</ul>
 </details>{{end}}{{end}}
 
 {{/* m3_notice: the result of an action that came back to a list page. */}}

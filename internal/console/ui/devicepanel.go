@@ -80,6 +80,10 @@ type HistoryView struct {
 	Empty   *EmptyView
 	Summary string
 	Action  string
+	// Downloads are the zip downloads of the device (PL-D, history_downloads_pld.go): they leave no run, so the
+	// runs above never hold them. DownloadsMore says older ones are not listed; DownloadsErr that the read failed.
+	Downloads                   []DownloadRow
+	DownloadsMore, DownloadsErr bool
 }
 
 type histQuery struct {
@@ -180,6 +184,9 @@ func (s *Service) historyView(r *http.Request, p *auth.Principal, dev store.Devi
 		return listURL(base, m.values())
 	}
 	h := &HistoryView{Action: base}
+	var dlOK bool
+	h.Downloads, h.DownloadsMore, dlOK = s.downloadRows(r.Context(), p, dev.ID, c)
+	h.DownloadsErr = !dlOK
 	for _, ru := range pageData.Items {
 		rr := runRow(ru, c)
 		when := ru.StartedAt

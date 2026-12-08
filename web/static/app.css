@@ -1137,6 +1137,9 @@ table.fleet.tokens td.act .inline-form { display: inline-flex; margin-left: 6px;
 .retired-list li.rl-head { min-height: 28px; border-top: 0; font: 500 10.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-muted); }
 .retired-list li.rl-head:hover { background: none; }
 .retired-list .hostname { padding: 0; overflow-wrap: anywhere; }
+.retired-list .rl-host { min-width: 0; overflow-wrap: anywhere; }
+/* PL-D: tells two devices of one name apart (enrolled date and the end of the id). Tokens only. */
+.devhint { margin-left: 8px; color: var(--text-muted); font: 400 11.5px/1.3 var(--font-mono); overflow-wrap: anywhere; }
 .retired-list .rl-cust { color: var(--text-muted); }
 .retired-list .rl-when { white-space: nowrap; }
 .retired-list .rl-state { display: inline-flex; gap: 6px; }
@@ -1144,7 +1147,7 @@ table.fleet.tokens td.act .inline-form { display: inline-flex; margin-left: 6px;
   .retired-list, .retired-list.has-cust { display: block; width: auto; }
   .retired-list li { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 7px 12px; }
   .retired-list li.rl-head { display: none; }
-  .retired-list .hostname { flex: 1 0 100%; }
+  .retired-list .rl-host { flex: 1 0 100%; } /* the flex item is the wrapper of the name and its same-name hint (PL-D), not the link */
 }
 table.fleet tr.retired-row td { padding: 4px 12px; white-space: normal; }
 table.fleet tbody[data-collapsed="true"] tr.retired-row { display: none; }

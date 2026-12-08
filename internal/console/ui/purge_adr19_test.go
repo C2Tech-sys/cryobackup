@@ -484,7 +484,9 @@ func TestADR19_LayoutAtBothWidthsAndThemes(t *testing.T) {
 	if i < 0 {
 		t.Fatal("the ADR 0019 block is not where the test expects it")
 	}
-	bad := e.layout(t, layoutOpts{Path: pages["purge_dialog"], CSS: css[:i], W: 390, H: 900, Probe: layoutProbe})
+	// 320 px, not 390: a retired device's action bar holds only Purge now (PL-D), so its popover starts at the left edge
+	// and the unstyled one still fits at 390; it does not at 320.
+	bad := e.layout(t, layoutOpts{Path: pages["purge_dialog"], CSS: css[:i], W: 320, H: 900, Probe: layoutProbe})
 	if bad["outside"] == 0 && bad["overflow"] <= 0.5 {
 		t.Error("the layout test cannot tell a purge dialog that runs off a phone from one that fits")
 	}

@@ -116,6 +116,7 @@ func (s *Service) boardData(ctx context.Context, p *auth.Principal, f health.Fle
 
 	deviceFilter := tree != nil // a state, an age segment or a view's clauses: customers with no device cannot match them
 	running, total, shown := 0, 0, 0
+	hints := s.sameNameHints(ctx, p, c) // PL-D (f)
 	rowsByCustomer := map[string][]DeviceRow{}
 	for _, cs := range f.View.Customers {
 		custOK := bq.Cust == "" || customerSeg(cs.Status) == bq.Cust
@@ -134,7 +135,9 @@ func (s *Service) boardData(ctx context.Context, p *auth.Principal, f health.Fle
 				continue
 			}
 			shown++
-			rows = append(rows, deviceRow(ds, m, strips, ri, c))
+			row := deviceRow(ds, m, strips, ri, c)
+			row.NameHint = hints.of(ds.ID)
+			rows = append(rows, row)
 		}
 		rowsByCustomer[cs.ID] = rows
 	}
@@ -167,7 +170,7 @@ func (s *Service) boardData(ctx context.Context, p *auth.Principal, f health.Fle
 		if b.Filter.Active {
 			g.Collapsed = false // every matching group is open, so the rows on screen are the count (fresh.js keeps it so)
 		} else {
-			g.Retired = markPurging(customerFold(cs, c), purging, purgingOK) // M3-T6, ADR 0019
+			g.Retired = markPurging(hints.markFold(customerFold(cs, c)), purging, purgingOK) // M3-T6, ADR 0019
 		}
 		b.Groups = append(b.Groups, g)
 	}

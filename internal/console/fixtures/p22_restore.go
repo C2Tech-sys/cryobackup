@@ -30,7 +30,7 @@ const (
 	// P22BigFolder holds P22BigCount files: the wizard pages it 500 at a time.
 	P22BigFolder = "/D/Practice/Scans"
 	P22BigCount  = 2000
-	// P22FormsFolder holds nested folders, a long name and a link (left out of a zip).
+	// P22FormsFolder holds nested folders, a long name and a link (a link is not restored).
 	P22FormsFolder = "/D/Practice/Forms"
 	// P22LongName is a file name long enough to wrap on a phone.
 	P22LongName = "Signed and scanned consent form for the annual eye examination, second copy for the practice records 2026.pdf"
@@ -117,7 +117,7 @@ func P22Restores() []P22Restore {
 				Errors: []store.RestoreClassCounted{{Class: "access_denied", Count: 3}, {Class: "target_locked", Count: 1}, {Class: "other", Count: 1}}}, Age: 5 * h, Started: 5 * h, Finished: 4*h + 50*m},
 		{Key: "device-failed-auth", Title: "Failed: gateway refused the login", Host: "FRONTDESK-H1", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteNever, Status: "failed", ErrorClass: "auth", Count: 1, Age: 26 * h, Started: 26 * h, Finished: 26 * h},
 		{Key: "device-failed-disk", Title: "Failed: not enough free space", Host: "FRONTDESK-H1", Mode: store.RestoreModeDevicePath, Overwrite: store.RestoreOverwriteNever, Status: "failed", ErrorClass: "disk", Count: 2, Age: 27 * h, Started: 27 * h, Finished: 27 * h},
-		{Key: "device-failed-guard", Title: "Failed: safety check refused the folder", Host: "FRONTDESK-H1", Mode: store.RestoreModeDevicePath, Overwrite: store.RestoreOverwriteNever, Status: "failed", ErrorClass: "guard_refused", Count: 1, Age: 28 * h, Started: 28 * h, Finished: 28 * h},
+		{Key: "device-failed-guard", Title: "Failed: safety check stopped a new-folder restore", Host: "FRONTDESK-H1", Mode: store.RestoreModeDevicePath, Overwrite: store.RestoreOverwriteNever, Status: "failed", ErrorClass: "guard_refused", Count: 1, Age: 28 * h, Started: 28 * h, Finished: 28 * h},
 		{Key: "device-failed-nothing", Title: "Failed: nothing matched", Host: "FRONTDESK-H1", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteNever, Status: "failed", ErrorClass: "nothing_matched", Count: 1, Age: 29 * h, Started: 29 * h, Finished: 29 * h},
 		{Key: "device-failed-interrupted", Title: "Failed: interrupted", Host: "FRONTDESK-H1", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteIfChanged, Status: "failed", ErrorClass: "interrupted", Count: 2,
 			Progress: store.DeviceRestoreProgress{Outcome: "interrupted", FilesRestored: 88, BytesRestored: 64_000_000}, Age: 30 * h, Started: 30 * h, Finished: 29 * h},

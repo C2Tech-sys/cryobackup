@@ -177,7 +177,7 @@ func TestM3T6B_TheRetireDialog(t *testing.T) {
 	id := e.dev["FRONTDESK-01"]
 	page := e.page("/devices/"+id, 200)
 	mustContain(t, "dialog", page, `act-retire`, `action="/ui/devices/`+id+`/retire"`, `name="reason"`, `name="confirm"`, `name="final_backup"`, `name="replaced_by"`, "Retire device",
-		"Deletes nothing", "not available in the console yet", "reads MISSING, or ONBOARDING while its onboarding window is open", "Uninstall the agent", "recurring RMM script",
+		"Deletes nothing", "they cannot be restored to the machine", "reads MISSING, or ONBOARDING while its onboarding window is open", "Uninstall the agent", "recurring RMM script",
 		"at the next sync", "If that sync fails")
 	if strings.Contains(page, "Revokes its gateway login and device token now") {
 		t.Error("the dialog promises the login is gone at once: the sync can fail")
@@ -222,7 +222,7 @@ func TestM3T6B_TheRetireDialog(t *testing.T) {
 		t.Fatalf("device.retire audit rows = %d, want 1", n)
 	}
 	after := e.page("/devices/"+id+"?cmd=retired_ok", 200)
-	mustContain(t, "after", after, "Device retired.", "RETIRED", "Reason: dead lab machine.", "DR-OFFICE-PC", "Already retired.", "Its repository is kept", "Uninstall the agent", "recurring RMM script")
+	mustContain(t, "after", after, "Device retired.", "RETIRED", "Reason: dead lab machine.", "DR-OFFICE-PC", "Its repository is kept", "downloaded from it as a zip", "Uninstall the agent", "recurring RMM script")
 	if strings.Contains(after, "never seen") || strings.Contains(after, "history unavailable") {
 		t.Error("the retired device's page reads as if data were missing: the engine loads no presence or strip for it, on purpose")
 	}

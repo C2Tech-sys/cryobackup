@@ -184,6 +184,7 @@ func (s *Service) buildDevTable(ctx context.Context, p *auth.Principal, fleet he
 		t.Heads = append(t.Heads, head)
 	}
 	// rows
+	hints := s.sameNameHints(ctx, p, c) // PL-D (f)
 	rows := make([]DevRow, 0, len(tb.Rows))
 	for _, r := range tb.Rows {
 		ds := r.State
@@ -200,6 +201,7 @@ func (s *Service) buildDevTable(ctx context.Context, p *auth.Principal, fleet he
 		if dr.Agent == "" {
 			dr.Agent = agentLabel(r.AgentVersion)
 		}
+		dr.NameHint = hints.of(r.ID)
 		row := DevRow{DeviceRow: dr, Customer: r.CustomerName, CustomerID: r.CustomerID, Friendly: r.FriendlyName, OS: osLabel(r.OSVersion), Retired: r.RetiredAt != nil}
 		row.NextText, row.NextTitle, row.NextClass = nextDueView(r.Next, c)
 		rows = append(rows, row)
@@ -210,7 +212,7 @@ func (s *Service) buildDevTable(ctx context.Context, p *auth.Principal, fleet he
 		t.Retired = foldOf(customerPtrs(fleet), c, spec.CustomerID == "", func(d state.DeviceState) bool {
 			return (q.Customer == "" || d.CustomerID == q.Customer) && strings.Contains(strings.ToLower(d.Hostname), search)
 		})
-		t.Retired = s.withPurging(ctx, p, t.Retired) // ADR 0019
+		t.Retired = s.withPurging(ctx, p, hints.markFold(t.Retired)) // ADR 0019
 	}
 	// pager
 	t.Pager = buildPager(tb.Page, "devices",

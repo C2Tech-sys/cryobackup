@@ -93,9 +93,8 @@ func TestActionMenuReflectsTheDevice(t *testing.T) {
 	mustContain(t, "unseen with a queued backup", body, "QUEUED", "Back up now queued", "Undo", `/commands/`)
 	// A parked device cannot be backed up on demand, and says why.
 	mustContain(t, "parked", e.page("/devices/"+e.dev["XRAY-OLD-01"], 200), "Resume first.")
-	// A retired device offers nothing.
+	// A retired device offers no command (PL-D; the PL-D tests pin the rest).
 	body = e.page("/devices/"+e.dev["OLD-RECEPTION-PC"], 200)
-	mustContain(t, "retired", body, "Retired.")
 	if strings.Contains(body, `/backup-now"`) {
 		t.Error("a retired device offers Back up now")
 	}

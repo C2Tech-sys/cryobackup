@@ -14,7 +14,7 @@
 {{template "gauge" .Gauge}}{{template "roll" .Roll}}
 </div></th></tr>
 {{range .Rows}}<tr id="dev-{{.ID}}" class="dev">
-<td class="dev-cell"><a class="hostname" href="/devices/{{.ID}}">{{.Host}}</a>{{if .Meta}}<small>{{.Meta}}</small>{{end}}</td>
+<td class="dev-cell"><a class="hostname" href="/devices/{{.ID}}">{{.Host}}</a>{{if .NameHint}}<span class="devhint">{{.NameHint}}</span>{{end}}{{if .Meta}}<small>{{.Meta}}</small>{{end}}</td>
 <td class="state-cell">{{range .Chips}}{{template "chipbtn" .}} {{end}}{{template "badges" .Badges}}</td>
 <td class="age{{if .AgeClass}} {{.AgeClass}}{{end}}">{{if .AgeGlyph}}<i class="g g-{{.AgeGlyph}}" aria-hidden="true"></i>{{end}}{{.AgeText}}{{if .AgeSub}}<small>{{.AgeSub}}</small>{{end}}</td>
 <td class="strip-cell">{{template "strip" .Strip}}</td>

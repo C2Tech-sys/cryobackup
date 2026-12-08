@@ -355,6 +355,8 @@ type DeviceRow struct {
 	AgeGlyph string
 	Strip    StripView
 	Agent    string
+	// NameHint tells two devices of one name apart (PL-D, samename_pld.go); "" when the name is not shared.
+	NameHint string
 }
 
 // GaugeView is the inline health gauge.

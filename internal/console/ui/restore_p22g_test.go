@@ -432,7 +432,7 @@ func TestP22G_EveryStatusHasAFixtureAndItsSentence(t *testing.T) {
 		"device-partial":            {"RESTORED WITH ERRORS", "Errors by class: access_denied 3, target_locked 1, other 1.", "Windows refused access", "file held open by another program", "Not restored"},
 		"device-failed-auth":        {"FAILED", "the gateway refused the device&#39;s login", `role="alert"`},
 		"device-failed-disk":        {"FAILED", "not enough free space on the device (see the device&#39;s log for the numbers)"},
-		"device-failed-guard":       {"FAILED", "failed its safety check"},
+		"device-failed-guard":       {"FAILED", "safety check stopped the restore", "No file that was already on the device was changed", "a link, junction or mount point", "says which check failed, never the folder", "download the files as a zip instead"},
 		"device-failed-nothing":     {"FAILED", "nothing in the backup matched the selection"},
 		"device-failed-interrupted": {"FAILED", "the restore was cut short", "may be incomplete"},
 		"device-failed-repo":        {"FAILED", "could not reach its repository"},
