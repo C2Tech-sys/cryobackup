@@ -121,12 +121,14 @@ func (w *Worker) probeTarget() (*target, error) {
 
 // listKeysCommand builds `restic list keys --no-lock`: list takes a
 // non-exclusive lock by default, which would write a lock object every probe.
+// It runs under its own Kind, restic.KindListKeys (PL-I): it used to borrow
+// KindCatConfig, which made one probe's two runs look like two cat config runs.
 func listKeysCommand(c restic.Common) (restic.Command, error) {
 	if _, err := restic.CatConfig(c); err != nil {
 		return restic.Command{}, err
 	}
 	args := append([]string{"list", "keys", "--no-lock"}, c.Extra...)
-	return restic.Command{Kind: restic.KindCatConfig, Args: args}, nil
+	return restic.Command{Kind: restic.KindListKeys, Args: args}, nil
 }
 
 // probeRepoCreated reports whether the probe repository was created before.

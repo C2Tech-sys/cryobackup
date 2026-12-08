@@ -71,7 +71,7 @@ func TestVocabularyMatchesSchema(t *testing.T) {
 
 func TestRecordedKinds(t *testing.T) {
 	recorded := []Kind{KindBackup, KindRestore, KindForget, KindPrune, KindCheck, KindUnlock, KindMaintenance}
-	readOnly := []Kind{KindSnapshots, KindLs, KindFind, KindDump, KindStats, KindCatConfig, KindVersion, KindInit, Kind("bogus")}
+	readOnly := []Kind{KindSnapshots, KindLs, KindFind, KindDump, KindStats, KindCatConfig, KindListKeys, KindVersion, KindInit, Kind("bogus")}
 	for _, k := range recorded {
 		if !k.Recorded() {
 			t.Errorf("%s should be recorded", k)
@@ -107,5 +107,22 @@ func TestErrorClassHardAndValid(t *testing.T) {
 		if c.Hard() {
 			t.Errorf("%q should not be hard", c)
 		}
+	}
+}
+
+// TestKindListKeys: the storage probe's `list keys` step has a Kind of its own (PL-I), distinct
+// from every other Kind, read-only (never a runs.kind value).
+func TestKindListKeys(t *testing.T) {
+	if KindListKeys != "list_keys" {
+		t.Fatalf("KindListKeys = %q, want list_keys", KindListKeys)
+	}
+	for _, k := range []Kind{KindBackup, KindRestore, KindForget, KindPrune, KindCheck, KindUnlock, KindMaintenance,
+		KindSnapshots, KindLs, KindFind, KindDump, KindStats, KindCatConfig, KindVersion, KindInit} {
+		if k == KindListKeys {
+			t.Fatalf("KindListKeys collides with %q", k)
+		}
+	}
+	if KindListKeys.Recorded() {
+		t.Fatal("KindListKeys must not be a recorded run kind")
 	}
 }

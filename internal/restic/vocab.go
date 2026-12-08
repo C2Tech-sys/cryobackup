@@ -25,8 +25,12 @@ const (
 	KindDump      Kind = "dump"
 	KindStats     Kind = "stats"
 	KindCatConfig Kind = "cat_config"
-	KindVersion   Kind = "version"
-	KindInit      Kind = "init"
+	// KindListKeys is `restic list keys --no-lock`, the first step of the console's storage probe
+	// (console/maintain/probe.go). It is its own Kind so that a probe's two restic runs are two
+	// different kinds in the log and in restic.Map; it is never recorded as a run.
+	KindListKeys Kind = "list_keys"
+	KindVersion  Kind = "version"
+	KindInit     Kind = "init"
 )
 
 // Recorded reports whether k is a value of runs.kind in the schema.

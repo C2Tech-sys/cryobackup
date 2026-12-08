@@ -586,7 +586,7 @@ func (w *Worker) execHeld(ctx context.Context, t *target, cmd restic.Command, ti
 	}
 	w.noteStorage(res)
 	w.log.Info("restic run finished",
-		attrKind(logKind(cmd)), attrDevice(t.dev.ID), attrExit(res.Exit),
+		attrKind(string(cmd.Kind)), attrDevice(t.dev.ID), attrExit(res.Exit),
 		attrOutcome(string(res.Result.Outcome)), attrElapsed(res.Elapsed))
 	if class := res.errorClass(); storageClass(class) && !res.interrupted() {
 		// An interrupted run (exit 130: the worker's own stop, or the unit's) says nothing about the
@@ -595,21 +595,9 @@ func (w *Worker) execHeld(ctx context.Context, t *target, cmd restic.Command, ti
 		// not reach and the class (network, tls, storage) go in typed fields:
 		// an expired certificate or a DNS outage names itself here.
 		w.log.Warn("restic could not reach the storage",
-			attrKind(logKind(cmd)), attrDevice(t.dev.ID), attrClass(string(class)), attrExit(res.Exit), w.attrStorageHost())
+			attrKind(string(cmd.Kind)), attrDevice(t.dev.ID), attrClass(string(class)), attrExit(res.Exit), w.attrStorageHost())
 	}
 	return res, nil
-}
-
-// logKind is the kind a restic run is logged under. It is the command's kind, except for the
-// storage probe's first step, `restic list keys --no-lock` (probe.go), which carries
-// restic.KindCatConfig because it is the probe's cat-config step: logged under that kind, every
-// probe looked like two cat config runs back to back (lab step 12), and read as a double probe.
-// It is logged as list_keys. Only the log label changes; the run's mapping is still the kind's.
-func logKind(cmd restic.Command) string {
-	if cmd.Kind == restic.KindCatConfig && len(cmd.Args) > 0 && cmd.Args[0] == "list" {
-		return "list_keys"
-	}
-	return string(cmd.Kind)
 }
 
 // attrStorageHost is the configured storage host as a typed field.
