@@ -170,8 +170,9 @@ machine that can reach production in a way that matters.
 cryo-console doctor --config /etc/cryobackup/config.json
 ```
 
-   It must print `WARN  drill  on: drill copy. ...`; the `mail password file` and `mail relay` lines
-   read `NOT CHECKED` (a drill copy sends no mail, so the production password file need not be on the VM).
+   It must print `WARN  drill  on: drill copy. ...`; the `mail relay` line reads `NOT CHECKED`, and so does
+   the `mail password file` line when `smtp.username` is set (a drill copy sends no mail, so the production
+   password file need not be on the VM); without `smtp.username` that line reads `OK  ... not used`.
    If it prints `OK  drill  off`, stop and fix the
    file. Run it again after step 5 has started the worker: the `maintenance worker` line must be `OK`,
    not `FAIL ... drill mode differs`. The agent certificate is not needed: in drill mode `tls.cert` and `tls.key` are not

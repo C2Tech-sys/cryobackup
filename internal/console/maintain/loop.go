@@ -195,6 +195,8 @@ loop:
 // devices of those rows get one `restic unlock` (stale locks only) each, at most
 // interruptedDumpDevices of them, in the background, after interruptedDumpDelay so
 // that the console has recorded the failure of a worker restarted within a second.
+// The delay and the unlocks end with Loop's context (a stop during them starts no
+// restic run) as well as with Drain's, and Drain waits for them while they run.
 // A download that failed for another reason (a browser that went away) leaves no
 // stale lock, and unlock then removes nothing: the cost is one restic run.
 const (
@@ -221,8 +223,16 @@ func (w *Worker) unlockInterruptedDumps(ctx context.Context) {
 		}
 	}
 	w.goBackground(func(bg context.Context) {
+		// The delay and the unlocks end with Loop's context as well as with Drain's:
+		// a stop within the delay starts no restic run, and Drain (tracked work) does
+		// not wait out its grace for a wait that nobody needs any more.
+		bg, stop := context.WithCancel(bg)
+		defer stop()
+		defer context.AfterFunc(ctx, stop)()
+		timer := time.NewTimer(interruptedDumpDelay)
+		defer timer.Stop()
 		select {
-		case <-time.After(interruptedDumpDelay):
+		case <-timer.C:
 		case <-bg.Done():
 			return
 		}
