@@ -110,9 +110,12 @@ func TestPLCLoopStartUnlocksAfterADownloadThatFailedSinceThePreviousPass(t *test
 // TestPLCLoopStopCutsADownloadAndDrainUnlocksIt: Loop's context is done while a download
 // streams over the admin-path socket, and the download then ends in an error (the browser
 // goes away) while the server is still waiting out its shutdown grace, which is BEFORE Drain
-// begins: the server cannot finish its shutdown before the handler returns. Loop must have
-// told the worker it is stopping, or that end is not noted as a cut and nothing unlocks the
-// repository (Drain finds no flight). Fails when Loop does not set stopping.
+// begins: within its shutdown grace (shutdownGrace, 10 s) the server does not finish its
+// shutdown before the handler returns. Loop must have told the worker it is stopping, or that
+// end is not noted as a cut and nothing unlocks the repository (Drain finds no flight). Fails
+// when Loop does not set stopping, provided the download ends inside that grace (the test
+// cancels it about 2 s in); on a machine slow enough to pass the grace, Drain's own stopDumps
+// takes the flight and the test can pass without the flag, but it never fails with it.
 func TestPLCLoopStopCutsADownloadAndDrainUnlocksIt(t *testing.T) {
 	sock := shortSocket(t)
 	e := newTenv(t, stalledDumpRules(t, 0), func(c *Config) { c.SocketPath = sock; c.TickEvery = time.Hour })
