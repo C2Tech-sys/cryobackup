@@ -18,9 +18,20 @@ import (
 // logx replaces a whole message with "<path:hmac8>" when any token is outside its
 // accepted shapes (an apostrophe, a hyphenated word, a dotted name), so a WARN read
 // "<path:9d0a4bab>" instead of "forget not run: ...". This scans every non-test file
-// of the package for X.Debug/Info/Warn/Error calls whose first argument is a string
-// constant and asserts logx keeps it unchanged.
+// of the package for X.Debug/Info/Warn/Error, X.DebugContext/InfoContext/WarnContext/ErrorContext
+// and X.Log/LogAttrs calls whose message argument is a string constant and asserts logx keeps it
+// unchanged.
 // Mutant killed: any message with a rejected token (the old "the dry run's answer").
+
+// messageArg is the position of the message among the arguments of each logging method: first for
+// Debug, Info, Warn and Error; second for their Context forms (the context comes first); third for
+// Log and LogAttrs (context, level, message). PL-C: the scan used to read only the first four
+// methods, so a message passed to any of the others escaped it.
+var messageArg = map[string]int{
+	"Debug": 0, "Info": 0, "Warn": 0, "Error": 0,
+	"DebugContext": 1, "InfoContext": 1, "WarnContext": 1, "ErrorContext": 1,
+	"Log": 2, "LogAttrs": 2,
+}
 
 // logMessage is one constant log message and where it is.
 type logMessage struct {
@@ -28,8 +39,8 @@ type logMessage struct {
 	msg string
 }
 
-// constantLogMessages returns every X.Debug/Info/Warn/Error(<string constant>, ...) call
-// in the non-test .go files of dir. A first argument that is a literal or a `+` of
+// constantLogMessages returns every logging call (messageArg) whose message argument is a
+// string constant, in the non-test .go files of dir. A message that is a literal or a `+` of
 // literals counts; anything else (no such call exists today) is reported separately.
 func constantLogMessages(t *testing.T, dir string) (msgs []logMessage, dynamic []string) {
 	t.Helper()
@@ -52,21 +63,20 @@ func constantLogMessages(t *testing.T, dir string) (msgs []logMessage, dynamic [
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
+			if !ok {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
 			if !ok {
 				return true
 			}
-			switch sel.Sel.Name {
-			case "Debug", "Info", "Warn", "Error":
-			default:
+			at, ok := messageArg[sel.Sel.Name]
+			if !ok || len(call.Args) <= at {
 				return true
 			}
 			pos := fset.Position(call.Pos())
 			where := filepath.Base(pos.Filename) + ":" + strconv.Itoa(pos.Line)
-			if s, ok := constString(call.Args[0]); ok {
+			if s, ok := constString(call.Args[at]); ok {
 				msgs = append(msgs, logMessage{where, s})
 			} else if isLogger(sel.X) {
 				dynamic = append(dynamic, where)
@@ -148,5 +158,50 @@ func TestLogMessageScanCatchesTheOldForgetMessage(t *testing.T) {
 	}
 	if msgs[1].msg != "device retention step finished" || !logx.FreeTextKept(msgs[1].msg) {
 		t.Fatalf("folded message = %q", msgs[1].msg)
+	}
+}
+
+// PL-C: the scan reads the message where each method keeps it. Context forms take it second, Log and
+// LogAttrs third; a call too short to hold one, or a method it does not know, is skipped.
+func TestLogMessageScanReadsEveryLoggingMethod(t *testing.T) {
+	dir := t.TempDir()
+	src := `package x
+
+func f(w *W) {
+	w.log.Debug("m debug")
+	w.log.DebugContext(ctx, "m debug ctx")
+	w.log.InfoContext(ctx, "m info ctx", 1)
+	w.log.WarnContext(ctx, "the dry run's answer")
+	w.log.ErrorContext(ctx, "m"+" error ctx")
+	w.log.Log(ctx, lvl, "m log", 1)
+	w.log.LogAttrs(ctx, lvl, "m log attrs")
+	w.log.LogAttrs(ctx, lvl, msg)
+	w.log.Log(ctx)
+	w.log.Other("not a logging method")
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	msgs, dynamic := constantLogMessages(t, dir)
+	var got []string
+	for _, m := range msgs {
+		got = append(got, m.msg)
+	}
+	want := []string{"m debug", "m debug ctx", "m info ctx", "the dry run's answer", "m error ctx", "m log", "m log attrs"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("messages = %q, want %q", got, want)
+	}
+	if len(dynamic) != 1 {
+		t.Fatalf("dynamic = %v, want the one LogAttrs(ctx, lvl, msg)", dynamic)
+	}
+	redacted := 0
+	for _, m := range msgs {
+		if !logx.FreeTextKept(m.msg) {
+			redacted++
+		}
+	}
+	if redacted != 1 {
+		t.Fatalf("%d messages would be redacted, want the apostrophe one only", redacted)
 	}
 }

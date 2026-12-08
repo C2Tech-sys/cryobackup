@@ -505,6 +505,17 @@ func (w *Worker) forgetIn(ctx context.Context, s *session, req adminpath.ForgetR
 	} else if rres.Exit == 0 {
 		st.Removed = v.Remove // exit 0 removed what was asked; the document was unreadable
 	}
+	// Exit 0 is restic's own word that the forget is done, so a count below the dry run's stays a
+	// success: the likeliest cause is a snapshot removed between the two runs, and a forget that
+	// really did not remove what it planned plans it again at the next pass (the dry run is fresh
+	// each time), which then shows here again, in the run's stats (remove against removed) and in
+	// the journal. Failing the run would raise MAINT_FAILED and retry on the failure schedule for a
+	// harmless race. What must not happen is the silence: an empty answer used to record removed 0
+	// with no word said (P23-R1 LOW).
+	if rres.Exit == 0 && !rres.TimedOut && !rres.Canceled && rres.StdoutErr == nil && st.Removed < v.Remove {
+		w.log.Warn("forget exited 0 but removed fewer snapshots than the dry run planned",
+			attrDevice(id), attrClass("forget_short"), logx.Count("planned", v.Remove), logx.Count("removed", st.Removed))
+	}
 	o := w.finishOp(ctx, runID, id, restic.KindForget, rres, st, nil)
 	o.guard, o.removed = guardPassed, st.Removed
 	out := removed
