@@ -101,6 +101,18 @@ func (w *Worker) Loop(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// stopping tells a download that ends in an error from now on that the shutdown
+	// cut it (dumpEnd), so Drain removes the lock its killed restic left.
+	w.stopping.Store(false)
+	go func() {
+		<-ctx.Done()
+		w.stopping.Store(true)
+	}()
+	// A worker that died in the middle of a download (kill, power cut, a stop that did
+	// not get to clean up) left a lock behind: removed once, in the background, a
+	// short while after start (interruptedDumps).
+	w.unlockInterruptedDumps(ctx)
+
 	var wg sync.WaitGroup
 	serveErr := make(chan error, 1)
 	wg.Add(1)
@@ -169,6 +181,99 @@ loop:
 		return fmt.Errorf("maintain: admin-path server: %w", err)
 	}
 	return nil
+}
+
+// The start-up unlock after an interrupted download (lab step 12: a worker stopped in
+// the middle of a zip download left its restic lock in the device repository for
+// days, because the idle watchdog's unlock dies with the process and nothing
+// re-armed it). The console records no download as it starts, so the record used is
+// what it writes when one fails: a restore_requests row of mode download_zip with a
+// failure class and a finished_at (restores.failed; a worker that vanishes mid
+// stream is class unavailable). Downloads that failed since the previous
+// scheduler pass began belong to the process that died (that pass is the last thing
+// the previous worker recorded); with no previous pass the last 24 hours count. The
+// devices of those rows get one `restic unlock` (stale locks only) each, at most
+// interruptedDumpDevices of them, in the background, after interruptedDumpDelay so
+// that the console has recorded the failure of a worker restarted within a second.
+// A download that failed for another reason (a browser that went away) leaves no
+// stale lock, and unlock then removes nothing: the cost is one restic run.
+const (
+	interruptedDumpDevices  = 16
+	interruptedDumpFallback = 24 * time.Hour
+)
+
+// interruptedDumpDelay is a variable so that a test can shorten it.
+var interruptedDumpDelay = 30 * time.Second
+
+// unlockInterruptedDumps reads when the previous scheduler pass began (it must run
+// before this process's first pass overwrites it) and starts the background unlock.
+func (w *Worker) unlockInterruptedDumps(ctx context.Context) {
+	if w.inDrill() {
+		return
+	}
+	since := w.clock().Add(-interruptedDumpFallback)
+	if js, err := w.st.GetJobState(ctx, SchedulerJob); err == nil {
+		switch {
+		case js.LastStartedAt != nil:
+			since = js.LastStartedAt.Add(-w.cfg.TickEvery)
+		case js.LastFinishedAt != nil:
+			since = js.LastFinishedAt.Add(-w.cfg.TickEvery)
+		}
+	}
+	w.goBackground(func(bg context.Context) {
+		select {
+		case <-time.After(interruptedDumpDelay):
+		case <-bg.Done():
+			return
+		}
+		ids, err := w.interruptedDumps(bg, since)
+		if err != nil {
+			if bg.Err() == nil {
+				w.log.Warn("interrupted downloads could not be looked up; their stale locks wait for the scheduled unlock step", attrClass(string(restic.ClassInternal)))
+			}
+			return
+		}
+		for _, id := range ids {
+			if bg.Err() != nil {
+				return
+			}
+			uctx, cancel := context.WithTimeout(bg, w.cfg.Timeouts.Unlock+closeTimeout)
+			ur, err := w.unlock(uctx, id, false, triggerSchedule)
+			cancel()
+			switch {
+			case err == nil && ur.Exit == 0:
+				w.log.Info("stale lock removed after a download that failed before this start", attrDevice(id))
+			case bg.Err() == nil:
+				w.log.Warn("stale lock not removed after a download that failed before this start; the scheduled unlock step retries it",
+					attrDevice(id), attrClass("dump_start_unlock"), attrExit(ur.Exit))
+			}
+		}
+	})
+}
+
+// interruptedDumps lists the devices with a download that failed at or after since,
+// at most interruptedDumpDevices, in id order.
+func (w *Worker) interruptedDumps(ctx context.Context, since time.Time) ([]string, error) {
+	var ids []string
+	err := w.st.Read(ctx, func(tx *store.Tx) error {
+		rows, err := tx.Query(`
+			SELECT DISTINCT device_id FROM restore_requests
+			WHERE mode = 'download_zip' AND error_class IS NOT NULL AND error_class <> '' AND finished_at >= ?
+			ORDER BY device_id LIMIT ?`, since.UnixMilli(), interruptedDumpDevices)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	})
+	return ids, err
 }
 
 // cycle is RunOnce with the error logged: the loop must keep ticking.

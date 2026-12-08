@@ -72,6 +72,15 @@ type Worker struct {
 	mu         sync.Mutex
 	retryAfter map[string]time.Time // step 1 reschedule, per device
 
+	// The downloads in flight (dump_multi.go): what Drain stops at shutdown, and the
+	// devices whose download a shutdown cut, whose restic lock Drain then removes.
+	// stopping is set once Loop's context is done, before the admin-path server
+	// closes the connections of the downloads it cuts.
+	dumpMu      sync.Mutex
+	dumpFlights map[*dumpFlight]struct{}
+	dumpCut     map[string]struct{}
+	stopping    atomic.Bool
+
 	// retentionRunning is set while a retention step (retention.go, ADR 0034)
 	// runs in this process: one at a time, beside the scheduler pass.
 	retentionRunning atomic.Bool
