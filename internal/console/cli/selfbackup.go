@@ -368,7 +368,7 @@ func selfBackupRestore(args []string, io IO) int {
 		files = "console.db, config.json, manifest.json"
 	}
 	fmt.Fprintln(w, "  in --out  "+files)
-	fmt.Fprint(w, selfRestoreNext(res.ConfigIncluded))
+	fmt.Fprint(w, selfRestoreNextFor(repo.Drill, res.ConfigIncluded))
 	return ExitOK
 }
 
@@ -390,6 +390,41 @@ func selfRestoreNext(config bool) string {
 		"  5. systemctl start cryo-console cryo-maintain rclone-gateway; cryo-console doctor --config /etc/cryobackup/config.json.\n" +
 		"  Lost (ADR 0029): everything after this snapshot. Devices enrolled since are refused and must enroll again.\n" +
 		"  manifest.json is for your records; the console does not read it. Runbook: docs/runbooks/console-disaster-recovery.md\n"
+}
+
+// selfRestoreNextFor is the "next steps" text of a restore: the production rebuild's, or with
+// --drill (or CRYO_DRILL) the drill's.
+func selfRestoreNextFor(drill, config bool) string {
+	if drill {
+		return selfRestoreNextDrill(config)
+	}
+	return selfRestoreNext(config)
+}
+
+// selfRestoreNextDrill is what to do after a restore run with --drill (a drill VM, ADR 0029
+// ruling C8; docs/runbooks/console-disaster-recovery.md section 5). It is not selfRestoreNext:
+// a drill copy starts neither the gateway nor anything that reaches production, issues no
+// certificate and changes no DNS, and is destroyed afterwards.
+func selfRestoreNextDrill(config bool) string {
+	cfgStep := "  2. config.json was not in this snapshot: write /etc/cryobackup/config.json from your records, with \"drill\": true (deploy/systemd/README.md).\n"
+	if config {
+		cfgStep = "  2. config.json -> /etc/cryobackup/config.json (root:cryobackup, 0640), then set \"drill\": true in it BEFORE anything starts.\n"
+	}
+	cfgStep += "     Keep admin_listen on 127.0.0.1 and reach it through an SSH tunnel; if admin.tls names certificate files,\n" +
+		"     issue a throwaway self-signed pair on this VM or clear both keys. tls.cert and tls.key are not needed.\n"
+	return "\nDRILL: next, on the drill VM only (standard layout of deploy/systemd; the paths in config.json win):\n" +
+		"  1. console.db -> the db_path of config.json (standard /var/lib/cryobackup/console.db), owner cryobackup, mode 0640;\n" +
+		"     delete any console.db-wal and console.db-shm beside it first.\n" +
+		cfgStep +
+		"  3. master.key, rclone-admin.conf and maintain.env from the offline kit go in /etc/cryobackup/; make sure no\n" +
+		"     CRYO_DRILL=false is left in maintain.env (an environment value beats the file). Nothing else of the kit is needed:\n" +
+		"     no gateway files, no mail password file, no TLS keys, and no certificate or DNS change.\n" +
+		"  4. cryo-console doctor --config /etc/cryobackup/config.json must print WARN drill on: drill copy. If it prints OK drill off, stop and fix the file.\n" +
+		"  5. systemctl start cryo-maintain cryo-console (start, not enable). Do NOT start rclone-gateway. Never start either with drill mode off.\n" +
+		"     The console must log DRILL COPY, and nothing may listen on the agent port.\n" +
+		"  6. Sign in through the tunnel, browse a real snapshot, download one small file as a zip, and confirm that no mail arrived.\n" +
+		"  7. Destroy the VM, disks included: it holds the master key and the admin credential.\n" +
+		"  manifest.json is for your records; the console does not read it. Runbook: docs/runbooks/console-disaster-recovery.md section 5\n"
 }
 
 // selfRestoreFailure prints a failure of list or restore and returns its exit

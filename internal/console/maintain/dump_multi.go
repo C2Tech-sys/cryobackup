@@ -81,6 +81,7 @@ var (
 	errDumpIdle   = errors.New("maintain: restic sent no data within the idle limit")
 	errUnsafeName = errors.New("maintain: an archive entry name could escape its folder")
 	errDestFailed = errors.New("maintain: the stream destination failed")
+	errShutdown   = errors.New("maintain: the worker is shutting down")
 )
 
 // skippedLines are the lines of CRYOBACKUP-SKIPPED.txt, in order, with the
@@ -150,7 +151,9 @@ type selection struct {
 // dumpMulti streams sels of snapshot snapID as one zip into dst (see the file
 // comment). ctx already carries the dump timeout and t the unlocked
 // repository; the caller holds the stream slot.
-func (w *Worker) dumpMulti(ctx context.Context, t *target, snapID string, sels []*selection, dst io.Writer) (adminpath.DumpResult, error) {
+func (w *Worker) dumpMulti(ctx context.Context, t *target, snapID string, sels []*selection, dst io.Writer) (_ adminpath.DumpResult, derr error) {
+	ctx, fl := w.dumpBegin(ctx, t.dev.ID)
+	defer func() { w.dumpEnd(fl, derr) }()
 	snapID, elapsed, err := w.lookupSelections(ctx, t, snapID, sels)
 	if err != nil {
 		return adminpath.DumpResult{}, err
@@ -567,16 +570,20 @@ func (w *Worker) goBackground(fn func(ctx context.Context)) bool {
 }
 
 // Drain implements adminpath.Drainer: adminpath.Serve calls it once the
-// admin-path server has shut down. It refuses new background work, waits for
-// the running work until ctx ends, then cancels it and waits at most
-// closeTimeout more for it to record its run as interrupted, so the process
-// does not close the database under it. A stale lock left behind is removed
-// by the scheduler's unlock step after the next start.
+// admin-path server has shut down. It refuses new background work, stops the
+// downloads still streaming (restic is interrupted, or killed where Windows
+// cannot interrupt it), waits for the running work until ctx ends, then
+// cancels it and waits at most closeTimeout more for it to record its run as
+// interrupted, so the process does not close the database under it. Last it
+// removes the stale lock a download cut by this shutdown can have left in its
+// device repository (unlockCutDumps), bounded by shutdownUnlockBound; any other
+// stale lock is removed by the scheduler's unlock step after the next start.
 func (w *Worker) Drain(ctx context.Context) {
 	backgroundMu.Lock()
 	b := w.background()
 	b.closed = true
 	backgroundMu.Unlock()
+	flights := w.stopDumps()
 	done := make(chan struct{})
 	go func() {
 		b.wg.Wait()
@@ -584,17 +591,145 @@ func (w *Worker) Drain(ctx context.Context) {
 	}()
 	select {
 	case <-done:
-		return
 	case <-ctx.Done():
+		b.cancel()
+		t := time.NewTimer(closeTimeout)
+		select {
+		case <-done:
+		case <-t.C:
+			w.log.Warn("background work still running at shutdown", attrClass("drain_timeout"))
+		}
+		t.Stop()
 	}
-	b.cancel()
-	t := time.NewTimer(closeTimeout)
-	defer t.Stop()
-	select {
-	case <-done:
-	case <-t.C:
-		w.log.Warn("background work still running at shutdown", attrClass("drain_timeout"))
+	w.unlockCutDumps(flights)
+}
+
+// shutdownStopWait bounds how long Drain waits for a download it stopped to end
+// (restic gets runnerWaitDelay to exit after the interrupt, then is killed), and
+// shutdownUnlockBound bounds the removal of the stale locks they left, all
+// devices together. Both are variables so that a test can shorten them. The
+// worker's unit leaves systemd's default 90 s stop timeout, which both fit
+// under with the drain grace and the 10 s run close.
+var (
+	shutdownStopWait    = runnerWaitDelay + 2*time.Second
+	shutdownUnlockBound = 20 * time.Second
+)
+
+// dumpFlight is one download streaming now.
+type dumpFlight struct {
+	deviceID string
+	stop     context.CancelCauseFunc
+	done     chan struct{} // closed when dumpMulti has returned
+}
+
+// dumpBegin registers a download of deviceID and returns the context its restic
+// runs use, which Drain can cancel (errShutdown).
+func (w *Worker) dumpBegin(ctx context.Context, deviceID string) (context.Context, *dumpFlight) {
+	ctx, stop := context.WithCancelCause(ctx)
+	fl := &dumpFlight{deviceID: deviceID, stop: stop, done: make(chan struct{})}
+	w.dumpMu.Lock()
+	if w.dumpFlights == nil {
+		w.dumpFlights = map[*dumpFlight]struct{}{}
 	}
+	w.dumpFlights[fl] = struct{}{}
+	w.dumpMu.Unlock()
+	return ctx, fl
+}
+
+// dumpEnd unregisters the download. One that ends in an error while the worker
+// is shutting down (Loop's context is done, or Drain has begun) was cut by the
+// shutdown, and its device repository may keep the lock of the restic run that
+// was killed: the device is remembered for unlockCutDumps. A download that
+// completed, or failed before the shutdown began, is not: nothing then waits
+// for the lock to go stale, the idle watchdog and the scheduler own that.
+func (w *Worker) dumpEnd(fl *dumpFlight, err error) {
+	fl.stop(nil)
+	w.dumpMu.Lock()
+	delete(w.dumpFlights, fl)
+	if err != nil && w.shuttingDown() {
+		if w.dumpCut == nil {
+			w.dumpCut = map[string]struct{}{}
+		}
+		w.dumpCut[fl.deviceID] = struct{}{}
+	}
+	w.dumpMu.Unlock()
+	close(fl.done)
+}
+
+// shuttingDown reports whether the worker is on its way out: Loop's context is
+// done, or Drain has begun.
+func (w *Worker) shuttingDown() bool {
+	if w.stopping.Load() {
+		return true
+	}
+	backgroundMu.Lock()
+	defer backgroundMu.Unlock()
+	return w.background().closed
+}
+
+// stopDumps cancels every download in flight and returns them.
+func (w *Worker) stopDumps() []*dumpFlight {
+	w.dumpMu.Lock()
+	defer w.dumpMu.Unlock()
+	out := make([]*dumpFlight, 0, len(w.dumpFlights))
+	for fl := range w.dumpFlights {
+		fl.stop(errShutdown)
+		out = append(out, fl)
+	}
+	return out
+}
+
+// unlockCutDumps is the last step of Drain: it waits (shutdownStopWait) for the
+// stopped downloads to end, then runs `restic unlock` (stale locks only, never
+// --remove-all) against the repository of every device whose download the
+// shutdown cut, all together under shutdownUnlockBound. A killed restic leaves
+// its lock object behind (P22 spike, item 6), and nothing else would remove it
+// until a scheduler pass defers three times in a row. Each is recorded as a
+// console run like any unlock, trigger schedule. Drill mode runs every read
+// without a lock, so there is nothing to remove.
+func (w *Worker) unlockCutDumps(flights []*dumpFlight) {
+	if len(flights) > 0 {
+		t := time.NewTimer(shutdownStopWait)
+		for _, fl := range flights {
+			select {
+			case <-fl.done:
+			case <-t.C:
+				w.log.Warn("download still running at shutdown", attrClass("drain_dump_timeout"))
+				t.Reset(0)
+			}
+		}
+		t.Stop()
+	}
+	w.dumpMu.Lock()
+	devices := w.dumpCut
+	w.dumpCut = nil
+	w.dumpMu.Unlock()
+	if devices == nil {
+		devices = map[string]struct{}{}
+	}
+	for _, fl := range flights {
+		devices[fl.deviceID] = struct{}{}
+	}
+	if len(devices) == 0 || w.inDrill() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownUnlockBound)
+	defer cancel()
+	var wg sync.WaitGroup
+	for id := range devices {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ur, err := w.unlock(ctx, id, false, triggerSchedule)
+			if err != nil || ur.Exit != 0 {
+				w.log.Warn("stale lock not removed after a download cut by shutdown; the next scheduled unlock step retries it",
+					attrDevice(id), attrClass("dump_shutdown_unlock"), attrExit(ur.Exit))
+				return
+			}
+			w.log.Info("download cut by shutdown: its stale lock was removed", attrDevice(id))
+		}()
+	}
+	wg.Wait()
 }
 
 // zipBuilder writes the download's zip.

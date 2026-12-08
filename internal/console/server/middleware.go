@@ -10,6 +10,7 @@ import (
 
 	"github.com/c2tech-sys/cryobackup/internal/api"
 	"github.com/c2tech-sys/cryobackup/internal/console/httpx"
+	"github.com/c2tech-sys/cryobackup/internal/console/probe"
 	"github.com/c2tech-sys/cryobackup/internal/logx"
 )
 
@@ -124,6 +125,12 @@ func withAccessLog(log *logx.Logger, now func() time.Time) middleware {
 					if kind != "" {
 						attrs = append(attrs, logx.Str("actor", kind), logx.ID("actor_id", id))
 					}
+				}
+				// The console's own probe (probe.go) asks for the agent policy without a token every
+				// few minutes: its 401 looks like a failed agent login. The label is a hint for the
+				// reader, never a decision (the header is forgeable), so the line is logged as usual.
+				if r.UserAgent() == probe.SelfProbeUserAgent {
+					attrs = append(attrs, logx.Bool("self_probe", true))
 				}
 				log.LogAttrs(r.Context(), logx.LevelInfo, "request", attrs...)
 			}()

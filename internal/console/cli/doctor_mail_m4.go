@@ -115,6 +115,10 @@ func checkMailRelay(cfg config.Config, rep func(level, name, detail string)) {
 
 	if set.Username == "" {
 		rep("OK", "mail password file", "not used: without smtp.username the relay is used without signing in")
+	} else if cfg.Drill {
+		// A drill copy sends no mail (every sender is an in-process fake), so the production password
+		// file need not be on the drill VM: its absence is not a failure of the copy.
+		rep("NOT CHECKED", "mail password file", "not checked: drill copy (a drill copy sends no mail, so smtp.password_file is not needed)")
 	} else if !checkMailPasswordFile(set.PasswordFile, rep) {
 		rep("NOT CHECKED", "mail relay", "the password file cannot be used (see mail password file)")
 		return

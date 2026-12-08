@@ -389,6 +389,12 @@ func (p *Prober) check(ctx context.Context) Result {
 	return Result{OK: true, NotAfter: notAfter}
 }
 
+// SelfProbeUserAgent is the User-Agent of the console's own probe request. The server's access log
+// labels a request that carries it self_probe=true (ADR 0013), so an operator reading the log does
+// not take the probe's unauthenticated GET for a stray agent or a credential attack. It is only a
+// label: any client can send the same header, and the line is logged either way.
+const SelfProbeUserAgent = "cryo-console-self-probe"
+
 // responder sends the unauthenticated request and checks that the answer is
 // this console's agent API. It returns "" or a failure class.
 func (p *Prober) responder(ctx context.Context, rw io.ReadWriter) string {
@@ -401,7 +407,7 @@ func (p *Prober) responder(ctx context.Context, rw io.ReadWriter) string {
 		return "request"
 	}
 	req.Close = true
-	req.Header.Set("User-Agent", "cryo-console-self-probe")
+	req.Header.Set("User-Agent", SelfProbeUserAgent)
 	if err := req.Write(rw); err != nil {
 		if isTimeout(err) {
 			return "timeout"
