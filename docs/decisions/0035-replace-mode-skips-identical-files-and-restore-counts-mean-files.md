@@ -1,6 +1,6 @@
 # ADR 0035 - Replace mode skips files identical to the snapshot, and restore counts mean files
 
-**Date:** 2026-12-07 - **Status:** Proposed (awaiting operator review) - **Decider:** the operator (decision "B", 2026-12-02, during lab step 7); drafted by the foreman
+**Date:** 2026-12-07 - **Status:** Accepted (operator, 2026-12-08) - **Decider:** the operator (decision "B", 2026-12-02, during lab step 7); drafted by the foreman
 
 This ADR supersedes, in [ADR 0027](0027-restore-to-the-original-device.md), destination 3's sentence "An existing file in the
 selection is replaced by the restored one" and the consequence "Replace mode replaces the whole file", for files whose content
