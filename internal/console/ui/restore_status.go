@@ -121,7 +121,7 @@ func failureMessage(class string) string {
 }
 
 // deviceNext is what the operator does after a device restore ended with class.
-func deviceNext(status, class string) string {
+func deviceNext(status, class, mode string) string {
 	switch {
 	case status == "cancelled":
 		return "The restore command was cancelled before the device started it. Nothing was restored."
@@ -134,13 +134,34 @@ func deviceNext(status, class string) string {
 	case class == "disk":
 		return "Nothing was written. Free space on the device, or restore fewer items, then run the restore again."
 	case class == "guard_refused":
-		return "Nothing was written. The safety check refused the folder the restore works in: a link, junction or mount point, a folder owned by anyone but Administrators or SYSTEM, or one other users can open. The device's log names the drive and the check that failed, not the folder. Download the files as a zip instead, or restore to a new folder."
+		return guardRefusedNext(mode)
 	case class == "nothing_matched":
 		return "Nothing was written. Pick the items again from the snapshot listing."
 	case class == "repo_unreachable":
 		return "Nothing was restored. Check the gateway and the device's network, then run the restore again."
 	}
 	return "Nothing more was restored. The device's log has the details."
+}
+
+// guardRefusedNext is what the operator reads after the device's safety check stopped a restore. The agent
+// reports only the class: the same class covers the restore's working folders failing the root rule (a link,
+// junction or mount point, an owner other than Administrators or SYSTEM, or a folder other users can open),
+// a working folder that cannot be made, and the device's copy of restic failing its integrity check, and it
+// can come after an earlier drive of an original-location restore was already placed. So the sentence names
+// the possible causes, claims no more than every cause supports, and sends the operator somewhere that works
+// in this mode: a new-folder restore uses one fixed folder (ADR 0027), so another new folder would meet the
+// same check.
+func guardRefusedNext(mode string) string {
+	const checks = "a link, junction or mount point, a folder owned by anyone but Administrators or SYSTEM, or one other users can open"
+	const log = "The device's log says which check failed, never the folder."
+	if mode == store.RestoreModeDevicePath {
+		return "No file that was already on the device was changed: a new-folder restore writes only into its own folder. " +
+			`The safety check refused the device's CryoBackup-Restore folder (` + checks + `), or the device's copy of restic failed its integrity check. ` +
+			"Another new-folder restore would meet the same check, so download the files as a zip instead. " + log
+	}
+	return "The safety check refused one of the folders the restore works in (" + checks + "), or the device's copy of restic failed its integrity check. " +
+		"If the restore covered more than one drive, files on an earlier drive may already be in place; nothing more was restored. " +
+		"Download the files as a zip instead, or restore to a new folder. " + log
 }
 
 // closedByConsole is what the operator does after the console closed a device restore whose
@@ -318,7 +339,7 @@ func (s *Service) deviceRestoreView(ctx context.Context, v *RestoreView, rr stor
 		}
 	case "failed":
 		v.Status, v.Failed, v.Class = Chip{ID: "q", Label: "FAILED", Class: ClassCrit}, true, ClassCrit
-		v.Message = deviceNext(rr.Status, rr.ErrorClass)
+		v.Message = deviceNext(rr.Status, rr.ErrorClass, rr.Mode)
 		if oc.ClosedBy != "" {
 			v.Message = closedByConsole(v.Host, oc)
 			if oc.Late != nil && oc.Late.Status == "delivered" {
@@ -329,10 +350,10 @@ func (s *Service) deviceRestoreView(ctx context.Context, v *RestoreView, rr stor
 		}
 	case "cancelled":
 		v.Status, v.Class = Chip{ID: "q", Label: "CANCELLED", Class: ClassNeutral}, ClassNeutral
-		v.Message = deviceNext(rr.Status, rr.ErrorClass)
+		v.Message = deviceNext(rr.Status, rr.ErrorClass, rr.Mode)
 	case "expired", "purged":
 		v.Status, v.Class, v.ZipHint = Chip{ID: "q", Label: "EXPIRED", Class: ClassNeutral}, ClassNeutral, true
-		v.Message = deviceNext("expired", "")
+		v.Message = deviceNext("expired", "", rr.Mode)
 	default:
 		v.Status, v.Class = Chip{ID: "q", Label: strings.ToUpper(rr.Status), Class: ClassNeutral}, ClassNeutral
 	}

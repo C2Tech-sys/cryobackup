@@ -1147,7 +1147,7 @@ table.fleet.tokens td.act .inline-form { display: inline-flex; margin-left: 6px;
   .retired-list, .retired-list.has-cust { display: block; width: auto; }
   .retired-list li { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 7px 12px; }
   .retired-list li.rl-head { display: none; }
-  .retired-list .hostname { flex: 1 0 100%; }
+  .retired-list .rl-host { flex: 1 0 100%; } /* the flex item is the wrapper of the name and its same-name hint (PL-D), not the link */
 }
 table.fleet tr.retired-row td { padding: 4px 12px; white-space: normal; }
 table.fleet tbody[data-collapsed="true"] tr.retired-row { display: none; }

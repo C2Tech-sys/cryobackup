@@ -528,7 +528,7 @@ type Outcome struct {
 var classText = map[string]string{
 	string(api.RestoreResultDisk):            "FAILED: not enough free space on the device (see the device's log for the numbers).",
 	string(api.RestoreResultAuth):            "FAILED: the gateway refused the device's login.",
-	string(api.RestoreResultGuardRefused):    "FAILED: the device's safety check refused the restore before it wrote anything, so nothing was changed.",
+	string(api.RestoreResultGuardRefused):    "FAILED: the device's safety check stopped the restore.",
 	string(api.RestoreResultNothingMatched):  "FAILED: nothing in the backup matched the selection.",
 	string(api.RestoreResultInterrupted):     "FAILED: the restore was cut short; files already placed stay, run the restore again.",
 	string(api.RestoreResultRepoUnreachable): "FAILED: the device could not reach its repository.",

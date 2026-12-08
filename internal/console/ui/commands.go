@@ -325,7 +325,7 @@ func (s *Service) actionBar(r *http.Request, p *auth.Principal, f health.Fleet, 
 	// A retired device is offered no command at all (PL-D): its token is revoked, so none could
 	// run, and a greyed-out row of them only suggests otherwise. The page keeps Restore files
 	// (the download of ADR 0030, device.go) and, for an owner, Purge. The handlers refuse a
-	// retired device on their own (TestRetiredDeviceRefusesEveryCommand).
+	// retired device on their own (TestPLD_E_ARetiredDevicePageOffersNoCommandsAndTheHandlersRefuseThem).
 	if retired {
 		s.purgeActions(r, p, dev, &bar)
 		return bar
