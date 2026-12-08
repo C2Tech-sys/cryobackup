@@ -147,6 +147,8 @@ type RestoreData struct {
 	Page
 	DeviceID string
 	Host     string
+	// NameHint tells two devices of one name apart (PL-D); "" when the name is not shared.
+	NameHint string
 	Customer string
 	// Step is select, dest or review; Steps is the bar.
 	Step  string
@@ -219,7 +221,7 @@ func (s *Service) restoreBase(ctx context.Context, p *auth.Principal, f health.F
 			custName = c.Name
 		}
 	}
-	d := RestoreData{Page: s.page(ctx, p, f, "Restore files", "fleet", "/ui/events"), DeviceID: id, Host: dev.Hostname, Customer: custName,
+	d := RestoreData{Page: s.page(ctx, p, f, "Restore files", "fleet", "/ui/events"), DeviceID: id, Host: dev.Hostname, NameHint: s.deviceHintOf(ctx, p, dev, s.fc(ctx)), Customer: custName,
 		Dir: "/", BasketMax: restoreBasketMax, MFAWindow: int(auth.FreshMFAWindow / time.Minute), dev: dev}
 	esc, escErr := s.Store.ActiveEscrow(ctx, p.Scope, id)
 	switch {
@@ -554,7 +556,7 @@ func (s *Service) browse(r *http.Request, d *RestoreData, p *auth.Principal, sna
 func nodeWhat(t string) string {
 	switch t {
 	case "symlink":
-		return "a link: left out of a zip"
+		return "a link: links are not restored"
 	case "dev", "chardev":
 		return "a device entry"
 	case "fifo":
@@ -616,7 +618,7 @@ func (d *RestoreData) modes(chosen string) {
 	}
 	d.Modes = []ModeOpt{
 		opt(modeOriginal, "Original location, keep existing files", "Each item goes back where it was on "+d.Host+". A file that is already there is left as it is; only missing files are written. Nothing is deleted.", true),
-		opt(modeSide, "A new folder on "+d.Host, "Everything lands in a new CryoBackup-Restore folder on the system drive, named after this restore. Nothing that exists is touched.", true),
+		opt(modeSide, "A new folder on "+d.Host, "Files go to "+sideFolderPath+" on "+d.Host+". The restore id is shown when it starts. Nothing that exists is touched.", true),
 		opt(modeReplace, "Original location, replace changed files", "Each item goes back where it was; a file that differs from the snapshot is replaced by the snapshot's copy. Nothing is deleted. You type the host name to confirm.", true),
 		opt(modeZip, "Download as a zip", "The zip streams from the snapshot straight to your browser. Nothing is stored on the server. The download link works once.", false),
 	}
@@ -636,6 +638,11 @@ func (d *RestoreData) createInput(confirm string) restores.CreateInput {
 	}
 	return in
 }
+
+// sideFolderPath is where a "new folder" restore puts its files: the agent computes it itself
+// (agent restore_run.go sideRoot, api/restore.go, ADR 0027 ruling C2) and the console does not
+// know a device's system drive, so the page says "the system drive" and shows the layout.
+const sideFolderPath = `<system drive>\CryoBackup-Restore\<restore id>\<drive>\...`
 
 // restoreOfflineAfter is the engine's offline rule (state/classify.go offlineAfter: no heartbeat
 // for two minutes), restated because the engine does not export it.
@@ -716,7 +723,7 @@ func reviewWith(c fmtCtx, d *RestoreData, live liveFacts) {
 			rv.Lines = []string{"Files that already exist there are kept as they are; only missing files are written.", "Nothing on " + d.Host + " is deleted."}
 		case modeSide:
 			rv.Title = "Restore " + items + " into a new folder on " + d.Host
-			rv.Lines = []string{"Everything lands in a new CryoBackup-Restore folder on the system drive of " + d.Host + ", named after this restore.", "Nothing that exists on " + d.Host + " is touched."}
+			rv.Lines = []string{"Files go to " + sideFolderPath + " on " + d.Host + ". The restore id is shown when it starts.", "Nothing that exists on " + d.Host + " is touched."}
 		case modeReplace:
 			rv.Title = "Restore " + items + " to their original places on " + d.Host + ", replacing changed files"
 			rv.Replace = true

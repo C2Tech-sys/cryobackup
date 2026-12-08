@@ -44,6 +44,15 @@
 <td class="when"><a class="runlink" href="/runs/{{.ID}}" aria-label="Run of {{.Started}}, details"><time datetime="{{.ISO}}">{{.Started}}</time></a></td><td>{{.Kind}}</td><td>{{template "chip" .Chip}}</td><td class="wrap">{{.Summary}}</td><td class="mono">{{.Duration}}</td><td class="mono">{{.Exit}}</td><td>{{.Trigger}}</td>
 </tr>{{end}}</tbody></table></div>
 {{template "pager" .Pager}}{{end}}
+{{if .DownloadsErr}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Downloads unavailable.</b> The zip downloads of this device could not be read. This is not an empty list. Try again shortly.</div></div>{{end}}
+{{if .Downloads}}<h3 class="h-label" id="h-downloads">Zip downloads</h3>
+<div class="table-wrap" role="region" aria-label="Zip downloads" tabindex="0">
+<table class="fleet">
+<caption>Zip downloads from this device, newest first{{if .DownloadsMore}}. The newest {{len .Downloads}} are listed{{end}}</caption>
+<thead><tr><th scope="col">Requested</th><th scope="col">Outcome</th><th scope="col">Selected</th><th scope="col">Result</th><th scope="col">Fetched</th><th scope="col">By</th></tr></thead>
+<tbody>{{range .Downloads}}<tr id="dl-{{.ID}}">
+<td class="when"><a class="runlink" href="{{.Href}}" aria-label="Download requested {{.Started}}, details"><time datetime="{{.ISO}}">{{.Started}}</time></a></td><td>{{template "chip" .Chip}}</td><td>{{.Items}}</td><td class="wrap">{{.Text}}</td><td>{{.Count}}</td><td>{{.By}}</td>
+</tr>{{end}}</tbody></table></div>{{end}}
 </div>{{end}}
 
 {{define "device_settings"}}<div class="stack" id="device-settings">
@@ -102,7 +111,7 @@
 {{if .Saved}}<div class="banner ok dense" role="status"><i class="g g-ok" aria-hidden="true"></i><div class="b-text">{{.Saved}}</div></div>{{end}}
 <article class="card" aria-labelledby="dev-h">
   <header class="page-head">
-    <div class="t"><svg width="22" height="22" aria-hidden="true"><use href="#i-pc"/></svg><h2 id="dev-h">{{.Dev.Host}}</h2>
+    <div class="t"><svg width="22" height="22" aria-hidden="true"><use href="#i-pc"/></svg><h2 id="dev-h">{{.Dev.Host}}</h2>{{if .Dev.NameHint}}<span class="devhint">{{.Dev.NameHint}}</span>{{end}}
       <span class="row">{{range .Dev.Chips}}{{template "chipbtn" .}}{{end}}{{template "badges" .Dev.Badges}}</span></div>
     <div class="sub">{{range .Dev.Sub}}<span>{{.}}</span>{{end}}</div>
     {{with .Actions}}{{template "dev_actions" .}}{{end}}{{/* M2-W2C: action menu, notice and identity panel (partials/commands.html) */}}

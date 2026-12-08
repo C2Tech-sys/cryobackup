@@ -19,12 +19,12 @@
 <td class="age {{.LastCls}}"><i class="g g-{{.LastGlyph}}" aria-hidden="true"></i>{{.Last}}{{if .LastSub}}<small>oldest: {{.LastSub}}</small>{{end}}</td>
 <td class="wrap">{{.Hint}} {{if .Expanded}}<a href="{{.HideHref}}">Hide the {{.N}} devices</a>{{else}}<a href="{{.ShowHref}}">Show the {{.N}} devices</a>{{end}}</td>{{if $.CanRetire}}<td class="empty"></td>{{end}}
 </tr>{{range .Devices}}<tr class="dev silence-dev" id="dev-{{.ID}}">
-<td class="dev-cell"><a class="hostname" href="/devices/{{.ID}}">{{.Host}}</a></td>
+<td class="dev-cell"><a class="hostname" href="/devices/{{.ID}}">{{.Host}}</a>{{if .NameHint}}<span class="devhint">{{.NameHint}}</span>{{end}}</td>
 <td class="state-cell">{{template "chip" .State}}</td>
 <td class="age bad" data-label="Last heard from">{{.Last}}</td>
 <td class="wrap"><span class="muted">part of the silence above</span></td>{{if $.CanRetire}}<td class="act"><a class="btn sm danger" href="/devices/{{.ID}}?retire=1&amp;from=unseen" aria-label="Retire {{.Host}}">Retire…</a></td>{{end}}
 </tr>{{end}}{{else}}<tr id="dev-{{.ID}}" class="dev">
-<td class="dev-cell"><a class="hostname" href="/devices/{{.ID}}">{{.Host}}</a><small>{{.Customer}}{{if .Meta}} · {{.Meta}}{{end}}</small></td>
+<td class="dev-cell"><a class="hostname" href="/devices/{{.ID}}">{{.Host}}</a>{{if .NameHint}}<span class="devhint">{{.NameHint}}</span>{{end}}<small>{{.Customer}}{{if .Meta}} · {{.Meta}}{{end}}</small></td>
 <td class="state-cell">{{template "chip" .State}}{{if .Ack}} <span class="badge neutral"><i aria-hidden="true"></i>ACK</span>{{end}}</td>
 <td class="age {{.LastCls}}"><i class="g g-{{.LastGlyph}}" aria-hidden="true"></i>{{.Last}}{{if .LastSub}}<small>{{.LastSub}}</small>{{end}}</td>
 <td class="wrap">{{.Hint}}</td>{{if $.CanRetire}}<td class="act"><a class="btn sm danger" href="/devices/{{.ID}}?retire=1&amp;from=unseen" aria-label="Retire {{.Host}}">Retire…</a></td>{{end}}

@@ -48,6 +48,7 @@ wording of 0027). The lab script that proves all of this before a pilot is
   zip, including empty folders. A selected file is at the top. Two items with the same name become `name (2)`.
 - **Links are left out.** Symbolic links, junctions, hard links and special entries are not in the zip, and the zip
   ends with `CRYOBACKUP-SKIPPED.txt`, which counts them by kind and names nothing.
+- **Every download is listed** under **Zip downloads** on the device's History tab (when, outcome, items, how often it was fetched, who), including a retired device's. A zip leaves no run, so it is not among the runs above that list.
 - **A cut download leaves no zip.** The zip's table of contents is written last, after every part has been read; a
   download that stops, or a part that fails, never gives a file a zip program will open. Download again from the
   beginning (no resume). The status page says "The last download did not finish ... No zip was saved".
@@ -120,7 +121,7 @@ wording of 0027). The lab script that proves all of this before a pilot is
 | **FAILED**, `interrupted`, closed by the console | "The device stopped reporting this restore, so the console closed it as interrupted. What it restored is unknown." (no word for 24 hours, a restart with no record, or no result 48 hours after the start; ADR 0032). A report that arrives later is shown beside it; the restore stays FAILED. | Check the files on the device, then run the restore again for anything missing. |
 | **FAILED**, `auth` | The gateway refused the device's login. | Check the device's gateway login on the device page, then run it again. |
 | **FAILED**, `disk` | Not enough free space; nothing was written. | Free space on the device (the log line gives the numbers) or restore fewer items. |
-| **FAILED**, `guard_refused` | The safety check refused the folder the restore writes into (section 4). Nothing was written. | The log names the failed check. Remove the folder it names and run the restore again. |
+| **FAILED**, `guard_refused` | The safety check refused the folder the restore works in: a link, junction or mount point, a folder owned by anyone but Administrators or SYSTEM, or one other users can open (section 4). Nothing was written and nothing on the device was changed. | Download the files as a zip, or restore to a new folder. The device's log names the drive and the check that failed, never the folder (no paths in logs); to restore in place again, look at the restore's working folders listed in section 4 and fix the one that fails. |
 | **FAILED**, `nothing_matched` | Nothing in the snapshot matched the selection. | Pick the items again from the snapshot listing. |
 | **FAILED**, `repo_unreachable` | The repository could not be reached, or restic stopped making progress for 15 minutes and the agent stopped it. | Check the gateway and the device's network, then run it again. |
 | **FAILED**, other | The device's log has the detail. | Read `agent.log` on the device. |

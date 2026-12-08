@@ -30,7 +30,7 @@ const (
 	// P22BigFolder holds P22BigCount files: the wizard pages it 500 at a time.
 	P22BigFolder = "/D/Practice/Scans"
 	P22BigCount  = 2000
-	// P22FormsFolder holds nested folders, a long name and a link (left out of a zip).
+	// P22FormsFolder holds nested folders, a long name and a link (a link is not restored).
 	P22FormsFolder = "/D/Practice/Forms"
 	// P22LongName is a file name long enough to wrap on a phone.
 	P22LongName = "Signed and scanned consent form for the annual eye examination, second copy for the practice records 2026.pdf"

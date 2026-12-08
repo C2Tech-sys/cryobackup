@@ -21,7 +21,7 @@
 <thead><tr>{{range .Heads}}<th scope="col" aria-sort="{{.Sort}}"><a class="sortlink" href="{{.Href}}" hx-get="{{.Partial}}" hx-target="#devresults" hx-swap="innerHTML" hx-indicator="#devresults">{{.Label}}{{if eq .Sort "ascending"}}<span class="sortmark" aria-hidden="true"> &#9650;</span><span class="sr-only"> (sorted ascending)</span>{{else if eq .Sort "descending"}}<span class="sortmark" aria-hidden="true"> &#9660;</span><span class="sr-only"> (sorted descending)</span>{{end}}</a></th>{{end}}</tr></thead>
 <tbody>
 {{$show := .ShowCustomer}}{{range .Rows}}<tr id="dev-{{.ID}}" class="dev{{if .Retired}} retired{{end}}">
-<td class="dev-cell"><a class="hostname" href="/devices/{{.ID}}">{{.Host}}</a><small>{{if .Friendly}}{{.Friendly}}{{else}}{{.Meta}}{{end}}</small></td>
+<td class="dev-cell"><a class="hostname" href="/devices/{{.ID}}">{{.Host}}</a>{{if .NameHint}}<span class="devhint">{{.NameHint}}</span>{{end}}<small>{{if .Friendly}}{{.Friendly}}{{else}}{{.Meta}}{{end}}</small></td>
 {{if $show}}<td class="cust-cell"><a href="/customers/{{.CustomerID}}">{{.Customer}}</a></td>{{end}}
 <td class="state-cell">{{range .Chips}}{{template "chipbtn" .}} {{end}}{{template "badges" .Badges}}</td>
 <td class="age{{if .AgeClass}} {{.AgeClass}}{{end}}">{{if .AgeGlyph}}<i class="g g-{{.AgeGlyph}}" aria-hidden="true"></i>{{end}}{{.AgeText}}{{if .AgeSub}}<small>{{.AgeSub}}</small>{{end}}</td>

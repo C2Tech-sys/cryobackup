@@ -246,7 +246,7 @@ func (s *Service) retiredCause(ctx context.Context, p *auth.Principal, dev store
 const retiredPageCheck = time.Second
 
 // retiredAdvice is what the operator still has to do and cannot get from the console.
-const retiredAdvice = "Its repository is kept; restoring from a retired device is not available in the console yet. " +
+const retiredAdvice = "Its repository is kept. Files can still be downloaded from it as a zip; they cannot be restored to the machine. " +
 	"Uninstall the agent from the machine. An agent 0.3.0 or later goes quiet by itself (about one request an hour); an older one keeps trying every few minutes. To bring the machine back, uninstall, move the state folder aside and install with a new token. While an enrollment token is active, a recurring RMM script enrolls the same machine again as a new device, so stop the script or revoke the token."
 
 // ---- the "Retired (n)" control ----
@@ -261,6 +261,8 @@ type RetiredRow struct {
 	ISO        string
 	// Purge is PURGING (or PURGE FAILING) when the device is being purged (ADR 0019).
 	Purge *Chip
+	// NameHint tells two devices of one name apart (PL-D, samename_pld.go); "" when the name is not shared.
+	NameHint string
 }
 
 // RetiredFold is "Retired (n)", collapsed: the retired devices a list leaves out of its rows.

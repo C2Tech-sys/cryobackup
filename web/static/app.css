@@ -1137,6 +1137,9 @@ table.fleet.tokens td.act .inline-form { display: inline-flex; margin-left: 6px;
 .retired-list li.rl-head { min-height: 28px; border-top: 0; font: 500 10.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-muted); }
 .retired-list li.rl-head:hover { background: none; }
 .retired-list .hostname { padding: 0; overflow-wrap: anywhere; }
+.retired-list .rl-host { min-width: 0; overflow-wrap: anywhere; }
+/* PL-D: tells two devices of one name apart (enrolled date and the end of the id). Tokens only. */
+.devhint { margin-left: 8px; color: var(--text-muted); font: 400 11.5px/1.3 var(--font-mono); overflow-wrap: anywhere; }
 .retired-list .rl-cust { color: var(--text-muted); }
 .retired-list .rl-when { white-space: nowrap; }
 .retired-list .rl-state { display: inline-flex; gap: 6px; }

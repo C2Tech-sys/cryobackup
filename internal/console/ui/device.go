@@ -190,6 +190,7 @@ type DeviceView struct {
 	Retired    bool
 	ID         string
 	Host       string
+	NameHint   string // PL-D: tells two devices of one name apart ("" when the name is not shared)
 	Customer   string
 	CustomerID string
 	Chips      []Chip
@@ -267,6 +268,7 @@ func (s *Service) deviceView(ctx context.Context, p *auth.Principal, f health.Fl
 	}
 	ri := s.runningInfo(ctx, p, *ds)
 	v := DeviceView{ID: id, Host: ds.Hostname, Customer: custName, CustomerID: dev.CustomerID, Chips: ChipsFor(*ds, c, ri), Badges: BadgesFor(*ds, c), AsOf: c.clock(f.Computed)}
+	v.NameHint = s.deviceHintOf(ctx, p, dev, c)
 	v.Sub = append(v.Sub, custName)
 	if dev.OSVersion != "" {
 		v.Sub = append(v.Sub, osLabel(dev.OSVersion))

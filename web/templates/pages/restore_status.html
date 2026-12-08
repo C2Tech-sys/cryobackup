@@ -11,7 +11,7 @@
 <nav class="crumbs-nav" aria-label="Breadcrumb"><a href="/">Fleet</a> / <a href="/devices/{{.DeviceID}}">{{.Host}}</a> / <span>Restore</span></nav>
 <section class="wiz" aria-labelledby="rs-h">
 {{template "steps" .Steps}}
-<div class="in"><h2 id="rs-h">{{if .Device}}Restore to {{.Host}}{{else}}Download from {{.Host}}{{end}}</h2>
+<div class="in"><h2 id="rs-h">{{if .Device}}Restore to {{.Host}}{{else}}Download from {{.Host}}{{end}}{{if .NameHint}}<span class="devhint">{{.NameHint}}</span>{{end}}</h2>
 {{template "restore_live" .}}
 </div>
 <div class="foot"><a class="btn ghost" href="/devices/{{.DeviceID}}">Back to the device</a><a class="btn" href="/devices/{{.DeviceID}}/restore">Restore more files</a></div>

@@ -29,6 +29,8 @@ type RestoreView struct {
 	ID       string
 	DeviceID string
 	Host     string
+	// NameHint tells two devices of one name apart (PL-D); "" when the name is not shared.
+	NameHint string
 	// Device: a restore to the device (else a download).
 	Device bool
 	Status Chip
@@ -132,7 +134,7 @@ func deviceNext(status, class string) string {
 	case class == "disk":
 		return "Nothing was written. Free space on the device, or restore fewer items, then run the restore again."
 	case class == "guard_refused":
-		return "Nothing was written. The device's log says which folder; remove it and run the restore again."
+		return "Nothing was written. The safety check refused the folder the restore works in: a link, junction or mount point, a folder owned by anyone but Administrators or SYSTEM, or one other users can open. The device's log names the drive and the check that failed, not the folder. Download the files as a zip instead, or restore to a new folder."
 	case class == "nothing_matched":
 		return "Nothing was written. Pick the items again from the snapshot listing."
 	case class == "repo_unreachable":
@@ -165,6 +167,9 @@ func (s *Service) restoreView(ctx context.Context, p *auth.Principal, rr store.R
 	v := RestoreView{CSRF: p.CSRF, ID: rr.ID, DeviceID: rr.DeviceID, Host: host, Created: rr.CreatedAt.In(c.loc()).Format("Mon 3:04:05 PM"),
 		Expires: rr.ExpiresAt.In(c.loc()).Format("Mon 2 Jan 3:04 PM"), PollSeconds: 2}
 	v.Steps = []Step{{1, "Snapshot", "done"}, {2, "Select", "done"}, {3, "Destination", "done"}, {4, "Review", "done"}}
+	if dev, err := s.Store.GetDevice(ctx, p.Scope, rr.DeviceID); err == nil {
+		v.NameHint = s.deviceHintOf(ctx, p, dev, c)
+	}
 	oc := restores.DescribeOutcome(rr)
 	items := plural(rr.SelectionCount, "item", "items")
 	if wm, ok := restores.WireMode(rr.Mode); ok {
@@ -305,7 +310,7 @@ func (s *Service) deviceRestoreView(ctx context.Context, v *RestoreView, rr stor
 			v.Message = "Files that differed from the snapshot were replaced; files that already matched are counted as skipped."
 		}
 		if rr.Mode == store.RestoreModeDevicePath {
-			v.Message = "The files are in the CryoBackup-Restore folder on the system drive of " + v.Host + ", in the folder named after this restore (" + rr.ID + ")."
+			v.Message = "The files are on " + v.Host + " in " + `<system drive>\CryoBackup-Restore\` + rr.ID + `\<drive>\...` + ", one folder per drive."
 		}
 		if rr.ErrorClass == store.RestoreClassPartial {
 			v.Status, v.Class = Chip{ID: "q", Label: "RESTORED WITH ERRORS", Class: ClassWarn}, ClassWarn

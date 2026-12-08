@@ -1,5 +1,5 @@
 {{/* P22-G: the three steps of the restore wizard (restore.html restore_box), here so /design (restore_design.html) renders the same markup. */}}
-{{define "restore_step_select"}}<div class="rw-head"><h2>Which file do you need back from {{.Host}}?</h2>
+{{define "restore_step_select"}}<div class="rw-head"><h2>Which file do you need back from {{.Host}}?{{if .NameHint}}<span class="devhint">{{.NameHint}}</span>{{end}}</h2>
 <p class="help">Tick the files and folders you need, up to {{.BasketMax}} items. A folder brings everything in it. The selection is kept while you move between folders.</p></div>
 {{with .Blocked}}{{template "inline_banner" .}}{{else}}
 {{if .Retired}}<div class="banner info dense" role="status"><i class="g g-info" aria-hidden="true"></i><div class="b-text"><b>This device is retired: download only.</b> Its files can be downloaded as a zip; nothing is restored to it (ADR 0030).</div></div>{{end}}
