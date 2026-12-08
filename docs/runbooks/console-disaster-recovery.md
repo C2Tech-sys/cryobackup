@@ -155,6 +155,8 @@ machine that can reach production in a way that matters.
    self-backup repository is live under the production console; with `--drill` the read carries
    `--no-lock`, so it leaves no lock object there, and the restore writes only to `--out`. It must end in
    `ok`: the manifest checks and the escrow unwrap passed. `self-backup list --drill` is the same read.
+   With `--drill` the "next steps" it prints are this section's (steps 3 to 8), not section 3's production
+   rebuild: no gateway, no certificate, drill mode on, and the VM destroyed afterwards.
 3. Place the files (step 4). Skip step 5: a drill issues no certificate and changes no DNS.
 4. **Turn drill mode on before anything starts.** In `/etc/cryobackup/config.json` set
    `"drill": true`. Both `cryo-console` and `cryo-maintain` read it from that file. `CRYO_DRILL=true`
@@ -168,7 +170,9 @@ machine that can reach production in a way that matters.
 cryo-console doctor --config /etc/cryobackup/config.json
 ```
 
-   It must print `WARN  drill  on: drill copy. ...`. If it prints `OK  drill  off`, stop and fix the
+   It must print `WARN  drill  on: drill copy. ...`; the `mail password file` and `mail relay` lines
+   read `NOT CHECKED` (a drill copy sends no mail, so the production password file need not be on the VM).
+   If it prints `OK  drill  off`, stop and fix the
    file. Run it again after step 5 has started the worker: the `maintenance worker` line must be `OK`,
    not `FAIL ... drill mode differs`. The agent certificate is not needed: in drill mode `tls.cert` and `tls.key` are not
    checked, because no agent listener is opened. If `admin.tls` names certificate files, issue a
