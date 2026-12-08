@@ -231,7 +231,8 @@
 // meant to be in the future.
 //
 // A "b" id is the not-checked warning of its condition, the pattern ADR 0013 set
-// with C04b. Banner text cites times in World.DisplayZone on a 12-hour clock and
+// with C04b. Banner text cites times in World.DisplayZone on a 12-hour clock,
+// labelled with the zone's abbreviation at that instant ("due by 7:30 AM CST"), and
 // Banner.At carries the instant.
 //
 // # The ten-day strip and the digest (4.7)

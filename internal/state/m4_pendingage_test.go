@@ -21,7 +21,7 @@ func TestC09SMTPPendingNeedsAge(t *testing.T) {
 			want: []string{"C03/critical"}, contains: "No alert e-mail has been delivered yet."},
 		{name: "C09_smtp_pending_14_minutes_after_a_day_without_a_send_is_not_yet", mod: pending(2, ago(14*time.Minute), ago(25*hour))},
 		{name: "C09_smtp_pending_15_minutes_after_a_day_without_a_send_alarms", mod: pending(2, ago(15*time.Minute), ago(25*hour)),
-			want: []string{"C03/critical"}, contains: "Last send Wed 21 Oct 11:00 AM."},
+			want: []string{"C03/critical"}, contains: "Last send Wed 21 Oct 11:00 AM UTC."},
 		{name: "C09_smtp_pending_for_hours_never_delivered_alarms", mod: pending(3, ago(3*hour), 0), want: []string{"C03/critical"}},
 		{name: "C09_smtp_pending_old_but_a_recent_send_is_evidence", mod: pending(3, ago(3*hour), ago(time.Minute))},
 		// Fail loudly: an age that cannot be read is not a reason to stay quiet.

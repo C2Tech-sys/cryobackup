@@ -565,11 +565,11 @@ func TestC06C07GatewayProbe(t *testing.T) {
 		}, want: []string{"C01b/alarm"}, contains: "its failure count is garbled"},
 		{name: "C06_gateway_probe_failing_banner", mod: func(p *ProbeFacts, _ *World) {
 			p.Gateway.ConsecutiveFailures, p.Gateway.LastOKAt = 3, ago(4*time.Minute)
-		}, want: []string{"C01/critical"}, contains: "Gateway unreachable: no agent can back up. Last OK 11:56 AM."},
+		}, want: []string{"C01/critical"}, contains: "Gateway unreachable: no agent can back up. Last OK 11:56 AM UTC."},
 		{name: "C06_gateway_failing_last_ok_in_display_zone", mod: func(p *ProbeFacts, w *World) {
 			p.Gateway.ConsecutiveFailures, p.Gateway.LastOKAt = 5, ago(4*time.Minute)
 			w.DisplayZone = time.FixedZone("CDT", -5*3600)
-		}, want: []string{"C01/critical"}, contains: "Last OK 6:56 AM."},
+		}, want: []string{"C01/critical"}, contains: "Last OK 6:56 AM CDT."},
 		{name: "C06_gateway_never_answered", mod: func(p *ProbeFacts, _ *World) {
 			p.Gateway.ConsecutiveFailures, p.Gateway.LastOKAt = 3, 0
 		}, want: []string{"C01/critical"}, contains: "It has never answered a probe."},
@@ -607,7 +607,7 @@ func TestC08StorageProbe(t *testing.T) {
 		}, want: []string{"C02b/alarm"}, contains: "its failure count is garbled"},
 		{name: "C08_storage_probe_failed_banner", mod: func(p *ProbeFacts, _ *World) {
 			p.Storage.ConsecutiveFailures, p.Storage.LastOKAt = 2, ago(14*time.Minute)
-		}, want: []string{"C02/critical"}, contains: "Storage unreachable from the admin path: retention, restore and usage are impaired. Last OK 11:46 AM."},
+		}, want: []string{"C02/critical"}, contains: "Storage unreachable from the admin path: retention, restore and usage are impaired. Last OK 11:46 AM UTC."},
 		{name: "C08_storage_single_failure_no_banner", mod: func(p *ProbeFacts, _ *World) { p.Storage.ConsecutiveFailures = 1 }},
 		{name: "C08_storage_never_probed_is_not_checked", mod: func(p *ProbeFacts, _ *World) { *p.Storage = ProbeRun{} },
 			want: []string{"C02b/alarm"}, contains: "Storage not checked"},
@@ -621,10 +621,10 @@ func TestC09C10SMTP(t *testing.T) {
 		}, want: []string{"C03b/alarm"}, contains: "Alert e-mail not checked: SMTP is not configured, so alert e-mail that cannot be delivered would go unnoticed."},
 		{name: "C09_smtp_failing_banner", mod: func(p *ProbeFacts, _ *World) {
 			p.SMTP.ConsecutiveSendFailures, p.SMTP.LastSendOKAt = 3, ago(26*hour)
-		}, want: []string{"C03/critical"}, contains: "Alert e-mail cannot be delivered: alarms may go unnoticed. Last send Wed 21 Oct 10:00 AM."},
+		}, want: []string{"C03/critical"}, contains: "Alert e-mail cannot be delivered: alarms may go unnoticed. Last send Wed 21 Oct 10:00 AM UTC."},
 		{name: "C09_smtp_two_failed_sends_no_banner", mod: func(p *ProbeFacts, _ *World) { p.SMTP.ConsecutiveSendFailures = 2 }},
 		{name: "C09_smtp_test_send_failed", mod: func(p *ProbeFacts, _ *World) { p.SMTP.LastTestFailed = true },
-			want: []string{"C03/critical"}, contains: "Last send 11:00 AM."},
+			want: []string{"C03/critical"}, contains: "Last send 11:00 AM UTC."},
 		{name: "C09_smtp_alerts_pending_no_send_for_a_day", mod: func(p *ProbeFacts, _ *World) {
 			p.SMTP.PendingAlerts, p.SMTP.LastSendOKAt = 4, ago(25*hour)
 		}, want: []string{"C03/critical"}},
@@ -659,7 +659,7 @@ func TestC13EvaluatorStalled(t *testing.T) {
 	runProbeCases(t, []probeCase{
 		{name: "C13_evaluator_stalled_banner", mod: func(p *ProbeFacts, _ *World) {
 			p.Evaluator.LastFinishedAt = ago(10 * time.Minute)
-		}, want: []string{"C06/critical"}, contains: "Alerting is stalled: this view and notifications may be stale. Last evaluation 11:50 AM."},
+		}, want: []string{"C06/critical"}, contains: "Alerting is stalled: this view and notifications may be stale. Last evaluation 11:50 AM UTC."},
 		{name: "C13_evaluator_within_three_periods_no_banner", mod: func(p *ProbeFacts, _ *World) {
 			p.Evaluator.LastFinishedAt = ago(3 * time.Minute)
 		}},
@@ -685,7 +685,7 @@ func TestC14MaintenanceWorker(t *testing.T) {
 		}, want: []string{"C07/critical"}, contains: "Maintenance worker is not running: retention, restore browsing and usage sampling are off."},
 		{name: "C14_maintenance_scheduler_stale_30_min", mod: func(p *ProbeFacts, _ *World) {
 			p.Maintain.Scheduler.LastFinishedAt = ago(45 * time.Minute)
-		}, want: []string{"C07/critical"}, contains: "The maintenance scheduler last finished at 11:15 AM."},
+		}, want: []string{"C07/critical"}, contains: "The maintenance scheduler last finished at 11:15 AM UTC."},
 		{name: "C14_maintenance_rpc_down_and_scheduler_stale_is_one_banner", mod: func(p *ProbeFacts, _ *World) {
 			p.Maintain.RPC.ConsecutiveFailures, p.Maintain.Scheduler.LastFinishedAt = 2, ago(2*hour)
 		}, want: []string{"C07/critical"}},
@@ -734,7 +734,7 @@ func TestC16StaleView(t *testing.T) {
 	runProbeCases(t, []probeCase{
 		{name: "C16_stale_view_freshness_banner", mod: func(_ *ProbeFacts, w *World) {
 			w.LoadedAt = t0.Add(-61 * time.Second)
-		}, want: []string{"C10/alarm"}, contains: "Live updates disconnected: data as of 11:58 AM."},
+		}, want: []string{"C10/alarm"}, contains: "Live updates disconnected: data as of 11:58 AM UTC."},
 		{name: "C16_two_intervals_boundary_not_stale", mod: func(_ *ProbeFacts, w *World) { w.LoadedAt = t0.Add(-60 * time.Second) }},
 		{name: "C16_stream_disconnected", mod: func(p *ProbeFacts, _ *World) { p.View.StreamDisconnected = true },
 			want: []string{"C10/alarm"}},
@@ -761,10 +761,10 @@ func TestC17DatabaseDegraded(t *testing.T) {
 		}},
 		{name: "C17_db_worker_store_two_failures_critical", mod: func(p *ProbeFacts, _ *World) {
 			p.Database.WorkerStoreFailures, p.Database.WorkerStoreFailingSince = 2, ago(time.Minute)
-		}, want: []string{"C11/critical"}, contains: "Console database needs attention: the maintenance worker cannot read or write the console database (since 11:59 AM)."},
+		}, want: []string{"C11/critical"}, contains: "Console database needs attention: the maintenance worker cannot read or write the console database (since 11:59 AM UTC)."},
 		{name: "C17_db_worker_store_many_failures_critical", mod: func(p *ProbeFacts, _ *World) {
 			p.Database.WorkerStoreFailures, p.Database.WorkerStoreFailingSince = 500, ago(8*time.Hour)
-		}, want: []string{"C11/critical"}, contains: "(since 4:00 AM)"},
+		}, want: []string{"C11/critical"}, contains: "(since 4:00 AM UTC)"},
 		{name: "C17_db_worker_store_critical_even_with_a_garbled_since", mod: func(p *ProbeFacts, _ *World) {
 			p.Database.WorkerStoreFailures, p.Database.WorkerStoreFailingSince = 2, ahead(time.Hour)
 		}, want: []string{"C11/critical"}, contains: "cannot read or write the console database."},
@@ -846,11 +846,11 @@ func TestC25DigestNotSent(t *testing.T) {
 			*p.Digest = DigestFacts{NotInBuild: true} // no time, never sent: still nothing until daily-digest exists
 		}},
 		{name: "C25_digest_not_sent_banner", mod: digest("11:15", ms(at(11, 15).Add(-day))),
-			want: []string{"C14/critical"}, contains: "Daily digest was not delivered. It was due by 11:45 AM."},
+			want: []string{"C14/critical"}, contains: "Daily digest was not delivered. It was due by 11:45 AM UTC."},
 		// 11:40 is due, but its grace runs to 12:10: yesterday's digest is the one judged.
 		{name: "C25_digest_inside_grace_yesterday_sent_no_banner", mod: digest("11:40", ms(at(11, 41).Add(-day)))},
 		{name: "C25_digest_inside_grace_yesterday_missing", mod: digest("11:40", ms(at(11, 41).Add(-2*day))),
-			want: []string{"C14/critical"}, contains: "due by Wed 21 Oct 12:10 PM."},
+			want: []string{"C14/critical"}, contains: "due by Wed 21 Oct 12:10 PM UTC."},
 		{name: "C25_digest_sent_today_no_banner", mod: digest("11:15", ms(at(11, 16)))},
 		{name: "C25_digest_manual_send_earlier_same_day_counts", mod: digest("11:15", ms(at(6, 0)))},
 		{name: "C25_digest_never_sent", mod: digest("11:15", 0), want: []string{"C14/critical"}},
@@ -864,7 +864,7 @@ func TestC25DigestNotSent(t *testing.T) {
 			w.DisplayZone = time.FixedZone("CDT", -5*3600) // 06:00 CDT is 11:00 UTC; t0 is 12:00 UTC
 			p.Digest.LocalTime = "06:00"
 			p.Digest.LastSentAt = ms(time.Date(2026, 10, 21, 11, 0, 0, 0, time.UTC))
-		}, want: []string{"C14/critical"}, contains: "due by 6:30 AM."},
+		}, want: []string{"C14/critical"}, contains: "due by 6:30 AM CDT."},
 		{name: "C25_digest_time_in_display_zone_not_yet_due", mod: func(p *ProbeFacts, w *World) {
 			w.DisplayZone = time.FixedZone("CDT", -5*3600) // 07:00 CDT is 12:00 UTC: inside the grace at t0
 			p.Digest.LastSentAt = ms(time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC))

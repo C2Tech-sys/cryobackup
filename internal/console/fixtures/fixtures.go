@@ -50,14 +50,15 @@ func Zone() *time.Location {
 }
 
 // BannersIn is Banners with its clock times in loc on a 12-hour clock, as every banner of the
-// console words them (M3-T5): "Last OK 1:33 PM", with the weekday and date on any other day.
+// console words them (M3-T5, PL-J): "Last OK 1:33 PM CDT", the zone's own abbreviation at that instant, with
+// the weekday and date on any other day.
 func BannersIn(now time.Time, loc *time.Location) []state.Banner {
 	hm := func(d time.Duration) string {
 		t, ln := now.Add(-d).In(loc), now.In(loc)
 		if t.Year() == ln.Year() && t.YearDay() == ln.YearDay() {
-			return t.Format("3:04 PM")
+			return t.Format("3:04 PM MST")
 		}
-		return t.Format("Mon 2 Jan 3:04 PM")
+		return t.Format("Mon 2 Jan 3:04 PM MST")
 	}
 	crit, warn := state.SeverityCritical, state.SeverityAlarm
 	return []state.Banner{
@@ -76,7 +77,7 @@ func BannersIn(now time.Time, loc *time.Location) []state.Banner {
 		{ID: "C11", Severity: warn, Text: "Console database needs attention: self-backup older than 26 h."},
 		{ID: "C12", Severity: crit, Text: "Master key unavailable: enrollment, escrow reveal and server-side retention are disabled."},
 		{ID: "C13", Severity: warn, Text: "Server clock may be wrong: device offsets agree."},
-		{ID: "C14", Severity: crit, Text: "Daily digest was not delivered. It was due by 7:30 AM."},
+		{ID: "C14", Severity: crit, Text: "Daily digest was not delivered. It was due by 7:30 AM " + now.In(loc).Format("MST") + "."},
 		{ID: "C15", Severity: warn, Count: 84, Text: "Storage at 84% of quota."},
 		{ID: "C16", Severity: warn, Text: "Release manifest rejected."},
 	}

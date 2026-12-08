@@ -107,10 +107,15 @@ func agentLabel(v string) string {
 	return safeVersion(v)
 }
 
-// retime rewords the clock time the engine printed in a banner for the instant at (it words it in UTC on a
-// 12-hour clock: "3:04 PM", or "Mon 2 Jan 3:04 PM" on another day) in loc. The API shares the engine's text and
-// keeps it as it is; each page words the time for its own reader from the banner's At (state.Banner.At exists
-// for this). A banner without an instant, or text that does not carry the UTC wording, is returned unchanged.
+// retime rewords, for the reader's zone, the clock time of a banner whose text the state engine worded in UTC.
+// The engine words every banner time in the zone it was given, labelled with that zone's abbreviation ("3:04 PM
+// CST", or "Mon 2 Jan 3:04 PM CST" on another day). The console's own evaluator is given the live display zone
+// (health.Evaluator.DisplayLoc, PL-G), so its text is already in the reader's zone and retime leaves it alone;
+// only text worded in UTC ("... 6:33 PM UTC") is reworded, from the banner's At (state.Banner.At exists for
+// this): the API keeps the engine's text as it is, and an evaluator built without a zone (unit tests, tools)
+// words UTC. The label is part of what is matched, so a time already in the display zone is never reworded
+// ("11:30 AM AEST" contains "1:30 AM" but not "1:30 AM UTC"), and the reworded time carries the reader's label,
+// never a second one. A banner without an instant, or text without the UTC wording, is returned unchanged.
 func retime(text string, at, now time.Time, loc *time.Location) string {
 	if at.IsZero() || loc == nil {
 		return text
@@ -122,14 +127,14 @@ func retime(text string, at, now time.Time, loc *time.Location) string {
 	return strings.Replace(text, utc, bannerClock(at, now, loc), 1)
 }
 
-// bannerClock words t as the state engine does for banner text: "3:04 PM" on the current date in loc, else
-// "Mon 2 Jan 3:04 PM".
+// bannerClock words t as the state engine does for banner text: "3:04 PM CST" on the current date in loc, else
+// "Mon 2 Jan 3:04 PM CST", the label being loc's own abbreviation at t.
 func bannerClock(t, now time.Time, loc *time.Location) string {
 	lt, ln := t.In(loc), now.In(loc)
 	if ly, lm, ld := lt.Date(); ly == ln.Year() && lm == ln.Month() && ld == ln.Day() {
-		return lt.Format("3:04 PM")
+		return lt.Format("3:04 PM MST")
 	}
-	return lt.Format("Mon 2 Jan 3:04 PM")
+	return lt.Format("Mon 2 Jan 3:04 PM MST")
 }
 
 // atOrZero is *t, or the zero time.
