@@ -53,6 +53,18 @@ func (a *Agent) Run(ctx context.Context) error {
 	kick(a.kickOutbox)
 	kick(a.kickPolicy)
 
+	// A restic killed with the previous process left its repository lock:
+	// remove it in the background, never delaying the start (restore_run.go).
+	if a.staleLockRuns > 0 && !a.repoMissing {
+		a.mu.Lock()
+		a.runWG.Add(1)
+		a.mu.Unlock()
+		go func() {
+			defer a.runWG.Done()
+			a.startUnlock(ctx)
+		}()
+	}
+
 	var loops sync.WaitGroup
 	for _, f := range []func(context.Context){
 		a.heartbeatLoop, a.policyLoop, a.outboxLoop, a.commandsLoop, a.sched.Run,

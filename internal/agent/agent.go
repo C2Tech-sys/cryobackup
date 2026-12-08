@@ -135,6 +135,9 @@ type Options struct {
 	restoreSlotPoll         time.Duration                       // 0 = restoreSlotPoll
 	restoreFetchFor         time.Duration                       // 0 = restoreFetchFor
 	restoreBeforeSideRemove func(top string)                    // tests: runs just before a failed side restore's folder is removed
+	// Unlock after a start that closed stale runs (restore_run.go, startUnlock). Production leaves both unset.
+	startUnlockRun    func(ctx context.Context) (exit int, class restic.ErrorClass, err error) // nil = run "restic unlock"
+	startUnlockDelays []time.Duration                                                          // nil = startUnlockBackoff
 }
 
 // Agent is the endpoint: config, secrets, journal, uplink, scheduler,
@@ -211,6 +214,11 @@ type Agent struct {
 
 	baseCtx context.Context
 	runWG   sync.WaitGroup
+
+	// staleLockRuns counts the backup and restore runs New closed at start: a
+	// restic that died with the process may have left its lock in the
+	// repository, so Run unlocks it in the background (startUnlock).
+	staleLockRuns int
 
 	// HandleEvent state (events_power.go): schedUp is closed by the first
 	// facts() call made after Run has set a.sched (the heartbeat's or the
@@ -406,6 +414,7 @@ func New(ctx context.Context, o Options) (*Agent, error) {
 		}
 		for _, r := range closed {
 			a.log.Warn("closed a run left open by the previous process", "run", r.ID, "outcome", string(r.Outcome))
+			a.noteClosedAtStart(r)
 		}
 		_ = emptyDir(a.layout.TempDir()) // include files a killed restore left behind go here too
 		// Staging folders of a restore cut short (closed as interrupted just

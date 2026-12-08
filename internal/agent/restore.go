@@ -171,8 +171,15 @@ func (a *Agent) runRestore(ctx context.Context, rec api.RunRecord) {
 	case restic.OutcomeSuccess, restic.OutcomePartial:
 		a.eventLog("info", eventRestoreDone, "restore finished: "+string(closed.Outcome))
 	default:
-		a.eventLog("error", eventRestoreFailed, "restore "+string(closed.Outcome)+": "+string(closed.Stats.RestoreResult))
+		a.eventLog("error", eventRestoreFailed, restoreFailedMessage(closed))
 	}
+}
+
+// restoreFailedMessage is the path-free text of Event Log 1021 for a restore
+// that did not finish: the same words whether the agent closed the run itself
+// (runRestore) or the next start did (noteClosedAtStart).
+func restoreFailedMessage(rec api.RunRecord) string {
+	return "restore " + string(rec.Outcome) + ": " + string(rec.Stats.RestoreResult)
 }
 
 // removeSideFolder removes the side folder of a side restore that did not
