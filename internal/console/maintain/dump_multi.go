@@ -451,7 +451,22 @@ func (w *Worker) dumpRun(ctx context.Context, t *target, cmd restic.Command, out
 	case errors.Is(cause, errUnsafeName):
 		return res, w.unsafeNameErr(t)
 	}
-	return res, readError(ctx, res)
+	rerr := readError(ctx, res)
+	if w.shuttingDown() && endedByStderr(rerr) {
+		// The worker is stopping: restic ended with the shutdown, not by anything the storage did,
+		// whatever its stderr says (lab step 12: "connection reset" in the stderr of a restic that
+		// systemd stopped). The console records the code: unavailable.
+		return res, adminpath.NewError(adminpath.CodeUnavailable, "")
+	}
+	return res, rerr
+}
+
+// endedByStderr reports that err is an admin-path error whose class came from restic's stderr
+// (storage_unreachable or restic_failed), the only answers a shutdown can explain away. A missing
+// repository, a wrong password, a lock or a timeout are facts of their own.
+func endedByStderr(err error) bool {
+	var ae *adminpath.Error
+	return errors.As(err, &ae) && (ae.Code == adminpath.CodeStorageUnreachable || ae.Code == adminpath.CodeResticFailed)
 }
 
 // dumpIdleStopped handles a dump child the idle watchdog stopped: one log line
