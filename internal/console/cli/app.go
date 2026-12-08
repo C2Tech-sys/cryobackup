@@ -253,7 +253,8 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 		a.Probe = NewProbe(nil, a.clock, true)
 	}
 	fleet := &health.Evaluator{Store: a.Store, Clock: a.clock, MasterLoaded: a.Master.Loaded, Maintain: a.Probe.Status, Endpoint: a.Endpoint.Status,
-		Probes: a.probeSource(fix), Refresh: func() time.Duration { return time.Duration(disp.RefreshS()) * time.Second },
+		DisplayLoc: a.Display.Loc, // PL-G: banner times of day are judged in the live display zone, not UTC
+		Probes:     a.probeSource(fix), Refresh: func() time.Duration { return time.Duration(disp.RefreshS()) * time.Second },
 		PurgeBanner: true} // ADR 0019: "Purge not finished", in serve and in fixtures mode
 	if !fix {
 		// P22-R2b B7: serve and maintain decide drill independently; a mismatch is a critical banner
