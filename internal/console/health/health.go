@@ -61,6 +61,11 @@ type Evaluator struct {
 	Probes func() state.ProbeFacts
 	// Refresh is the page refresh interval behind C10; nil means state.DefaultRefreshInterval.
 	Refresh func() time.Duration
+	// DisplayLoc is the operator's display zone, read on every evaluation (cli wires Display.Loc, the
+	// live preferences, so an owner's zone change applies with no restart). It is World.DisplayZone:
+	// banner times of day (C14's "due by 7:30 AM") are judged and worded in it. Nil, or a nil result,
+	// is UTC, which is what an Evaluator built without it (unit tests, tools) has always done.
+	DisplayLoc func() *time.Location
 	// SystemDrive is passed to the facts loader (default "C").
 	SystemDrive string
 	// PurgeBanner raises "Purge not finished" (ADR 0019, purge_adr19.go) from the store on every
@@ -102,6 +107,9 @@ func (e *Evaluator) fleet(ctx context.Context, scope store.Scope, page bool) (Fl
 	w, err := e.Store.LoadWorld(ctx, scope, store.LoadOptions{SystemDrive: e.SystemDrive})
 	if err != nil {
 		return Fleet{}, err
+	}
+	if e.DisplayLoc != nil {
+		w.DisplayZone = e.DisplayLoc()
 	}
 	jobs, jerr := e.Store.ListJobStates(ctx)
 	w.Probes = e.ProbeFacts(jobs, jerr, page)
