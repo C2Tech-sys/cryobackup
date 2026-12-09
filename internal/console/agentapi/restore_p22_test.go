@@ -331,3 +331,40 @@ func TestRestoreFetchRateLimit(t *testing.T) {
 		t.Fatalf("after a minute: %d %s", r.code, r.body)
 	}
 }
+
+// TestFolderOnlyRestoreDelivered (operator ruling A on ADR 0035, 2026-12-09):
+// the console's selection says it accepts a folders-only success, and such a
+// record closes the restore RESTORED in words that say no file was in it.
+func TestFolderOnlyRestoreDelivered(t *testing.T) {
+	e := newP22Env(t)
+	tokA := string(e.a.DeviceToken)
+	rr := e.create(t, e.a.DeviceID, restores.ModeDeviceSide)
+	r := e.fetch(tokA, rr.ID)
+	if r.code != 200 {
+		t.Fatalf("fetch: %d %s", r.code, r.body)
+	}
+	var sel api.RestoreSelection
+	r.json(t, &sel)
+	if !sel.AcceptsEmptyFolders {
+		t.Fatalf("the console's selection does not accept a folders-only success: %+v", sel)
+	}
+	fin := e.clk.Now()
+	rec := api.RunRecord{ID: rr.ID, Kind: restic.KindRestore, Trigger: api.TriggerManual, StartedAt: fin.Add(-time.Minute), FinishedAt: &fin,
+		Outcome: restic.OutcomeSuccess, Attempt: 1, PolicyVersion: 1, AgentVersion: "0.4.0", Stats: api.RunStats{EmptyFolders: 3}}
+	if err := rec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r = e.do("POST", api.RouteRuns, tokA, api.RunsRequest{Runs: []api.RunRecord{rec}})
+	var rres api.RunsResponse
+	r.json(t, &rres)
+	if r.code != 200 || rres.Results[0].Status != api.RunCreated {
+		t.Fatalf("runs: %d %s", r.code, r.body)
+	}
+	got := e.row(t, rr.ID)
+	out := restores.DescribeOutcome(got)
+	if got.Status != "delivered" || got.ErrorClass != "" || out.EmptyFolders != 3 || out.FilesRestored != 0 ||
+		out.Text != "RESTORED: 0 files · the selection held only empty folders (recreated where missing)." {
+		t.Fatalf("closed row %+v outcome %+v", got, out)
+	}
+	e.noSentinel(t)
+}

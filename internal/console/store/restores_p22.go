@@ -305,6 +305,7 @@ type restoreRunStats struct {
 		Count int64  `json:"count"`
 	} `json:"restore_errors"`
 	FilesSkippedBy *RestoreSkips `json:"files_skipped_by"`
+	EmptyFolders   int64         `json:"empty_folders"`
 }
 
 // RestoreSkips is a device restore's skipped files by reason (ADR 0035,
@@ -339,8 +340,12 @@ type DeviceRestoreProgress struct {
 	BytesSkipped  uint64 `json:"bytes_skipped"`
 	// SkippedBy splits FilesSkipped by reason (ADR 0035); nil for a run whose
 	// agent sent no split, and for every row closed before ADR 0035.
-	SkippedBy *RestoreSkips         `json:"skipped_by,omitempty"`
-	Errors    []RestoreClassCounted `json:"errors,omitempty"`
+	SkippedBy *RestoreSkips `json:"skipped_by,omitempty"`
+	// EmptyFolders is set on a successful restore of a selection that held only
+	// empty folders (api.RunStats.EmptyFolders, operator ruling A on ADR 0035):
+	// all the counts are 0 and the restore is delivered. Zero otherwise.
+	EmptyFolders int64                 `json:"empty_folders,omitempty"`
+	Errors       []RestoreClassCounted `json:"errors,omitempty"`
 	// ClosedBy is set when the console, not the agent's run record, closed the
 	// restore (the abandoned-run-sweeper, jobs_sweep.go, ADR 0032): the reason
 	// word (RestoreClosedAgentSilent, RestoreClosedAgentRestarted,
@@ -370,6 +375,7 @@ type DeviceRestoreLate struct {
 	FilesRestored int64                 `json:"files_restored"`
 	FilesSkipped  int64                 `json:"files_skipped"`
 	SkippedBy     *RestoreSkips         `json:"skipped_by,omitempty"`
+	EmptyFolders  int64                 `json:"empty_folders,omitempty"`
 	BytesRestored uint64                `json:"bytes_restored"`
 	Errors        []RestoreClassCounted `json:"errors,omitempty"`
 	ReceivedAt    time.Time             `json:"received_at"`
@@ -458,7 +464,7 @@ func closeDeviceRestore(tx *Tx, deviceID string, r RunInput) error {
 		return err
 	}
 	details, _ := json.Marshal(map[string]any{"status": status, "error_class": class, "outcome": r.Outcome,
-		"files_restored": prog.FilesRestored, "files_skipped": prog.FilesSkipped, "skipped_by": prog.SkippedBy, "errors": prog.Errors})
+		"files_restored": prog.FilesRestored, "files_skipped": prog.FilesSkipped, "skipped_by": prog.SkippedBy, "empty_folders": prog.EmptyFolders, "errors": prog.Errors})
 	result, sev := "ok", "info"
 	if status != "delivered" || class != "" {
 		result, sev = "error", "warning"
@@ -478,6 +484,9 @@ func restoreVerdictOf(r RunInput) (status, class string, prog DeviceRestoreProgr
 	status, class = restoreClose(r.Outcome, st.RestoreResult, r.ErrorClass)
 	prog = DeviceRestoreProgress{Outcome: r.Outcome, FilesRestored: st.FilesRestored, FilesSkipped: st.FilesSkipped,
 		BytesRestored: st.BytesRestored, BytesSkipped: st.BytesSkipped, SkippedBy: skipSplitOf(st.FilesSkippedBy, st.FilesSkipped)}
+	if r.Outcome == "success" && st.FilesRestored == 0 && st.FilesSkipped == 0 && st.EmptyFolders > 0 {
+		prog.EmptyFolders = st.EmptyFolders // the agent API validated the folders-only success
+	}
 	for _, e := range st.RestoreErrors {
 		prog.Errors = append(prog.Errors, RestoreClassCounted{Class: e.Class, Count: e.Count})
 	}
@@ -504,7 +513,7 @@ func recordLateRestoreReport(tx *Tx, deviceID string, cur RestoreRequest, r RunI
 	}
 	status, class, got := restoreVerdictOf(r)
 	prog.Late = &DeviceRestoreLate{Outcome: r.Outcome, Status: status, Class: class, FilesRestored: got.FilesRestored,
-		FilesSkipped: got.FilesSkipped, SkippedBy: got.SkippedBy, BytesRestored: got.BytesRestored, Errors: got.Errors,
+		FilesSkipped: got.FilesSkipped, SkippedBy: got.SkippedBy, EmptyFolders: got.EmptyFolders, BytesRestored: got.BytesRestored, Errors: got.Errors,
 		ReceivedAt: time.UnixMilli(tx.nowMS()).UTC()}
 	raw, err := json.Marshal(prog)
 	if err != nil {

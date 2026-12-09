@@ -54,3 +54,36 @@ func TestDeliveredBannerStatesOnlyReportedReasons(t *testing.T) {
 		}
 	}
 }
+
+// Operator ruling A on ADR 0035 (2026-12-09): the delivered banner of a
+// selection that held only empty folders says so, in every mode; a file count
+// keeps the skip sentences.
+func TestDeliveredBannerEmptyFolders(t *testing.T) {
+	c := fmtCtx{Now: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC), Loc: time.UTC, Zone: "UTC"}
+	for _, tc := range []struct {
+		name string
+		mode string
+		ow   string
+		oc   restores.Outcome
+		want string
+	}{
+		{"keep", store.RestoreModeDeviceOriginal, store.RestoreOverwriteNever, restores.Outcome{EmptyFolders: 3},
+			"No file on H1 was written or changed."},
+		{"replace", store.RestoreModeDeviceOriginal, store.RestoreOverwriteIfChanged, restores.Outcome{EmptyFolders: 3},
+			"No file on H1 was written or changed."},
+		{"side", store.RestoreModeDevicePath, store.RestoreOverwriteNever, restores.Outcome{EmptyFolders: 3},
+			`The folders are on H1 in <system drive>\CryoBackup-Restore\r1\<drive>\..., one folder per drive.`},
+		{"files win", store.RestoreModeDeviceOriginal, store.RestoreOverwriteNever,
+			restores.Outcome{FilesSkipped: 1, SkippedBy: &store.RestoreSkips{Exists: 1}, EmptyFolders: 3},
+			"Files that already existed were kept and are counted as skipped."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := store.RestoreRequest{ID: "r1", Mode: tc.mode, Overwrite: tc.ow, Status: "delivered", CreatedAt: c.Now}
+			v := RestoreView{Host: "H1"}
+			(&Service{}).deviceRestoreView(context.Background(), &v, rr, tc.oc, liveFacts{}, c)
+			if v.Message != tc.want || v.Status.Label != "RESTORED" {
+				t.Fatalf("banner %q %q\nwant %q", v.Status.Label, v.Message, tc.want)
+			}
+		})
+	}
+}

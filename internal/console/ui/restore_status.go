@@ -132,6 +132,13 @@ const (
 	skipMsgNoReason  = "The device's agent does not report why files were skipped, and the console does not guess."
 )
 
+// emptyFoldersMsg is the delivered banner of a selection that held only empty
+// folders (operator ruling A on ADR 0035, 2026-12-09), after the headline that
+// already says so: what it means for the files on the device.
+func emptyFoldersMsg(host string) string {
+	return "No file on " + host + " was written or changed."
+}
+
 // deliveredSkipMessage explains a delivered device restore's skipped files. It
 // states a reason only for the parts the agent's split reports, one sentence
 // each; an agent older than ADR 0035 sends a bare total, which gets the neutral
@@ -365,8 +372,16 @@ func (s *Service) deviceRestoreView(ctx context.Context, v *RestoreView, rr stor
 	case "delivered":
 		v.Status, v.Class = Chip{ID: "q", Label: "RESTORED", Class: ClassOK}, ClassOK
 		v.Message = deliveredSkipMessage(oc.FilesSkipped, oc.SkippedBy)
+		foldersOnly := oc.FilesRestored <= 0 && oc.FilesSkipped <= 0 && oc.EmptyFolders > 0
+		if foldersOnly {
+			v.Message = emptyFoldersMsg(v.Host)
+		}
 		if rr.Mode == store.RestoreModeDevicePath {
-			v.Message = "The files are on " + v.Host + " in " + `<system drive>\CryoBackup-Restore\` + rr.ID + `\<drive>\...` + ", one folder per drive."
+			what := "The files are on "
+			if foldersOnly {
+				what = "The folders are on "
+			}
+			v.Message = what + v.Host + " in " + `<system drive>\CryoBackup-Restore\` + rr.ID + `\<drive>\...` + ", one folder per drive."
 		}
 		if rr.ErrorClass == store.RestoreClassPartial {
 			v.Status, v.Class = Chip{ID: "q", Label: "RESTORED WITH ERRORS", Class: ClassWarn}, ClassWarn

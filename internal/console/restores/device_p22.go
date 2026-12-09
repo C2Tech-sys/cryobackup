@@ -473,7 +473,10 @@ func FetchForDevice(ctx context.Context, st *store.Store, mk *escrow.MasterKey, 
 	if !okMode || !okOver {
 		return api.RestoreSelection{}, ErrSelectionUnreadable
 	}
-	sel := api.RestoreSelection{ID: r.ID, SnapshotID: r.SnapshotID, Mode: mode, Overwrite: over, Paths: paths, ExpiresAt: r.ExpiresAt.UTC()}
+	// AcceptsEmptyFolders: this console reads a folders-only success
+	// (api.RunStats.EmptyFolders, operator ruling A on ADR 0035).
+	sel := api.RestoreSelection{ID: r.ID, SnapshotID: r.SnapshotID, Mode: mode, Overwrite: over, Paths: paths, ExpiresAt: r.ExpiresAt.UTC(),
+		AcceptsEmptyFolders: true}
 	if sel.Validate() != nil {
 		return api.RestoreSelection{}, ErrSelectionUnreadable
 	}
@@ -510,7 +513,10 @@ type Outcome struct {
 	FilesSkipped  int64
 	// SkippedBy splits FilesSkipped by reason (ADR 0035); nil when the agent
 	// sent none (an older agent): the total is then worded neutrally.
-	SkippedBy     *store.RestoreSkips
+	SkippedBy *store.RestoreSkips
+	// EmptyFolders is set when the selection held only empty folders and the
+	// restore succeeded with no file (operator ruling A on ADR 0035).
+	EmptyFolders  int64
 	BytesRestored uint64
 	Errors        []store.RestoreClassCounted
 	// Skipped counts what a download left out (links, devices), by kind; nil
@@ -555,6 +561,20 @@ func CountsText(restored, skipped int64, by *store.RestoreSkips) string {
 		return "0 restored"
 	}
 	return strings.Join(parts, " · ")
+}
+
+// EmptyFoldersText is the counts of a restore whose selection held only empty
+// folders (operator ruling A on ADR 0035, 2026-12-09): no file, and the
+// folders are in place, made where they were missing.
+const EmptyFoldersText = "0 files · the selection held only empty folders (recreated where missing)"
+
+// OutcomeCountsText is CountsText, or EmptyFoldersText for a restore that
+// placed and skipped no file and reported the empty folders it holds.
+func OutcomeCountsText(restored, skipped int64, by *store.RestoreSkips, emptyFolders int64) string {
+	if restored <= 0 && skipped <= 0 && emptyFolders > 0 {
+		return EmptyFoldersText
+	}
+	return CountsText(restored, skipped, by)
 }
 
 // SkipDetail is the skipped files by reason, "1 already identical · 2 kept
@@ -609,7 +629,7 @@ func skipParts(skipped int64, by *store.RestoreSkips) (parts []string, split boo
 // lateText is the sentence of a device restore's late report (ADR 0032), in the
 // words of the status it would have closed the row with.
 func lateText(l store.DeviceRestoreLate) string {
-	counts := CountsText(l.FilesRestored, l.FilesSkipped, l.SkippedBy)
+	counts := OutcomeCountsText(l.FilesRestored, l.FilesSkipped, l.SkippedBy, l.EmptyFolders)
 	switch {
 	case l.Status == "delivered" && l.Class == store.RestoreClassPartial:
 		var parts []string
@@ -655,9 +675,9 @@ func DescribeOutcome(r store.RestoreRequest) Outcome {
 	var pr store.DeviceRestoreProgress
 	if len(r.Progress) > 0 && json.Unmarshal(r.Progress, &pr) == nil {
 		out.FilesRestored, out.FilesSkipped, out.BytesRestored, out.Errors = pr.FilesRestored, pr.FilesSkipped, pr.BytesRestored, pr.Errors
-		out.SkippedBy, out.ClosedBy, out.Late = pr.SkippedBy, pr.ClosedBy, pr.Late
+		out.SkippedBy, out.EmptyFolders, out.ClosedBy, out.Late = pr.SkippedBy, pr.EmptyFolders, pr.ClosedBy, pr.Late
 	}
-	counts := CountsText(out.FilesRestored, out.FilesSkipped, out.SkippedBy)
+	counts := OutcomeCountsText(out.FilesRestored, out.FilesSkipped, out.SkippedBy, out.EmptyFolders)
 	switch {
 	case r.Status == "failed" && out.ClosedBy != "":
 		out.Text = "FAILED: the device stopped reporting this restore, so the console closed it as interrupted. What it restored is unknown."

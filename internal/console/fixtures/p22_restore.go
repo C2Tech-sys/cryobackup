@@ -133,6 +133,10 @@ func P22Restores() []P22Restore {
 				SkippedBy: &store.RestoreSkips{Identical: 1, Link: 1}}, Age: 6 * h, Started: 6 * h, Finished: 6*h - 2*m},
 		{Key: "device-restored-oldagent", Title: "Restored by an agent older than ADR 0035: skipped, no reason", Host: "BILLING-H3", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteNever, Status: "delivered", Count: 2,
 			Progress: store.DeviceRestoreProgress{Outcome: "success", FilesRestored: 40, FilesSkipped: 2, BytesRestored: 52_000_000}, Age: 7 * h, Started: 7 * h, Finished: 7*h - 5*m},
+		// Operator ruling A on ADR 0035 (PL-A, 2026-12-09): a selection that held only empty
+		// folders succeeds with no file count and says so.
+		{Key: "device-restored-emptyfolders", Title: "Restored: the selection held only empty folders", Host: "BILLING-H3", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteNever, Status: "delivered", Count: 2,
+			Progress: store.DeviceRestoreProgress{Outcome: "success", EmptyFolders: 4}, Age: 8 * h, Started: 8 * h, Finished: 8*h - 1*m},
 	}
 	for i := range rows {
 		rows[i].ID = P22RestoreID(i + 1)

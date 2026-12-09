@@ -443,6 +443,9 @@ func TestP22G_EveryStatusHasAFixtureAndItsSentence(t *testing.T) {
 		"device-replaced": {"RESTORED", "RESTORED: 3 restored · 1 already identical · 1 link not restored.",
 			"their permissions and streams were not repaired", "<span class=\"meta-mono\">1 already identical · 1 link not restored</span>"},
 		"device-restored-oldagent": {"RESTORED", "RESTORED: 40 restored · 2 skipped.", "<span class=\"label-mono\">Skipped</span><b>2</b><span class=\"meta-mono\">files</span>"},
+		// Operator ruling A on ADR 0035: a folders-only selection is RESTORED, in words.
+		"device-restored-emptyfolders": {"RESTORED", "RESTORED: 0 files · the selection held only empty folders (recreated where missing).",
+			"No file on BILLING-H3 was written or changed."},
 	}
 	rows := fixtures.P22Restores()
 	if len(rows) != len(want) {
