@@ -17,7 +17,7 @@ import (
 // than in a column because it is a per-run fact the console only shows and
 // counts, never filters on, and runs.stats is already free-form JSON.
 //
-// The last six fields are the restore block (ADR 0027): a restore is a run of
+// The last seven fields are the restore block (ADR 0027): a restore is a run of
 // kind restore whose id is the restore request id, and these are its numbers.
 // They are additive and omitted when empty, so a backup record encodes exactly
 // as before and an old record still validates. The four counters are named after
@@ -27,9 +27,13 @@ import (
 // verbose status lines (spike P22-S1 item 4) and takes bytes_restored from the
 // summary. RestoreResult is how the whole restore ended and RestoreErrors counts
 // files (and, for nothing_matched, restic runs) by countable class; both are
-// fixed words and numbers, never a path or a message (RestoreResultClass). Every
-// count of the block is at most MaxRestoreCount. RunRecord.Validate ties the
-// block to the run's kind and outcome (restoreCouplings).
+// fixed words and numbers, never a path or a message (RestoreResultClass).
+// FilesSkippedBy (ADR 0035, Decision 6) splits FilesSkipped by reason; it is
+// additive: an older agent leaves it out and an older console ignores it, and
+// FilesSkipped stays the total either way. The counts mean files in every mode
+// (ADR 0035, Decision 5): a folder is never counted. Every count of the block
+// is at most MaxRestoreCount. RunRecord.Validate ties the block to the run's
+// kind and outcome (restoreCouplings).
 type RunStats struct {
 	FilesNew            int64        `json:"files_new"`
 	FilesChanged        int64        `json:"files_changed"`
@@ -47,12 +51,13 @@ type RunStats struct {
 	LongRun             bool         `json:"long_run"`
 	Lease               LeaseOutcome `json:"lease,omitempty"`
 
-	FilesRestored int64               `json:"files_restored,omitempty"`
-	FilesSkipped  int64               `json:"files_skipped,omitempty"`
-	BytesRestored uint64              `json:"bytes_restored,omitempty"`
-	BytesSkipped  uint64              `json:"bytes_skipped,omitempty"`
-	RestoreResult RestoreResultClass  `json:"restore_result,omitempty"`
-	RestoreErrors []RestoreClassCount `json:"restore_errors,omitempty"`
+	FilesRestored  int64               `json:"files_restored,omitempty"`
+	FilesSkipped   int64               `json:"files_skipped,omitempty"`
+	BytesRestored  uint64              `json:"bytes_restored,omitempty"`
+	BytesSkipped   uint64              `json:"bytes_skipped,omitempty"`
+	RestoreResult  RestoreResultClass  `json:"restore_result,omitempty"`
+	RestoreErrors  []RestoreClassCount `json:"restore_errors,omitempty"`
+	FilesSkippedBy *RestoreSkips       `json:"files_skipped_by,omitempty"`
 }
 
 // maxVSSVolumes is the number of drive letters.
@@ -94,6 +99,17 @@ func (s RunStats) Validate() error {
 	}
 	if s.RestoreResult != "" && !s.RestoreResult.Valid() {
 		c.add("restore_result", msgUnknown)
+	}
+	if b := s.FilesSkippedBy; b != nil {
+		c.restoreCount("files_skipped_by.exists", b.Exists)
+		c.restoreCount("files_skipped_by.identical", b.Identical)
+		c.restoreCount("files_skipped_by.link", b.Link)
+		in := func(v int64) bool { return v >= 0 && v <= MaxRestoreCount }
+		if in(b.Exists) && in(b.Identical) && in(b.Link) && in(s.FilesSkipped) && b.Total() != s.FilesSkipped {
+			// A split that does not add up would make the console word a number
+			// the total contradicts.
+			c.add("files_skipped_by", "must add up to files_skipped")
+		}
 	}
 	if len(s.RestoreErrors) > len(restoreResultClasses) {
 		c.add("restore_errors", "has too many rows")
@@ -274,6 +290,7 @@ func restoreFieldsSet(s RunStats, c *collector, msg string) {
 		{"files_restored", s.FilesRestored != 0}, {"files_skipped", s.FilesSkipped != 0},
 		{"bytes_restored", s.BytesRestored != 0}, {"bytes_skipped", s.BytesSkipped != 0},
 		{"restore_result", s.RestoreResult != ""}, {"restore_errors", len(s.RestoreErrors) != 0},
+		{"files_skipped_by", s.FilesSkippedBy != nil},
 	} {
 		if f.set {
 			c.add("stats."+f.name, msg)

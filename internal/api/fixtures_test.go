@@ -94,8 +94,9 @@ func okRun() RunRecord {
 			Lease: LeaseGranted,
 			// the restore block (P22): set so the round trip and the golden file pin its keys
 			FilesRestored: 13, FilesSkipped: 14, BytesRestored: 15, BytesSkipped: 16,
-			RestoreResult: RestoreResultPartial,
-			RestoreErrors: []RestoreClassCount{{Class: RestoreResultTargetLocked, Count: 2}, {Class: RestoreResultAccessDenied, Count: 1}},
+			RestoreResult:  RestoreResultPartial,
+			RestoreErrors:  []RestoreClassCount{{Class: RestoreResultTargetLocked, Count: 2}, {Class: RestoreResultAccessDenied, Count: 1}},
+			FilesSkippedBy: &RestoreSkips{Exists: 10, Identical: 3, Link: 1}, // ADR 0035: adds up to files_skipped
 		},
 		ErrorCounts: []restic.ErrorProjection{
 			{During: "archival", Class: restic.ClassPermission, Ext: "docx", Count: 3},
@@ -113,7 +114,7 @@ func okRun() RunRecord {
 func okBackupRun() RunRecord {
 	r := okRun()
 	r.Stats.FilesRestored, r.Stats.FilesSkipped, r.Stats.BytesRestored, r.Stats.BytesSkipped = 0, 0, 0, 0
-	r.Stats.RestoreResult, r.Stats.RestoreErrors = "", nil
+	r.Stats.RestoreResult, r.Stats.RestoreErrors, r.Stats.FilesSkippedBy = "", nil, nil
 	return r
 }
 

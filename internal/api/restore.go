@@ -416,8 +416,9 @@ func (c RestoreResultClass) Valid() bool { return has(restoreResultClasses, c) }
 // Countable reports whether c may be tallied in RunStats.RestoreErrors: every
 // class ADR 0027 says is counted per item or per restic run (nothing_matched,
 // target_locked, access_denied, guard_refused) and other. Skipped items (kept
-// files, removed reparse points) are counted in RunStats.FilesSkipped, not as a
-// class. partial, interrupted, auth, repo_unreachable, cancelled and disk say how
+// files, identical files, removed reparse points) are counted in
+// RunStats.FilesSkipped and split by reason in RunStats.FilesSkippedBy, not as
+// a class. partial, interrupted, auth, repo_unreachable, cancelled and disk say how
 // the whole run ended and are never tallied.
 func (c RestoreResultClass) Countable() bool {
 	switch c {
@@ -426,6 +427,23 @@ func (c RestoreResultClass) Countable() bool {
 	}
 	return false
 }
+
+// RestoreSkips is RunStats.FilesSkippedBy: the skipped files of a restore by
+// reason (ADR 0035, Decision 6), so the console can say what happened. Exists:
+// keep mode left a file that was already there (or one that appeared during
+// the move). Identical: replace mode found the destination's content equal to
+// the snapshot's and left it untouched. Link: a link, junction or mount point
+// restic restored that the agent deleted instead of placing (ADR 0027: links
+// are not restored). The three add up to RunStats.FilesSkipped. Counts only,
+// never a path; each at most MaxRestoreCount.
+type RestoreSkips struct {
+	Exists    int64 `json:"exists"`
+	Identical int64 `json:"identical"`
+	Link      int64 `json:"link"`
+}
+
+// Total is the sum of the three reasons.
+func (s RestoreSkips) Total() int64 { return s.Exists + s.Identical + s.Link }
 
 // RestoreClassCount is how many files (or, for nothing_matched, restic runs)
 // ended in one countable class. Count is at most MaxRestoreCount.
