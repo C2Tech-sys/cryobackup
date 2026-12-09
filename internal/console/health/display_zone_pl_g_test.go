@@ -73,10 +73,10 @@ func TestC14UsesTheDisplayZoneNotUTC(t *testing.T) {
 			if (b != nil) != tc.want {
 				t.Fatalf("C14 present=%v, want %v (banners %s)", b != nil, tc.want, ids(f.View.Banners))
 			}
-			if b != nil && !strings.Contains(b.Text, "7:30 AM") {
-				t.Fatalf("C14 must cite 7:30 AM in the display zone: %q", b.Text)
+			// The text carries the zone label (PL-J), so it tells the display zone from UTC by itself.
+			if b != nil && !strings.HasSuffix(b.Text, "due by 7:30 AM CST.") {
+				t.Fatalf("C14 must cite 7:30 AM CST in the display zone: %q", b.Text)
 			}
-			// The text alone cannot tell the zones apart (UTC also reads "7:30 AM"); At can.
 			if want := time.Date(2026, 12, 8, 13, 30, 0, 0, time.UTC); b != nil && !b.At.Equal(want) {
 				t.Fatalf("C14 due time = %v, want %v (07:30 CST)", b.At, want)
 			}
@@ -92,8 +92,8 @@ func TestNilDisplayZoneStaysUTC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := banner(f, "C14"); b == nil || !strings.Contains(b.Text, "7:30 AM") {
-		t.Fatalf("UTC 07:31 with no digest today must raise C14 at 7:30 AM, got %v", b)
+	if b := banner(f, "C14"); b == nil || !strings.HasSuffix(b.Text, "due by 7:30 AM UTC.") {
+		t.Fatalf("UTC 07:31 with no digest today must raise C14 at 7:30 AM UTC, got %v", b)
 	}
 }
 

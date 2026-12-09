@@ -253,7 +253,7 @@ func TestDigestOncePerLocalDay(t *testing.T) {
 		}
 		now, _ := time.Parse(time.RFC3339, "2026-11-02T13:31:00Z") // Nov 2 07:31 CST, nothing sent that day
 		b, ok := findBanner(Evaluate(w, now), "C14")
-		if !ok || !strings.Contains(b.Text, "due by 7:30 AM") {
+		if !ok || !strings.Contains(b.Text, "due by 7:30 AM CST.") {
 			t.Errorf("C14 = %+v ok=%v", b, ok)
 		}
 	})

@@ -88,15 +88,17 @@ type bannerCtx struct {
 	loc *time.Location
 }
 
-// clock renders t for banner text in the display zone: "3:04 PM" on today's
-// local date, "Mon 2 Jan 3:04 PM" on any other (a bare clock time from
-// yesterday would read as today).
+// clock renders t for banner text in the display zone, with the zone's own abbreviation at that instant
+// (Go's "MST" layout, the form the digest header uses): "3:04 PM CST" on today's local date,
+// "Mon 2 Jan 3:04 PM CST" on any other (a bare clock time from yesterday would read as today). A zone
+// without a letters abbreviation prints as Go formats it ("+03"); the abbreviation is read per instant, so
+// a summer time reads "CDT" and a winter one "CST".
 func (c bannerCtx) clock(t time.Time) string {
 	lt, ln := t.In(c.loc), c.now.In(c.loc)
 	if ly, lm, ld := lt.Date(); ly == ln.Year() && lm == ln.Month() && ld == ln.Day() {
-		return lt.Format("3:04 PM")
+		return lt.Format("3:04 PM MST")
 	}
-	return lt.Format("Mon 2 Jan 3:04 PM")
+	return lt.Format("Mon 2 Jan 3:04 PM MST")
 }
 
 func minutesOf(d time.Duration) int {
@@ -166,7 +168,7 @@ func notChecked(id, subject, consequence, why string, n int) Banner {
 	return Banner{ID: id, Severity: SeverityAlarm, Count: n, Text: subject + " not checked: " + why + ", so " + consequence + "."}
 }
 
-// lastOK is the " Last OK h:mm PM." tail of a failing-probe banner.
+// lastOK is the " Last OK h:mm PM CST." tail of a failing-probe banner.
 func (c bannerCtx) lastOK(m Millis, never string) (string, time.Time) {
 	if t, ok := recorded(m, c.now); ok {
 		return " Last OK " + c.clock(t) + ".", t

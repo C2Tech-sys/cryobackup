@@ -105,17 +105,17 @@ func TestM3T5M4_TheAPIBannerTextIsUntouchedAndThePageShowsTheDisplayZone(t *test
 	if c01 == nil {
 		t.Fatal("no C01")
 	}
-	const main = "Gateway unreachable: no agent can back up. Last OK 6:33 PM." // byte for byte what main prints
+	const main = "Gateway unreachable: no agent can back up. Last OK 6:33 PM UTC." // byte for byte what main prints
 	if c01.Text != main || c01.At.Format(time.RFC3339) != "2026-10-20T18:33:10Z" {
 		t.Fatalf("the API banner reads %q at %s; main reads %q at 2026-10-20T18:33:10Z", c01.Text, c01.At.Format(time.RFC3339), main)
 	}
 	// the page: the same instant in the display zone, 12-hour
 	page := e.page("/", 200)
-	if !strings.Contains(page, "Last OK 1:33 PM.") || strings.Contains(page, "Last OK 6:33 PM.") {
-		t.Error("the board page does not show the last OK time in the display zone (1:33 PM)")
+	if !strings.Contains(page, "Last OK 1:33 PM CDT.") || strings.Contains(page, "6:33 PM") {
+		t.Error("the board page does not show the last OK time in the display zone (1:33 PM CDT)")
 	}
-	if s := e.page("/system", 200); !strings.Contains(s, "Last OK 1:33 PM.") || strings.Contains(s, "Last OK 6:33 PM.") {
-		t.Error("the System page does not show the last OK time in the display zone (1:33 PM)")
+	if s := e.page("/system", 200); !strings.Contains(s, "Last OK 1:33 PM CDT.") || strings.Contains(s, "6:33 PM") {
+		t.Error("the System page does not show the last OK time in the display zone (1:33 PM CDT)")
 	}
 	// the live stream re-renders the strip the same way
 	evs, err := e.svc.renderEvents(context.Background(), &Sub{Scope: store.ScopeAll(), Role: auth.RoleOwner, Viewer: e.adminID("admin")})
@@ -123,7 +123,7 @@ func TestM3T5M4_TheAPIBannerTextIsUntouchedAndThePageShowsTheDisplayZone(t *test
 		t.Fatal(err)
 	}
 	for _, ev := range evs {
-		if ev.Name == "banner.update" && (!strings.Contains(ev.Data, "Last OK 1:33 PM.") || strings.Contains(ev.Data, "Last OK 6:33 PM.")) {
+		if ev.Name == "banner.update" && (!strings.Contains(ev.Data, "Last OK 1:33 PM CDT.") || strings.Contains(ev.Data, "6:33 PM")) {
 			t.Error("the live banner strip does not show the display-zone time")
 		}
 	}
@@ -135,20 +135,20 @@ func TestM3T5M4_RetimeFollowsTheZone(t *testing.T) {
 	now := fixtures.Now()
 	chicago := fixtures.Zone()
 	at := now.Add(-9 * time.Minute)
-	if got := retime("Gateway unreachable. Last OK 6:33 PM.", at, now, chicago); got != "Gateway unreachable. Last OK 1:33 PM." {
+	if got := retime("Gateway unreachable. Last OK 6:33 PM UTC.", at, now, chicago); got != "Gateway unreachable. Last OK 1:33 PM CDT." {
 		t.Errorf("same day: %q", got)
 	}
 	yesterday := now.Add(-26 * time.Hour) // Mon 19 Oct 6:42 PM UTC = 1:42 PM there... the date differs from today's in both zones
-	if got := retime("Last send Mon 19 Oct 4:42 PM.", yesterday, now, chicago); got != "Last send Mon 19 Oct 11:42 AM." {
+	if got := retime("Last send Mon 19 Oct 4:42 PM UTC.", yesterday, now, chicago); got != "Last send Mon 19 Oct 11:42 AM CDT." {
 		t.Errorf("other day: %q", got)
 	}
 	if got := retime("Agent listener certificate expires in 12 days.", at, now, chicago); got != "Agent listener certificate expires in 12 days." {
 		t.Errorf("text without a clock time changed: %q", got)
 	}
-	if got := retime("Last OK 6:33 PM.", time.Time{}, now, chicago); got != "Last OK 6:33 PM." {
+	if got := retime("Last OK 6:33 PM UTC.", time.Time{}, now, chicago); got != "Last OK 6:33 PM UTC." {
 		t.Errorf("no instant, no change: %q", got)
 	}
-	if got := retime("Last OK 6:33 PM.", at, now, nil); got != "Last OK 6:33 PM." {
+	if got := retime("Last OK 6:33 PM UTC.", at, now, nil); got != "Last OK 6:33 PM UTC." {
 		t.Errorf("no zone, no change: %q", got)
 	}
 }
