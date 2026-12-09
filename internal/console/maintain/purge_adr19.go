@@ -751,7 +751,7 @@ func (w *Worker) rcloneRun(ctx context.Context, rc *runner, deviceID, step strin
 		return procResult{}, w.ctxOr(ctx, adminpath.NewError(adminpath.CodeInternal, ""))
 	}
 	res := execResult{procResult: pr, Elapsed: w.clock().Sub(t0)}
-	w.noteStorage(res)
+	w.noteStorage(res, false)
 	w.log.Info("rclone run finished", attrMethod(adminpath.MethodPurgeRepo), logx.Str("step", step), attrDevice(deviceID),
 		attrExit(pr.Exit), attrElapsed(res.Elapsed))
 	if storageClass(pr.Stderr) {

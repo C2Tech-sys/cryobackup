@@ -111,7 +111,16 @@
 // technician went away) cancels restic at once; a restic that sends no byte for
 // DumpIdleLimit is stopped, and a background `restic unlock` (stale locks only,
 // recorded as a run with trigger schedule) removes the lock it left; Drain
-// waits for that at shutdown. No file is created anywhere, not even briefly. A
+// waits for that at shutdown (see "Shutdown" below). A download that the
+// worker's own stop ended (restic exit 130, or a restic failure classed from
+// stderr once the worker is stopping) fails with admin-path code unavailable and
+// no class, never the storage class of a dying restic's stderr: the console
+// records the code, and neither the log nor the last storage result Ping reports
+// says anything about the storage for it (a failure while the worker is not
+// stopping is logged and noted as before). A download Drain cut is that same
+// error, built by the worker. The same exit 130 is code unavailable for every
+// read-only call (readError), so a probe killed by a stop is "not checked", not
+// a storage failure. No file is created anywhere, not even briefly. A
 // stream holds its restic slot for as long as the browser takes, so streams
 // have their own budget below the worker's total (Config.MaxStreams,
 // CRYO_MAINTAIN_MAX_STREAMS, default 2 of 4): one over it is refused at once
@@ -125,6 +134,52 @@
 // is too slow (restores.Service.MinRateBytes / MinRateWindow) or whose first
 // byte does not come (restores.Service.FirstByteTimeout); either cancels the
 // request, which cancels the restic run and frees its slot.
+//
+// # Shutdown (Drain) and the start-up unlock
+//
+// Loop sets Worker.stopping when its context is done. A second goroutine waits
+// on the same context to shut the admin-path server down, and nothing orders
+// the two. A download that ends in an error after stopping is set is noted as
+// cut (dumpEnd); one still in flight when Drain begins is stopped and noted by
+// Drain itself (stopDumps); one that ended in an error before either has left
+// its lock to the start-up unlock below. Once the server has shut down,
+// adminpath.Serve calls Drain (dump_multi.go) with a context that ends after its
+// drain grace. Drain does, in this order:
+//
+//  1. refuses new background work (goBackground returns false from now on);
+//  2. cancels every download in flight (stopDumps, cause errShutdown); restic is
+//     interrupted, or killed where Windows cannot interrupt it;
+//  3. waits for the background work until its context ends, then cancels it and
+//     waits at most closeTimeout (10 s) more for it to record its run as
+//     interrupted;
+//  4. unlockCutDumps: waits for each stopped download to end, together at most
+//     shutdownStopWait (runnerWaitDelay + 2 s = 12 s), then runs `restic unlock`
+//     (stale locks only, never --remove-all) for the repository of every device
+//     whose download the shutdown cut (those it stopped in step 2, and those
+//     that ended in an error after Loop set stopping), all devices in parallel
+//     under one bound, shutdownUnlockBound (20 s). Each unlock is a console run,
+//     trigger schedule. Drill mode runs every read without a lock and does none.
+//     An unlock that fails or runs out of time is logged (class
+//     dump_shutdown_unlock); the scheduler's 3-deferral unlock removes the lock
+//     later.
+//
+// A download that completed, or failed before the shutdown began, is not
+// unlocked at shutdown. The unit's stop timeout is systemd's default 90 s,
+// which these bounds fit under.
+//
+// A worker that did not get to do that (kill, power cut) is covered at the next
+// start. Loop calls unlockInterruptedDumps before its first pass (not in drill
+// mode): after interruptedDumpDelay (30 s, so that the console has recorded the
+// failure of a worker restarted within a second) it reads the restore_requests
+// rows of mode download_zip with an error class and a finished_at since the
+// previous scheduler pass began (minus TickEvery; when the job state has no start
+// time but a finish time, since that finish time minus TickEvery; the last 24
+// hours when no pass was recorded), takes the devices of those rows, at most interruptedDumpDevices
+// (16) in id order, and runs `restic unlock` (stale locks only) for each, one
+// after another, in the background, each as a console run with trigger
+// schedule. The delay and the unlocks end with Loop's context as well as with
+// Drain's, and Drain waits for them while they run. A download that failed for
+// another reason leaves no lock, and its unlock removes nothing.
 //
 // # purge_repo: the one delete outside restic (ADR 0019)
 //
@@ -192,7 +247,8 @@
 //
 // The kinds that are runs (forget, prune, check, unlock) get a runs row with
 // origin console: Unlock does in v0 (trigger manual for the RPC, schedule for the
-// scheduler's step 2 and for the stale-lock cleanup after a stalled dump, which
+// scheduler's step 2 and for the stale-lock cleanups after a stalled dump, a
+// download cut by shutdown and a download that failed before the start, which
 // no operator asked for). Read-only calls and init are not runs. A run that was
 // opened is always closed, with outcome interrupted when the process never
 // finished.

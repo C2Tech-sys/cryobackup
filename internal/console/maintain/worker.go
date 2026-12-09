@@ -584,30 +584,23 @@ func (w *Worker) execHeld(ctx context.Context, t *target, cmd restic.Command, ti
 	if pr.Canceled {
 		res.Result = restic.Result{Outcome: restic.OutcomeInterrupted}
 	}
-	w.noteStorage(res)
+	// A dump that ends while the worker is stopping was ended by the stop, not by the storage:
+	// whatever restic's stderr says, it is no evidence about the storage (PL-I).
+	stopped := cmd.Kind == restic.KindDump && w.shuttingDown()
+	w.noteStorage(res, stopped)
 	w.log.Info("restic run finished",
-		attrKind(logKind(cmd)), attrDevice(t.dev.ID), attrExit(res.Exit),
+		attrKind(string(cmd.Kind)), attrDevice(t.dev.ID), attrExit(res.Exit),
 		attrOutcome(string(res.Result.Outcome)), attrElapsed(res.Elapsed))
-	if class := res.errorClass(); storageClass(class) {
+	if class := res.errorClass(); storageClass(class) && !res.interrupted() && !stopped {
+		// An interrupted run (exit 130: the worker's own stop, or the unit's) says nothing about the
+		// storage, whatever a dying restic left in its stderr (PL-I).
 		// Free text is opaque in the log, so the storage endpoint the run could
 		// not reach and the class (network, tls, storage) go in typed fields:
 		// an expired certificate or a DNS outage names itself here.
 		w.log.Warn("restic could not reach the storage",
-			attrKind(logKind(cmd)), attrDevice(t.dev.ID), attrClass(string(class)), attrExit(res.Exit), w.attrStorageHost())
+			attrKind(string(cmd.Kind)), attrDevice(t.dev.ID), attrClass(string(class)), attrExit(res.Exit), w.attrStorageHost())
 	}
 	return res, nil
-}
-
-// logKind is the kind a restic run is logged under. It is the command's kind, except for the
-// storage probe's first step, `restic list keys --no-lock` (probe.go), which carries
-// restic.KindCatConfig because it is the probe's cat-config step: logged under that kind, every
-// probe looked like two cat config runs back to back (lab step 12), and read as a double probe.
-// It is logged as list_keys. Only the log label changes; the run's mapping is still the kind's.
-func logKind(cmd restic.Command) string {
-	if cmd.Kind == restic.KindCatConfig && len(cmd.Args) > 0 && cmd.Args[0] == "list" {
-		return "list_keys"
-	}
-	return string(cmd.Kind)
 }
 
 // attrStorageHost is the configured storage host as a typed field.
@@ -636,18 +629,31 @@ func StorageHostOf(endpoint string) string {
 
 // noteStorage records the last storage probe for Ping: success when a run
 // exited 0, failure when its stderr class says the storage target was
-// unreachable.
-func (w *Worker) noteStorage(r execResult) {
+// unreachable. stopped says the run ended with the worker's own stop (a dump while
+// shutting down): such a failure is no verdict on the storage and leaves the result alone.
+func (w *Worker) noteStorage(r execResult, stopped bool) {
 	var ok bool
 	switch {
+	case r.interrupted():
+		return // a stop is no verdict on the storage (PL-I)
 	case r.Exit == 0:
 		ok = true
+	case stopped:
+		return
 	case storageClass(r.errorClass()):
 		ok = false
 	default:
 		return
 	}
 	w.storageOK.Store(&ok)
+}
+
+// interrupted reports that the run was stopped (restic exit 130, restic.Map outcome interrupted
+// or cancelled), not failed by anything it found. Its stderr class is no evidence about the
+// storage: a restic stopped by the unit's SIGTERM leaves "connection reset" or "context canceled"
+// there (lab step 12).
+func (r execResult) interrupted() bool {
+	return r.Result.Outcome == restic.OutcomeInterrupted || r.Result.Outcome == restic.OutcomeCancelled
 }
 
 // errorClass is the path-free class of a failed run: Map's class, else the
@@ -681,6 +687,11 @@ func readError(ctx context.Context, r execResult) error {
 		return adminpath.NewError(adminpath.CodeUnavailable, "")
 	case r.TimedOut:
 		return adminpath.NewError(adminpath.CodeTimeout, "")
+	case r.interrupted():
+		// restic was stopped (exit 130), by this worker's shutdown or with the whole unit by
+		// systemd, which signals every process at once. The worker is going away: unavailable
+		// (adminpath.CodeUnavailable), never the storage's class from a dying restic's stderr (PL-I).
+		return adminpath.NewError(adminpath.CodeUnavailable, "")
 	}
 	switch r.Exit {
 	case 0:
