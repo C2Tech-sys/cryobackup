@@ -35,17 +35,16 @@ func stoppedDumpRules(t *testing.T, exit int, stderr string) []fakeRule {
 	}
 }
 
+// wantUnavailable requires an *adminpath.Error with code unavailable and no class: not a bare
+// context error, which only the server's translate would turn into one.
 func wantUnavailable(t *testing.T, err error) {
 	t.Helper()
 	var ae *adminpath.Error
-	if errors.As(err, &ae) {
-		if ae.Code != adminpath.CodeUnavailable || ae.Class != "" {
-			t.Fatalf("error = code %q class %q, want code unavailable with no class", ae.Code, ae.Class)
-		}
-		return
+	if !errors.As(err, &ae) {
+		t.Fatalf("error = %v, want *adminpath.Error with code unavailable", err)
 	}
-	if !errors.Is(err, context.Canceled) { // adminpath turns a cancelled call into unavailable on the wire
-		t.Fatalf("error = %v, want code unavailable (or the cancelled context the server turns into it)", err)
+	if ae.Code != adminpath.CodeUnavailable || ae.Class != "" {
+		t.Fatalf("error = code %q class %q, want code unavailable with no class", ae.Code, ae.Class)
 	}
 }
 
@@ -127,5 +126,62 @@ func TestPLIFailedRunStillMarksTheStorageUnreachable(t *testing.T) {
 	}
 	if p := e.w.storageOK.Load(); p == nil || *p {
 		t.Fatal("a network failure did not mark the storage unreachable")
+	}
+}
+
+// TestPLIDumpFailingWhileTheWorkerStopsSaysNothingAboutTheStorage: exit 1 with a network-looking stderr
+// while the worker is stopping is unavailable (above) and also no verdict on the storage: no "could not
+// reach the storage" line, and the last storage result stays as it was. doc.go promises the log says
+// nothing about the storage for it. Without the change the line was logged and storageOK turned false.
+func TestPLIDumpFailingWhileTheWorkerStopsSaysNothingAboutTheStorage(t *testing.T) {
+	e := newTenv(t, stoppedDumpRules(t, 1, "Fatal: connection reset by peer\n"), nil)
+	ok := true
+	e.w.storageOK.Store(&ok)
+	e.w.stopping.Store(true)
+	_, err := e.w.Dump(e.ctx, multiReq(e, "latest", multiTree+"/docs"), io.Discard)
+	wantUnavailable(t, err)
+	if strings.Contains(e.logs.String(), "could not reach the storage") {
+		t.Fatalf("a dump ended by the shutdown was logged as the storage being unreachable:\n%s", e.logs.String())
+	}
+	if p := e.w.storageOK.Load(); p == nil || !*p {
+		t.Fatal("a dump ended by the shutdown turned the last storage result to unreachable")
+	}
+}
+
+// TestPLIShutdownDoesNotMaskFactsOfTheirOwn: while the worker is stopping, a missing repository, a
+// wrong password, a lock and a timeout keep their own codes; only the codes whose class came from
+// restic's stderr (storage_unreachable, restic_failed) are explained away by the stop.
+func TestPLIShutdownDoesNotMaskFactsOfTheirOwn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		exit   int
+		sleep  int
+		code   string
+		class  restic.ErrorClass
+		tmo    time.Duration
+		stderr string
+	}{
+		{name: "repo_missing", exit: 10, code: adminpath.CodeRepoMissing, class: restic.ClassRepoMissing, stderr: "Fatal: connection reset by peer\n"},
+		{name: "wrong_password", exit: 12, code: adminpath.CodeWrongPassword, class: restic.ClassWrongPassword, stderr: "Fatal: connection reset by peer\n"},
+		{name: "locked", exit: 11, code: adminpath.CodeLocked, class: restic.ClassLock, stderr: "Fatal: connection reset by peer\n"},
+		{name: "timeout", exit: 1, sleep: 20000, code: adminpath.CodeTimeout, tmo: time.Second, stderr: "Fatal: connection reset by peer\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rules := stoppedDumpRules(t, tc.exit, tc.stderr)
+			if tc.sleep > 0 {
+				rules[1].SleepAfterMS = tc.sleep
+			}
+			e := newTenv(t, rules, func(c *Config) {
+				if tc.tmo > 0 {
+					c.Timeouts.Dump = tc.tmo
+				}
+			})
+			e.w.stopping.Store(true)
+			_, err := e.w.Dump(e.ctx, multiReq(e, "latest", multiTree+"/docs"), io.Discard)
+			if tc.code == adminpath.CodeTimeout && errors.Is(err, context.DeadlineExceeded) {
+				return // the download's own deadline: the server turns it into code timeout
+			}
+			wantCode(t, err, tc.code, tc.class)
+		})
 	}
 }

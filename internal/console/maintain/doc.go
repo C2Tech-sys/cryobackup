@@ -115,8 +115,12 @@
 // worker's own stop ended (restic exit 130, or a restic failure classed from
 // stderr once the worker is stopping) fails with admin-path code unavailable and
 // no class, never the storage class of a dying restic's stderr: the console
-// records the code, and the log says nothing about the storage. No file is
-// created anywhere, not even briefly. A
+// records the code, and neither the log nor the last storage result Ping reports
+// says anything about the storage for it (a failure while the worker is not
+// stopping is logged and noted as before). A download Drain cut is that same
+// error, built by the worker. The same exit 130 is code unavailable for every
+// read-only call (readError), so a probe killed by a stop is "not checked", not
+// a storage failure. No file is created anywhere, not even briefly. A
 // stream holds its restic slot for as long as the browser takes, so streams
 // have their own budget below the worker's total (Config.MaxStreams,
 // CRYO_MAINTAIN_MAX_STREAMS, default 2 of 4): one over it is refused at once
@@ -133,10 +137,14 @@
 //
 // # Shutdown (Drain) and the start-up unlock
 //
-// Loop sets Worker.stopping when its context is done, before the admin-path
-// server closes its connections. Once the server has shut down, adminpath.Serve
-// calls Drain (dump_multi.go) with a context that ends after its drain grace.
-// Drain does, in this order:
+// Loop sets Worker.stopping when its context is done. A second goroutine waits
+// on the same context to shut the admin-path server down, and nothing orders
+// the two. A download that ends in an error after stopping is set is noted as
+// cut (dumpEnd); one still in flight when Drain begins is stopped and noted by
+// Drain itself (stopDumps); one that ended in an error before either has left
+// its lock to the start-up unlock below. Once the server has shut down,
+// adminpath.Serve calls Drain (dump_multi.go) with a context that ends after its
+// drain grace. Drain does, in this order:
 //
 //  1. refuses new background work (goBackground returns false from now on);
 //  2. cancels every download in flight (stopDumps, cause errShutdown); restic is
@@ -164,8 +172,9 @@
 // mode): after interruptedDumpDelay (30 s, so that the console has recorded the
 // failure of a worker restarted within a second) it reads the restore_requests
 // rows of mode download_zip with an error class and a finished_at since the
-// previous scheduler pass began (minus TickEvery; the last 24 hours when no pass
-// was recorded), takes the devices of those rows, at most interruptedDumpDevices
+// previous scheduler pass began (minus TickEvery; when the job state has no start
+// time but a finish time, since that finish time minus TickEvery; the last 24
+// hours when no pass was recorded), takes the devices of those rows, at most interruptedDumpDevices
 // (16) in id order, and runs `restic unlock` (stale locks only) for each, one
 // after another, in the background, each as a console run with trigger
 // schedule. The delay and the unlocks end with Loop's context as well as with

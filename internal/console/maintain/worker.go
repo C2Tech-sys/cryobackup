@@ -584,11 +584,14 @@ func (w *Worker) execHeld(ctx context.Context, t *target, cmd restic.Command, ti
 	if pr.Canceled {
 		res.Result = restic.Result{Outcome: restic.OutcomeInterrupted}
 	}
-	w.noteStorage(res)
+	// A dump that ends while the worker is stopping was ended by the stop, not by the storage:
+	// whatever restic's stderr says, it is no evidence about the storage (PL-I).
+	stopped := cmd.Kind == restic.KindDump && w.shuttingDown()
+	w.noteStorage(res, stopped)
 	w.log.Info("restic run finished",
 		attrKind(string(cmd.Kind)), attrDevice(t.dev.ID), attrExit(res.Exit),
 		attrOutcome(string(res.Result.Outcome)), attrElapsed(res.Elapsed))
-	if class := res.errorClass(); storageClass(class) && !res.interrupted() {
+	if class := res.errorClass(); storageClass(class) && !res.interrupted() && !stopped {
 		// An interrupted run (exit 130: the worker's own stop, or the unit's) says nothing about the
 		// storage, whatever a dying restic left in its stderr (PL-I).
 		// Free text is opaque in the log, so the storage endpoint the run could
@@ -626,14 +629,17 @@ func StorageHostOf(endpoint string) string {
 
 // noteStorage records the last storage probe for Ping: success when a run
 // exited 0, failure when its stderr class says the storage target was
-// unreachable.
-func (w *Worker) noteStorage(r execResult) {
+// unreachable. stopped says the run ended with the worker's own stop (a dump while
+// shutting down): such a failure is no verdict on the storage and leaves the result alone.
+func (w *Worker) noteStorage(r execResult, stopped bool) {
 	var ok bool
 	switch {
 	case r.interrupted():
 		return // a stop is no verdict on the storage (PL-I)
 	case r.Exit == 0:
 		ok = true
+	case stopped:
+		return
 	case storageClass(r.errorClass()):
 		ok = false
 	default:

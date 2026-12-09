@@ -436,7 +436,12 @@ func (w *Worker) dumpRun(ctx context.Context, t *target, cmd restic.Command, out
 	})
 	cause := context.Cause(runCtx)
 	parentDone := ctx.Err() != nil && !errors.Is(context.Cause(ctx), errDestFailed)
+	shutdownCut := parentDone && errors.Is(context.Cause(ctx), errShutdown)
 	switch {
+	case shutdownCut:
+		// Drain stopped this download (errShutdown): unavailable, as an *adminpath.Error of its own
+		// rather than whatever the connection does with a bare cancelled context.
+		return res, adminpath.NewError(adminpath.CodeUnavailable, "")
 	case out.failed:
 		if parentDone {
 			return res, ctx.Err()
