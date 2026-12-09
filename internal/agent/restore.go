@@ -181,8 +181,9 @@ func (a *Agent) runRestore(ctx context.Context, rec api.RunRecord) {
 
 // restoreFinishedAttrs are the attributes of the "restore finished" device-log
 // line: the closed record's outcome, class and counts (the skipped total and
-// its split by reason), whether the side folder was removed because the
-// restore did not succeed, and the restic runs. Counts and fixed words only.
+// its split by reason, and the folders of a folders-only selection), whether
+// the side folder was removed because the restore did not succeed, and the
+// restic runs. Counts and fixed words only.
 func restoreFinishedAttrs(closed api.RunRecord, sideRemoved bool, runs, nothing int) []any {
 	st := closed.Stats
 	var by api.RestoreSkips
@@ -192,7 +193,7 @@ func restoreFinishedAttrs(closed api.RunRecord, sideRemoved bool, runs, nothing 
 	return []any{"restore", closed.ID, "outcome", string(closed.Outcome), "result", string(st.RestoreResult),
 		"restored", st.FilesRestored, "skipped", st.FilesSkipped,
 		"skipped_exists", by.Exists, "skipped_identical", by.Identical, "skipped_link", by.Link,
-		"side_folder_removed", sideRemoved, "runs", runs, "matched_nothing", nothing}
+		"empty_folders", st.EmptyFolders, "side_folder_removed", sideRemoved, "runs", runs, "matched_nothing", nothing}
 }
 
 // restoreFailedMessage is the path-free text of Event Log 1021 for a restore
@@ -267,6 +268,7 @@ func (a *Agent) executeRestore(ctx context.Context, id string) (out restoreOutco
 		out.fatal = api.RestoreResultOther
 		return out
 	}
+	out.acceptEmpty = sel.AcceptsEmptyFolders
 	groups := groupSelection(sel.Paths)
 	mode := restoreplace.Keep
 	if sel.Overwrite == api.DeviceOverwriteIfChanged {

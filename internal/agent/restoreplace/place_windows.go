@@ -171,14 +171,16 @@ func (p *placer) subdir(sParent, dh windows.Handle, dPath, name string, rel []st
 		p.c.Skip(SkipLink, 1, 0) // a link restic made: left for the clean-up walk
 		return nil
 	}
+	p.c.Folders++ // evidence only, never a result count (Counts.Folders)
 	ch, chPath, _, cls := openDestDir(dh, dPath, name)
 	if cls != "" {
 		p.c.Add(cls, countItemsAt(sParent, name))
 		return nil
 	}
 	defer windows.CloseHandle(ch)
-	// A folder is never counted, selected or not, made by the agent or already
-	// there (ADR 0035, Decision 5): it is how files get placed, not a result.
+	// A folder is never counted as restored or skipped, selected or not, made
+	// by the agent or already there (ADR 0035, Decision 5): it is how files get
+	// placed, not a result. Counts.Folders above is evidence, not a count.
 	return p.dir(sh, ch, chPath, rel)
 }
 

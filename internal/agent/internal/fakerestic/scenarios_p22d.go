@@ -72,6 +72,9 @@ func restore(scenario string, args []string) int {
 		return 0
 	}
 	lines := includeLines(include)
+	if code, ok := folderScenario(scenario, target, lines, dry); ok {
+		return code
+	}
 	if dry {
 		total := 0
 		for _, l := range lines {

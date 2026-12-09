@@ -108,6 +108,12 @@ type Counts struct {
 	// before their descriptor was rewritten (P22-D2 S1). Each is also counted
 	// under guard_refused, and the caller raises the alarm.
 	Alarms int64
+	// Folders counts the real folders the walk found restic had made below
+	// staging (or the side folder), parents of selected paths included and
+	// reparse points excluded. It is not a result count: it is the agent's
+	// evidence that a selection held only empty folders (operator ruling A on
+	// ADR 0035, 2026-12-09), compared with restic's own item count.
+	Folders int64
 }
 
 // Skip counts n skipped items for reason r, with their bytes.
@@ -148,6 +154,7 @@ func (c *Counts) Merge(o Counts) {
 	c.BytesRestored += o.BytesRestored
 	c.BytesSkipped += o.BytesSkipped
 	c.Alarms += o.Alarms
+	c.Folders += o.Folders
 	for k, v := range o.Errors {
 		c.Add(k, v)
 	}

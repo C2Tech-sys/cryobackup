@@ -430,6 +430,7 @@ func countSide(h windows.Handle, rel []string, sel []Rel, c *Counts) error {
 		case ti.reparse():
 			c.Skip(SkipLink, 1, 0)
 		case ti.dir():
+			c.Folders++ // evidence only, never a result count (Counts.Folders)
 			err = countSide(ch, childRel, sel, c)
 		case r == relUnder:
 			c.Restored++

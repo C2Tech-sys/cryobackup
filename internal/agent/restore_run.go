@@ -51,6 +51,12 @@ func (a *Agent) restoreRun(ctx context.Context, id, snap string, g restoreGroup,
 	}
 	resticRestoreErrors(res.Counts, &out.counts)
 	s := res.RestoreSummary
+	if s == nil {
+		out.resticUnknown = true // no summary: what the selection held is not known
+	} else {
+		out.resticItems += s.TotalFiles
+		out.resticBytes += s.TotalBytes
+	}
 	a.log.Info("restore run finished", "restore", id, "drive", g.letter, "exit", res.ExitCode,
 		"restic_files_restored", s.FilesRestored, "restic_files_skipped", s.FilesSkipped, "restic_total_bytes", s.TotalBytes,
 		"restic_bytes_restored", s.BytesRestored, "restic_bytes_skipped", s.BytesSkipped)

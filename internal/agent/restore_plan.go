@@ -121,6 +121,17 @@ type restoreOutcome struct {
 	sideTop       string
 	sideWritten   bool
 	sideUnsecured bool
+
+	// The folders-only evidence (operator ruling A on ADR 0035, 2026-12-09):
+	// acceptEmpty is the console's AcceptsEmptyFolders; resticItems and
+	// resticBytes add up total_files and total_bytes of the summaries of the
+	// runs that matched something (restic counts each folder it makes as an
+	// item, parents included); resticUnknown is set when such a run left no
+	// summary, so the agent cannot tell what the selection held.
+	acceptEmpty   bool
+	resticItems   uint64
+	resticBytes   uint64
+	resticUnknown bool
 }
 
 // removeSide reports whether a side restore that ended with outcome must
@@ -166,6 +177,7 @@ func sideRemovedVerdict(outcome restic.Outcome, st api.RunStats) (restic.Outcome
 //	items and errors/misses   partial (class partial) with a row per class;
 //	                          nothing_matched counts the runs that matched nothing
 //	no item, errors           failed with the dominant counted class, rows kept
+//	no item, only folders     success with empty_folders, all counts 0 (emptyFoldersOnly)
 //	no item, no error         failed other (something matched, nothing could be placed)
 func restoreVerdict(o restoreOutcome) (restic.Outcome, api.RunStats) {
 	c := o.counts
@@ -200,9 +212,33 @@ func restoreVerdict(o restoreOutcome) (restic.Outcome, api.RunStats) {
 	case c.ErrorTotal() > 0:
 		st.RestoreResult, st.RestoreErrors = dominantClass(c), rows
 		return restic.OutcomeFailed, st
+	case len(rows) == 0 && emptyFoldersOnly(o):
+		return restic.OutcomeSuccess, api.RunStats{EmptyFolders: min(c.Folders, api.MaxRestoreCount)}
 	}
 	st.RestoreResult, st.RestoreErrors = api.RestoreResultOther, rows
 	return restic.OutcomeFailed, st
+}
+
+// emptyFoldersOnly reports whether a restore that placed no file, skipped none
+// and counted no error restored a selection that held only empty folders
+// (operator ruling A on ADR 0035, 2026-12-09: such a restore succeeds, its
+// folders recreated where missing). It is decided from evidence, never
+// guessed, and every doubt keeps the restore failed:
+//
+//   - the console said it accepts such a success (an older console would
+//     refuse the record);
+//   - every restic run matched something and left a summary;
+//   - restic wrote no byte (a selected file of any size other than zero would
+//     show here);
+//   - the agent's walk found at least one real folder, and restic's item count
+//     is no more than the folders found: restic counts each folder it makes,
+//     so an item it counted that the walk did not find as a folder (a file it
+//     reported and the walk did not see) fails the check.
+func emptyFoldersOnly(o restoreOutcome) bool {
+	c := o.counts
+	return o.acceptEmpty && o.fatal == "" && o.runs > 0 && o.nothing == 0 && !o.resticUnknown &&
+		c.Restored == 0 && c.Skipped == 0 && c.ErrorTotal() == 0 && c.Alarms == 0 &&
+		o.resticBytes == 0 && o.resticItems > 0 && c.Folders > 0 && o.resticItems <= uint64(c.Folders)
 }
 
 // skipSplit is the wire's split of the skipped files by reason (ADR 0035,
