@@ -135,9 +135,11 @@ A folder is never counted, whether the agent made it or it was already there.
 Runs before ADR 0035 keep their old numbers: a new-folder restore then counted the selected folders as well.
 
 **Only empty folders selected** (operator ruling on ADR 0035, 2026-12-09). Such a restore is RESTORED, not FAILED, and
-a new-folder restore keeps its folder. The agent decides it from evidence, never by guessing: restic wrote no byte, no
-error was counted, and every item restic reported is a folder the agent found. If any of that does not hold (for
-example, restic reported a file that never arrived), the restore ends FAILED (`other`) as before. An agent older than
+a new-folder restore keeps its folder. The agent decides it from evidence, never by guessing: every restic run exited
+0, restic wrote no byte, no error was counted, and restic's `files_restored` (which counts every folder restic made,
+the parents of the selected folders included, and every file) equals exactly the number of folders the agent found
+afterwards. If any of that does not hold (for example, restic counted a zero-byte file that never arrived, so
+`files_restored` is one more than the folders found), the restore ends FAILED (`other`) as before. An agent older than
 this rule, or a console older than it, also ends such a restore FAILED (`other`).
 
 ### A device restore
