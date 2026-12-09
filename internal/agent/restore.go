@@ -144,8 +144,10 @@ func (a *Agent) runRestore(ctx context.Context, rec api.RunRecord) {
 
 	out := a.executeRestore(ctx, rec.ID)
 	outcome, stats := restoreVerdict(out)
+	sideRemoved := false
 	if out.sideTop != "" && out.sideWritten && removeSide(outcome, out.sideUnsecured) {
 		outcome, stats = a.removeSideFolder(rec.ID, out.sideTop, outcome, stats)
+		sideRemoved = true
 	}
 	finished := a.clock().UTC()
 	if finished.Before(rec.StartedAt) {
@@ -165,14 +167,32 @@ func (a *Agent) runRestore(ctx context.Context, rec api.RunRecord) {
 	if err := a.jr.FinishRun(jctx, closed); err != nil {
 		a.log.Error("restore run could not be closed in the journal", "restore", rec.ID, "err", err.Error())
 	}
-	a.log.Info("restore finished", "restore", rec.ID, "outcome", string(closed.Outcome), "result", string(closed.Stats.RestoreResult),
-		"restored", closed.Stats.FilesRestored, "skipped", closed.Stats.FilesSkipped, "runs", out.runs, "matched_nothing", out.nothing)
+	// One source for the numbers (ADR 0035, Decision 7): the line is built from
+	// the closed record exactly as it is journaled and sent, after a removed
+	// side folder zeroed its counts, so the device log and the console agree.
+	a.log.Info("restore finished", restoreFinishedAttrs(closed, sideRemoved, out.runs, out.nothing)...)
 	switch closed.Outcome {
 	case restic.OutcomeSuccess, restic.OutcomePartial:
 		a.eventLog("info", eventRestoreDone, "restore finished: "+string(closed.Outcome))
 	default:
 		a.eventLog("error", eventRestoreFailed, restoreFailedMessage(closed))
 	}
+}
+
+// restoreFinishedAttrs are the attributes of the "restore finished" device-log
+// line: the closed record's outcome, class and counts (the skipped total and
+// its split by reason), whether the side folder was removed because the
+// restore did not succeed, and the restic runs. Counts and fixed words only.
+func restoreFinishedAttrs(closed api.RunRecord, sideRemoved bool, runs, nothing int) []any {
+	st := closed.Stats
+	var by api.RestoreSkips
+	if st.FilesSkippedBy != nil {
+		by = *st.FilesSkippedBy
+	}
+	return []any{"restore", closed.ID, "outcome", string(closed.Outcome), "result", string(st.RestoreResult),
+		"restored", st.FilesRestored, "skipped", st.FilesSkipped,
+		"skipped_exists", by.Exists, "skipped_identical", by.Identical, "skipped_link", by.Link,
+		"side_folder_removed", sideRemoved, "runs", runs, "matched_nothing", nothing}
 }
 
 // restoreFailedMessage is the path-free text of Event Log 1021 for a restore
@@ -521,7 +541,7 @@ func (a *Agent) restoreOriginalGroup(ctx context.Context, root *restoreplace.Roo
 	}
 	err := restoreplace.WithPrivileges(func() error {
 		links, err := restoreplace.RemoveReparsePoints(staging)
-		out.counts.Skipped += int64(links)
+		out.counts.Skip(restoreplace.SkipLink, int64(links), 0)
 		if err != nil {
 			return err
 		}
@@ -574,12 +594,12 @@ func (a *Agent) restoreSideGroup(ctx context.Context, root *restoreplace.Root, i
 	}
 	err := restoreplace.WithPrivileges(func() error {
 		links, err := restoreplace.RemoveReparsePoints(target)
-		out.counts.Skipped += int64(links)
+		out.counts.Skip(restoreplace.SkipLink, int64(links), 0)
 		if err != nil {
 			return err
 		}
 		check, more, err := restoreplace.ResetInherit(target, a.placeOptions())
-		out.counts.Skipped += int64(more)
+		out.counts.Skip(restoreplace.SkipLink, int64(more), 0)
 		if err != nil {
 			return err
 		}

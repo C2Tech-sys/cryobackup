@@ -183,9 +183,10 @@ func TestRestoreAcceptedAtOnceAndPlaced(t *testing.T) {
 	}
 	close(hold)
 	rec := r.waitClosed(t, id)
-	// Restored: a.txt, the selected folder Pics (made by the agent) and the
-	// file in it; skipped: kept.txt.
-	if rec.Outcome != restic.OutcomeSuccess || rec.Stats.FilesRestored != 3 || rec.Stats.FilesSkipped != 1 || rec.Stats.RestoreResult != "" {
+	// Restored: a.txt and the file in the selected folder Pics (the folder the
+	// agent made is not counted, ADR 0035); skipped: kept.txt (it exists).
+	if rec.Outcome != restic.OutcomeSuccess || rec.Stats.FilesRestored != 2 || rec.Stats.FilesSkipped != 1 || rec.Stats.RestoreResult != "" ||
+		rec.Stats.FilesSkippedBy == nil || *rec.Stats.FilesSkippedBy != (api.RestoreSkips{Exists: 1}) {
 		t.Fatalf("record = %+v", rec.Stats)
 	}
 	if got := readOr(filepath.Join(r.drives["C"], "Users", "x", "Documents", "a.txt")); got != "restored:/Users/x/Documents/a.txt" {
@@ -577,7 +578,8 @@ func TestRestoreSideFolder(t *testing.T) {
 	r.fc.enqueue(restoreCommand(t, id))
 	rec := r.waitClosed(t, id)
 	run.stop()
-	if rec.Outcome != restic.OutcomeSuccess || rec.Stats.FilesRestored != 1 || rec.Stats.FilesSkipped != 1 {
+	if rec.Outcome != restic.OutcomeSuccess || rec.Stats.FilesRestored != 1 || rec.Stats.FilesSkipped != 1 ||
+		rec.Stats.FilesSkippedBy == nil || *rec.Stats.FilesSkippedBy != (api.RestoreSkips{Link: 1}) {
 		t.Fatalf("record = %s / %+v", rec.Outcome, rec.Stats)
 	}
 	f := filepath.Join(r.o.restoreSideRoot, id, "C", "Users", "x", "s.txt")

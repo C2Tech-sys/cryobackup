@@ -138,12 +138,15 @@ func removeSide(outcome restic.Outcome, unsecured bool) bool {
 }
 
 // sideRemovedVerdict is the record of a side restore whose folder was removed
-// (removeSide): nothing it wrote is left, so the four counts are 0; a
+// (removeSide): nothing it wrote is left, so the four counts are 0 and the
+// skip split is dropped (ADR 0035, Decision 7: the log line and the report
+// both say 0, from this one record); a
 // cancelled or interrupted restore keeps its outcome; anything else ends
 // failed, keeping its run-level class (other for a partial one). The rows
 // stay: they say what went wrong.
 func sideRemovedVerdict(outcome restic.Outcome, st api.RunStats) (restic.Outcome, api.RunStats) {
 	st.FilesRestored, st.FilesSkipped, st.BytesRestored, st.BytesSkipped = 0, 0, 0, 0
+	st.FilesSkippedBy = nil
 	switch outcome {
 	case restic.OutcomeCancelled, restic.OutcomeInterrupted, restic.OutcomeFailed:
 		return outcome, st
@@ -169,6 +172,7 @@ func restoreVerdict(o restoreOutcome) (restic.Outcome, api.RunStats) {
 	st := api.RunStats{
 		FilesRestored: c.Restored, FilesSkipped: c.Skipped,
 		BytesRestored: c.BytesRestored, BytesSkipped: c.BytesSkipped,
+		FilesSkippedBy: skipSplit(c),
 	}
 	rows := restoreRows(c)
 	if o.nothing > 0 && o.nothing < o.runs {
@@ -199,6 +203,20 @@ func restoreVerdict(o restoreOutcome) (restic.Outcome, api.RunStats) {
 	}
 	st.RestoreResult, st.RestoreErrors = api.RestoreResultOther, rows
 	return restic.OutcomeFailed, st
+}
+
+// skipSplit is the wire's split of the skipped files by reason (ADR 0035,
+// Decision 6), nil when nothing was skipped (there is nothing to word). The
+// three add up to c.Skipped (restoreplace.Counts.Skip keeps it so); should
+// they ever not, the split is left out rather than sent wrong, and the console
+// words the total neutrally, as for an older agent: a record the console would
+// refuse would turn a restore that worked into failed/other.
+func skipSplit(c restoreplace.Counts) *api.RestoreSkips {
+	b := api.RestoreSkips{Exists: c.SkippedExists, Identical: c.SkippedIdentical, Link: c.SkippedLink}
+	if c.Skipped <= 0 || b.Exists < 0 || b.Identical < 0 || b.Link < 0 || b.Total() != c.Skipped {
+		return nil
+	}
+	return &b
 }
 
 // restoreRows turns the counted classes into wire rows, capped at the wire's

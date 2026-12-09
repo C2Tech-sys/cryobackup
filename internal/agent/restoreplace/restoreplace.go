@@ -62,28 +62,69 @@ const (
 	// Keep leaves an existing file alone and counts the staged one as
 	// skipped (ADR 0027 destination 1, the default).
 	Keep Mode = iota
-	// Replace replaces an existing regular file the agent checked; read-only
-	// and system files are counted under access_denied (destination 3).
+	// Replace replaces an existing regular file the agent checked whose
+	// content differs from the staged file's; one with the same content is
+	// left untouched and skipped as identical (ADR 0035). Read-only and system
+	// files are counted under access_denied (ADR 0027 destination 3).
 	Replace
 )
 
-// Counts is what a placement (or a side-folder count) did, by item. Restored
-// and Skipped count files, plus each selected folder itself (restored when the
-// agent created it, skipped when it already existed); folders above a selected
-// item and below a selected folder are not counted. Errors counts items by
-// Class. No field can hold a path.
+// Skip reasons (ADR 0035, Decision 6): why a staged item was not placed and
+// was not an error. Counts.Skipped is always their sum.
+type SkipReason int
+
+const (
+	// SkipExists: keep mode left an existing file alone, or a file appeared at
+	// the name during a no-replace move and was never overwritten.
+	SkipExists SkipReason = iota
+	// SkipIdentical: replace mode found the destination's content equal to the
+	// staged file's, byte for byte, and left the destination untouched.
+	SkipIdentical
+	// SkipLink: a link, junction or mount point (or an extra hard link) that
+	// restic restored and the agent deleted instead of placing (ADR 0027: links
+	// are never restored).
+	SkipLink
+)
+
+// Counts is what a placement (or a side-folder count) did, by item (ADR 0035,
+// Decision 5: the counts mean files, in every mode). Restored counts regular
+// files placed (or, in side mode, left in the side folder); a folder is never
+// counted, whether the agent made it or it was already there. Skipped counts
+// the files and links that were not placed and are not errors, and is always
+// SkippedExists + SkippedIdentical + SkippedLink (add them with Skip, never
+// to Skipped directly). Errors counts items by Class. No field can hold a path.
 type Counts struct {
-	Restored      int64
-	Skipped       int64
-	BytesRestored uint64
-	BytesSkipped  uint64
-	Errors        map[Class]int64
+	Restored         int64
+	Skipped          int64
+	SkippedExists    int64
+	SkippedIdentical int64
+	SkippedLink      int64
+	BytesRestored    uint64
+	BytesSkipped     uint64
+	Errors           map[Class]int64
 	// Alarms counts moved files that failed a check after the move: their
 	// final path, read through their handle, was not the intended one (ADR
 	// 0027's fallback check, fix batch 3 T4), or they had gained another link
 	// before their descriptor was rewritten (P22-D2 S1). Each is also counted
 	// under guard_refused, and the caller raises the alarm.
 	Alarms int64
+}
+
+// Skip counts n skipped items for reason r, with their bytes.
+func (c *Counts) Skip(r SkipReason, n int64, bytes uint64) {
+	if n <= 0 {
+		return
+	}
+	switch r {
+	case SkipIdentical:
+		c.SkippedIdentical += n
+	case SkipLink:
+		c.SkippedLink += n
+	default:
+		c.SkippedExists += n
+	}
+	c.Skipped += n
+	c.BytesSkipped += bytes
 }
 
 // Add counts n items under class c.
@@ -101,6 +142,9 @@ func (c *Counts) Add(cl Class, n int64) {
 func (c *Counts) Merge(o Counts) {
 	c.Restored += o.Restored
 	c.Skipped += o.Skipped
+	c.SkippedExists += o.SkippedExists
+	c.SkippedIdentical += o.SkippedIdentical
+	c.SkippedLink += o.SkippedLink
 	c.BytesRestored += o.BytesRestored
 	c.BytesSkipped += o.BytesSkipped
 	c.Alarms += o.Alarms

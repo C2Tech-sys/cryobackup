@@ -387,11 +387,11 @@ func checkInheritedHandle(h windows.Handle, want, lab *windows.SID) error {
 
 // CountSide counts what a side-folder restore left under top (<side>\<restore
 // id>\<L>, mirroring the drive below its root): every file at or below a
-// selected path is restored, a selected folder itself counts once, and an
-// entry no selected path explains is guard_refused (ADR 0027: files kept in
-// the side folder are restored). Reparse points must have been removed
-// already; one met here is counted as skipped. Sizes are read through each
-// file's handle.
+// selected path is restored, and an entry no selected path explains is
+// guard_refused (ADR 0027: files kept in the side folder are restored). A
+// folder is never counted (ADR 0035, Decision 5: the counts mean files in
+// every mode). Reparse points must have been removed already; one met here is
+// skipped as a link. Sizes are read through each file's handle.
 func CountSide(top string, sel []Rel) (Counts, error) {
 	var c Counts
 	h, err := openNoFollow(top, holdAccess, shareRW)
@@ -410,7 +410,7 @@ func countSide(h windows.Handle, rel []string, sel []Rel, c *Counts) error {
 	}
 	for _, e := range ents {
 		childRel := append(append([]string(nil), rel...), e.name)
-		r, selected := relate(childRel, sel)
+		r, _ := relate(childRel, sel)
 		if r == relNone {
 			c.Add(ClassGuardRefused, countItemsAt(h, e.name))
 			continue
@@ -428,11 +428,8 @@ func countSide(h windows.Handle, rel []string, sel []Rel, c *Counts) error {
 		case terr != nil:
 			c.Add(ClassOther, 1)
 		case ti.reparse():
-			c.Skipped++
+			c.Skip(SkipLink, 1, 0)
 		case ti.dir():
-			if selected {
-				c.Restored++
-			}
 			err = countSide(ch, childRel, sel, c)
 		case r == relUnder:
 			c.Restored++

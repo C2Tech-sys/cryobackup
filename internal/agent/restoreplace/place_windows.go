@@ -3,6 +3,7 @@
 package restoreplace
 
 import (
+	"bytes"
 	"errors"
 	"unsafe"
 
@@ -76,7 +77,9 @@ var testHookBeforeFix func(dest string)
 //     race is skipped and counted, never overwritten (foreman ruling,
 //     2026-11-25: counted in files_skipped);
 //   - an existing file is skipped in keep mode; in replace mode only a checked
-//     regular file is replaced, a read-only or system one is access_denied;
+//     regular file is replaced, a read-only or system one is access_denied,
+//     and one whose content equals the staged file's, byte for byte, is left
+//     untouched and skipped as identical (ADR 0035; sameContent);
 //   - a file where a folder is, or a folder where a file is, is guard_refused
 //     in any mode;
 //   - the descriptor of a moved file: unless the snapshot's DACL is
@@ -132,7 +135,7 @@ func (p *placer) dir(sh, dh windows.Handle, dPath string, rel []string) error {
 	}
 	for _, e := range ents {
 		childRel := append(append([]string(nil), rel...), e.name)
-		r, selected := relate(childRel, p.sel)
+		r, _ := relate(childRel, p.sel)
 		if r == relNone {
 			// restic restored something no selected path explains: the agent
 			// writes only at the original location of a selected item.
@@ -140,7 +143,7 @@ func (p *placer) dir(sh, dh windows.Handle, dPath string, rel []string) error {
 			continue
 		}
 		if e.attrs&windows.FILE_ATTRIBUTE_DIRECTORY != 0 && e.attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
-			if err := p.subdir(sh, dh, dPath, e.name, childRel, selected); err != nil {
+			if err := p.subdir(sh, dh, dPath, e.name, childRel); err != nil {
 				return err
 			}
 			continue
@@ -157,7 +160,7 @@ func (p *placer) dir(sh, dh windows.Handle, dPath string, rel []string) error {
 
 // subdir handles one staged folder: open (or create) and hold its destination
 // counterpart relative to dh, then recurse.
-func (p *placer) subdir(sParent, dh windows.Handle, dPath, name string, rel []string, selected bool) error {
+func (p *placer) subdir(sParent, dh windows.Handle, dPath, name string, rel []string) error {
 	sh, err := openAt(sParent, name, holdAccess, shareRW)
 	if err != nil {
 		p.c.Add(ClassOther, countItemsAt(sParent, name))
@@ -165,24 +168,17 @@ func (p *placer) subdir(sParent, dh windows.Handle, dPath, name string, rel []st
 	}
 	defer windows.CloseHandle(sh)
 	if ti, err := tagOf(sh); err != nil || ti.reparse() || !ti.dir() {
-		p.c.Skipped++ // a link restic made: left for the clean-up walk
+		p.c.Skip(SkipLink, 1, 0) // a link restic made: left for the clean-up walk
 		return nil
 	}
-	ch, chPath, created, cls := openDestDir(dh, dPath, name)
+	ch, chPath, _, cls := openDestDir(dh, dPath, name)
 	if cls != "" {
 		p.c.Add(cls, countItemsAt(sParent, name))
 		return nil
 	}
 	defer windows.CloseHandle(ch)
-	if selected {
-		// The selected folder itself is an item: restored when the agent made
-		// it, skipped when it was already there.
-		if created {
-			p.c.Restored++
-		} else {
-			p.c.Skipped++
-		}
-	}
+	// A folder is never counted, selected or not, made by the agent or already
+	// there (ADR 0035, Decision 5): it is how files get placed, not a result.
 	return p.dir(sh, ch, chPath, rel)
 }
 
@@ -305,8 +301,7 @@ func (p *placer) placeFile(sh windows.Handle, name string, dh windows.Handle, dP
 			p.c.Add(ClassGuardRefused, 1)
 			return
 		case p.mode == Keep:
-			p.c.Skipped++
-			p.c.BytesSkipped += size
+			p.c.Skip(SkipExists, 1, size)
 			return
 		case xt.Attrs&(windows.FILE_ATTRIBUTE_READONLY|windows.FILE_ATTRIBUTE_SYSTEM) != 0:
 			// Checked by the agent, never cleared: Windows itself would
@@ -323,6 +318,14 @@ func (p *placer) placeFile(sh windows.Handle, name string, dh windows.Handle, dP
 			return
 		}
 		_ = windows.CloseHandle(lh)
+		// Every guard passed (ADR 0035, Decision 1): a destination whose
+		// content equals the staged file's is left exactly as it is. When the
+		// comparison cannot be made, the file is replaced as before (Decision
+		// 4): sameContent reports identical only after comparing every byte.
+		if sameContent(sh, fh, name, size, dh, dPath) {
+			p.c.Skip(SkipIdentical, 1, size)
+			return
+		}
 		replace = true // a checked regular file with no name-surrogate tag
 	} else if !notFound(err) {
 		p.c.Add(classify(err), 1)
@@ -345,8 +348,7 @@ func (p *placer) placeFile(sh windows.Handle, name string, dh windows.Handle, dP
 	}
 	if err := renameRelative(fh, dh, name, replace); err != nil {
 		if !replace && existsErr(err) {
-			p.c.Skipped++ // something appeared at the name: never overwritten
-			p.c.BytesSkipped += size
+			p.c.Skip(SkipExists, 1, size) // something appeared at the name: never overwritten
 			return
 		}
 		p.c.Add(classify(err), 1)
@@ -408,6 +410,105 @@ func stagedNotRegular(dir windows.Handle, name string) bool {
 	defer windows.CloseHandle(h)
 	ti, err := tagOf(h)
 	return err == nil && (ti.dir() || ti.reparse())
+}
+
+// compareChunk is how much of each file sameContent reads at a time: memory
+// stays bounded (two buffers) whatever the file's size.
+const compareChunk = 64 << 10
+
+// sameContent reports whether the destination file name, in the folder held
+// as dh (final path dPath), has exactly the content of the staged file held
+// as fh (size bytes, in the staged folder held as sh): ADR 0035, Decision 2.
+// Sizes first; then both unnamed data streams are read and compared byte for
+// byte, in compareChunk pieces. Timestamps, owner, DACL, attributes and other
+// streams are never compared (Decision 3).
+//
+// Both files are read through handles opened here, relative to their held
+// folders, without following a reparse point (ntAt), as non-directories: the
+// destination shared for reading only, so no other program can write it while
+// it is compared, its tag and exact name checked through its own handle; the
+// staged file through a second read handle whose file id must equal fh's, so
+// the bytes compared are those of the file that would be moved. A destination
+// with any reparse tag (a placeholder, a deduplicated file) is not compared:
+// what such a handle reads is not proven to be the file's content.
+//
+// Any failure (an open refused, a sharing violation, access denied, an I/O
+// error, a short read) reports false, and the caller replaces the file as ADR
+// 0027 does, counting the outcome there (Decision 4). It never reports true
+// without having compared every byte.
+func sameContent(sh, fh windows.Handle, name string, size uint64, dh windows.Handle, dPath string) bool {
+	dst, err := ntAt(dh, name, windows.FILE_READ_DATA|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ,
+		ntDispOpen, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SEQUENTIAL_ONLY)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(dst)
+	if ti, err := tagOf(dst); err != nil || ti.reparse() || ti.dir() || !chainOK(dst, dPath, name) {
+		return false
+	}
+	di, err := fileInfo(dst)
+	if err != nil || sizeOf(di) != size {
+		return false
+	}
+	// The staged file again, for reading: fh holds it shared for reading only
+	// and with DELETE, so this open shares DELETE and asks only to read.
+	src, err := ntAt(sh, name, windows.FILE_READ_DATA|windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, ntDispOpen, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SEQUENTIAL_ONLY)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(src)
+	si, err := fileInfo(src)
+	if err != nil {
+		return false
+	}
+	fi, err := fileInfo(fh)
+	if err != nil || !sameFile(si, fi) || sizeOf(si) != size {
+		return false
+	}
+	a, b := make([]byte, compareChunk), make([]byte, compareChunk)
+	for off := uint64(0); off < size; {
+		n := uint64(compareChunk)
+		if size-off < n {
+			n = size - off
+		}
+		if !readAt(src, a[:n], off) || !readAt(dst, b[:n], off) || !bytes.Equal(a[:n], b[:n]) {
+			return false
+		}
+		off += n
+	}
+	// Neither file may hold more than size bytes: both are shared for reading
+	// only, so neither can have grown, and this checks it rather than assume it.
+	return atEOF(src, size) && atEOF(dst, size)
+}
+
+// sameFile reports whether two handles' information names one file.
+func sameFile(a, b windows.ByHandleFileInformation) bool {
+	return a.VolumeSerialNumber == b.VolumeSerialNumber && a.FileIndexHigh == b.FileIndexHigh && a.FileIndexLow == b.FileIndexLow
+}
+
+// readAt fills buf from the file held as h at offset off (a positioned read,
+// whatever the handle's file pointer), or reports false.
+func readAt(h windows.Handle, buf []byte, off uint64) bool {
+	for len(buf) > 0 {
+		ov := windows.Overlapped{Offset: uint32(off), OffsetHigh: uint32(off >> 32)}
+		var done uint32
+		if err := windows.ReadFile(h, buf, &done, &ov); err != nil || done == 0 {
+			return false
+		}
+		buf = buf[done:]
+		off += uint64(done)
+	}
+	return true
+}
+
+// atEOF reports whether a read at off finds the end of the file.
+func atEOF(h windows.Handle, off uint64) bool {
+	var one [1]byte
+	ov := windows.Overlapped{Offset: uint32(off), OffsetHigh: uint32(off >> 32)}
+	var done uint32
+	err := windows.ReadFile(h, one[:], &done, &ov)
+	return (err == nil && done == 0) || errors.Is(err, windows.ERROR_HANDLE_EOF)
 }
 
 // countItemsAt is how many items a refused staged entry (name, in the folder

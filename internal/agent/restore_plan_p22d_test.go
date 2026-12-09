@@ -107,7 +107,8 @@ func restoreRecord(o restoreOutcome) api.RunRecord {
 }
 
 func counts(restored, skipped int64, errs map[restoreplace.Class]int64) restoreplace.Counts {
-	c := restoreplace.Counts{Restored: restored, Skipped: skipped, BytesRestored: uint64(restored) * 10, BytesSkipped: uint64(skipped) * 5}
+	c := restoreplace.Counts{Restored: restored, BytesRestored: uint64(restored) * 10}
+	c.Skip(restoreplace.SkipExists, skipped, uint64(skipped)*5)
 	for k, v := range errs {
 		c.Add(k, v)
 	}

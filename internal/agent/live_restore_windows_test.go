@@ -177,8 +177,9 @@ func TestLiveRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := restore(api.DeviceRestoreOriginal, api.DeviceOverwriteNever, snapPath("sub"))
-	// b.bin restored; the selected folder sub, brackets and deep\c.txt existed: skipped 3.
-	if !okOutcome(rec) || rec.Stats.FilesRestored != 1 || rec.Stats.FilesSkipped != 3 {
+	// b.bin restored; brackets and deep\c.txt existed: skipped 2 (the selected
+	// folder sub is not counted, ADR 0035: the counts mean files).
+	if !okOutcome(rec) || rec.Stats.FilesRestored != 1 || rec.Stats.FilesSkipped != 2 {
 		t.Errorf("keep restore = %s %+v", rec.Outcome, rec.Stats)
 	}
 	for rel := range files {
@@ -200,9 +201,17 @@ func TestLiveRestore(t *testing.T) {
 		t.Errorf("replace restore = %s %+v", rec.Outcome, rec.Stats)
 	}
 
+	// 2b. The same replace again: a.txt now equals the snapshot, so it is left
+	// untouched and skipped as identical (ADR 0035), never rewritten.
+	rec = restore(api.DeviceRestoreOriginal, api.DeviceOverwriteIfChanged, snapPath("a.txt"))
+	if !okOutcome(rec) || rec.Stats.FilesRestored != 0 || rec.Stats.FilesSkippedBy == nil || rec.Stats.FilesSkippedBy.Identical != 1 {
+		t.Errorf("identical replace restore = %s %+v", rec.Outcome, rec.Stats)
+	}
+
 	// 3. Side folder.
 	rec = restore(api.DeviceRestoreSide, api.DeviceOverwriteNever, snapPath(filepath.Join("sub", "brackets [1] $x.txt")), snapPath(filepath.Join("sub", "deep")))
-	if !okOutcome(rec) || rec.Stats.FilesRestored != 3 {
+	// The selected file and deep\c.txt; the selected folder deep is not counted (ADR 0035).
+	if !okOutcome(rec) || rec.Stats.FilesRestored != 2 {
 		t.Errorf("side restore = %s %+v", rec.Outcome, rec.Stats)
 	}
 	sideID := "01JB0000000000000000000Q" + string("0123456789"[seq]) + "1"
