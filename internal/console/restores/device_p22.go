@@ -567,6 +567,18 @@ func SkipDetail(skipped int64, by *store.RestoreSkips) string {
 	return ""
 }
 
+// ReportedSkips is the split of a restore's skipped count by reason, when the
+// agent reported one (ADR 0035) and its parts are non-negative and add up to
+// skipped. ok is false for nothing skipped, for an older agent's bare total and
+// for a split that does not add up: those are worded without a reason, because
+// the console does not guess why a file was skipped.
+func ReportedSkips(skipped int64, by *store.RestoreSkips) (split store.RestoreSkips, ok bool) {
+	if skipped <= 0 || by == nil || by.Exists < 0 || by.Identical < 0 || by.Link < 0 || by.Exists+by.Identical+by.Link != skipped {
+		return store.RestoreSkips{}, false
+	}
+	return *by, true
+}
+
 // skipParts are the non-zero parts of the skipped count: by reason when the
 // split is present and adds up to the total (split true), else the neutral
 // "N skipped". Nil when nothing was skipped.
@@ -574,9 +586,11 @@ func skipParts(skipped int64, by *store.RestoreSkips) (parts []string, split boo
 	if skipped <= 0 {
 		return nil, false
 	}
-	if by == nil || by.Exists < 0 || by.Identical < 0 || by.Link < 0 || by.Exists+by.Identical+by.Link != skipped {
+	sp, ok := ReportedSkips(skipped, by)
+	if !ok {
 		return []string{fmt.Sprintf("%d skipped", skipped)}, false
 	}
+	by = &sp
 	if by.Identical > 0 {
 		parts = append(parts, fmt.Sprintf("%d already identical", by.Identical))
 	}

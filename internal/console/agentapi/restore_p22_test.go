@@ -177,7 +177,7 @@ func TestFakeAgentRestoreEndToEnd(t *testing.T) {
 	got := e.row(t, rr.ID)
 	out := restores.DescribeOutcome(got)
 	if got.Status != "delivered" || got.ErrorClass != "" || got.SelectionWrapped != nil || out.FilesRestored != 12 || out.FilesSkipped != 3 ||
-		out.Text != "RESTORED: 12 restored, 3 skipped because they already exist." {
+		out.Text != "RESTORED: 12 restored · 3 skipped." {
 		t.Fatalf("closed row %+v outcome %+v", got, out)
 	}
 	// A finished restore is not handed out again.
@@ -282,7 +282,7 @@ func TestRestoreRunClosesWithClassAndCounts(t *testing.T) {
 			RestoreErrors: []api.RestoreClassCount{{Class: api.RestoreResultTargetLocked, Count: 2}, {Class: api.RestoreResultGuardRefused, Count: 1}}}})
 	got := e.row(t, ra.ID)
 	if txt := restores.DescribeOutcome(got).Text; got.Status != "delivered" || got.ErrorClass != "partial" ||
-		txt != "RESTORED WITH ERRORS: 5 restored, 1 skipped because they already exist. Errors by class: target_locked 2, guard_refused 1." {
+		txt != "RESTORED WITH ERRORS: 5 restored · 1 skipped. Errors by class: target_locked 2, guard_refused 1." {
 		t.Fatalf("partial: %+v %q", got, txt)
 	}
 	rb := e.create(t, e.b.DeviceID, restores.ModeDeviceSide)

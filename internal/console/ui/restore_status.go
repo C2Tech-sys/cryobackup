@@ -124,6 +124,40 @@ func failureMessage(class string) string {
 	return "The restore failed. Nothing was restored. The request id in the console log identifies it."
 }
 
+// The delivered banner's sentences, one per skip reason the agent reported (ADR 0035).
+const (
+	skipMsgIdentical = "Files whose content already matched the snapshot were left exactly as they were and are counted as skipped; their permissions and streams were not repaired."
+	skipMsgExists    = "Files that already existed were kept and are counted as skipped."
+	skipMsgLink      = "Links were not restored and are counted as skipped."
+	skipMsgNoReason  = "The device's agent does not report why files were skipped, and the console does not guess."
+)
+
+// deliveredSkipMessage explains a delivered device restore's skipped files. It
+// states a reason only for the parts the agent's split reports, one sentence
+// each; an agent older than ADR 0035 sends a bare total, which gets the neutral
+// sentence in either mode (such agents replaced identical files in replace mode,
+// so "left exactly as they were" would be false). Nothing skipped: no sentence.
+func deliveredSkipMessage(skipped int64, by *store.RestoreSkips) string {
+	if skipped <= 0 {
+		return ""
+	}
+	sp, ok := restores.ReportedSkips(skipped, by)
+	if !ok {
+		return skipMsgNoReason
+	}
+	var s []string
+	if sp.Identical > 0 {
+		s = append(s, skipMsgIdentical)
+	}
+	if sp.Exists > 0 {
+		s = append(s, skipMsgExists)
+	}
+	if sp.Link > 0 {
+		s = append(s, skipMsgLink)
+	}
+	return strings.Join(s, " ")
+}
+
 // deviceNext is what the operator does after a device restore ended with class.
 func deviceNext(status, class, mode string) string {
 	switch {
@@ -330,10 +364,7 @@ func (s *Service) deviceRestoreView(ctx context.Context, v *RestoreView, rr stor
 		}
 	case "delivered":
 		v.Status, v.Class = Chip{ID: "q", Label: "RESTORED", Class: ClassOK}, ClassOK
-		v.Message = "Files that already existed were kept and are counted as skipped."
-		if rr.Overwrite == store.RestoreOverwriteIfChanged {
-			v.Message = "Files whose content differed from the snapshot were replaced. Files whose content already matched were left exactly as they were and are counted as skipped; their permissions and streams were not repaired."
-		}
+		v.Message = deliveredSkipMessage(oc.FilesSkipped, oc.SkippedBy)
 		if rr.Mode == store.RestoreModeDevicePath {
 			v.Message = "The files are on " + v.Host + " in " + `<system drive>\CryoBackup-Restore\` + rr.ID + `\<drive>\...` + ", one folder per drive."
 		}
