@@ -31,9 +31,15 @@ import (
 // FilesSkippedBy (ADR 0035, Decision 6) splits FilesSkipped by reason; it is
 // additive: an older agent leaves it out and an older console ignores it, and
 // FilesSkipped stays the total either way. The counts mean files in every mode
-// (ADR 0035, Decision 5): a folder is never counted. Every count of the block
-// is at most MaxRestoreCount. RunRecord.Validate ties the block to the run's
-// kind and outcome (restoreCouplings).
+// (ADR 0035, Decision 5): a folder is never counted. EmptyFolders (operator
+// ruling A on ADR 0035, 2026-12-09) is set only on a successful restore of a
+// selection that held no file, only empty folders: the number of folders the
+// agent found restic had made (parents of the selected ones included), which
+// matched restic's own item count. It is additive in the same way, and an
+// agent sends it only to a console whose selection said it accepts it
+// (RestoreSelection.AcceptsEmptyFolders), so an older console never sees it.
+// Every count of the block is at most MaxRestoreCount. RunRecord.Validate ties
+// the block to the run's kind and outcome (restoreCouplings).
 type RunStats struct {
 	FilesNew            int64        `json:"files_new"`
 	FilesChanged        int64        `json:"files_changed"`
@@ -58,6 +64,7 @@ type RunStats struct {
 	RestoreResult  RestoreResultClass  `json:"restore_result,omitempty"`
 	RestoreErrors  []RestoreClassCount `json:"restore_errors,omitempty"`
 	FilesSkippedBy *RestoreSkips       `json:"files_skipped_by,omitempty"`
+	EmptyFolders   int64               `json:"empty_folders,omitempty"`
 }
 
 // maxVSSVolumes is the number of drive letters.
@@ -100,6 +107,7 @@ func (s RunStats) Validate() error {
 	if s.RestoreResult != "" && !s.RestoreResult.Valid() {
 		c.add("restore_result", msgUnknown)
 	}
+	c.restoreCount("empty_folders", s.EmptyFolders)
 	if b := s.FilesSkippedBy; b != nil {
 		c.restoreCount("files_skipped_by.exists", b.Exists)
 		c.restoreCount("files_skipped_by.identical", b.Identical)
@@ -176,8 +184,10 @@ type restoreCoupling struct {
 //	id                 rule                                                      reason
 //	kind               restore block only on kind=restore                        a backup or maintenance record with restore numbers is a mixed-up record, and the console would count it as a restore
 //	open               open restore: no counts, no result, no error rows         the numbers and the class say how a run ended; on a run that has not ended they are a guess the console would show as fact, and the agent writes the row open before restic starts, with nothing to report yet
-//	success            success: no restore_result, no restore_errors,            restic exits 0 when nothing matched (spike item 4); a success that placed no file is the quiet green this product exists to prevent
-//	                   files_restored+files_skipped > 0
+//	success            success: no restore_result, no restore_errors,            restic exits 0 when nothing matched (spike item 4); a success that placed no file is the quiet green this product exists to prevent,
+//	                   files_restored+files_skipped > 0, or empty_folders > 0    unless the selection held only empty folders and the agent says so (operator ruling A, 2026-12-09)
+//	empty_folders      empty_folders: outcome success, all four counts 0,        the folders-only success and nothing else: on a restore that placed a file, or failed, it would word a selection as folders-only that was not
+//	                   no skip split
 //	nothing_matched    nothing_matched: outcome failed, all four counts 0        spike item 4 / ADR 0027: never delivered; a restored or skipped file or byte means something matched, which is partial
 //	nothing_rows       nothing_matched: no error rows                            ADR 0027 reports the runs that matched nothing under nothing_matched only when another run restored files, which is partial; with the whole restore nothing_matched a row would claim files or runs that the class says do not exist
 //	partial            partial: outcome partial                                  ADR 0027: restored with errors is delivered with error class partial, from the run's outcome
@@ -208,8 +218,29 @@ var restoreCouplings = []restoreCoupling{
 		if len(r.Stats.RestoreErrors) != 0 {
 			c.add("stats.restore_errors", "is not allowed on a successful restore")
 		}
-		if r.Stats.FilesRestored <= 0 && r.Stats.FilesSkipped <= 0 {
-			c.add("stats.files_restored", "a successful restore must restore or skip at least one file")
+		if r.Stats.FilesRestored <= 0 && r.Stats.FilesSkipped <= 0 && r.Stats.EmptyFolders <= 0 {
+			c.add("stats.files_restored", "a successful restore must restore or skip at least one file, or report the empty folders it holds")
+		}
+	}},
+	{"empty_folders", "empty_folders marks a successful restore of a selection that held no file", func(r RunRecord, c *collector) {
+		if r.Kind != restic.KindRestore || r.Open() || r.Stats.EmptyFolders <= 0 {
+			return // the kind and open rows report it there; a negative one is out of bounds
+		}
+		if r.Outcome != restic.OutcomeSuccess {
+			c.add("stats.empty_folders", "requires outcome success")
+		}
+		s := r.Stats
+		for _, f := range []struct {
+			name string
+			set  bool
+		}{
+			{"files_restored", s.FilesRestored != 0}, {"files_skipped", s.FilesSkipped != 0},
+			{"bytes_restored", s.BytesRestored != 0}, {"bytes_skipped", s.BytesSkipped != 0},
+			{"files_skipped_by", s.FilesSkippedBy != nil},
+		} {
+			if f.set {
+				c.add("stats."+f.name, "must be 0 when the selection held only empty folders")
+			}
 		}
 	}},
 	{"nothing_matched", "nothing matched ends the restore failed with nothing restored or skipped", func(r RunRecord, c *collector) {
@@ -290,7 +321,7 @@ func restoreFieldsSet(s RunStats, c *collector, msg string) {
 		{"files_restored", s.FilesRestored != 0}, {"files_skipped", s.FilesSkipped != 0},
 		{"bytes_restored", s.BytesRestored != 0}, {"bytes_skipped", s.BytesSkipped != 0},
 		{"restore_result", s.RestoreResult != ""}, {"restore_errors", len(s.RestoreErrors) != 0},
-		{"files_skipped_by", s.FilesSkippedBy != nil},
+		{"files_skipped_by", s.FilesSkippedBy != nil}, {"empty_folders", s.EmptyFolders != 0},
 	} {
 		if f.set {
 			c.add("stats."+f.name, msg)

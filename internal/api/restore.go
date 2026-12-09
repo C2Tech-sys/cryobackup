@@ -122,6 +122,12 @@ type RestoreSelection struct {
 	Overwrite  DeviceRestoreOverwrite `json:"overwrite"`
 	Paths      []string               `json:"paths"`
 	ExpiresAt  time.Time              `json:"expires_at"` // the console stops waiting; the agent drops an expired selection
+	// AcceptsEmptyFolders says the console accepts a successful restore of a
+	// selection that held only empty folders (RunStats.EmptyFolders, operator
+	// ruling A on ADR 0035, 2026-12-09). Additive: an older console leaves it
+	// out, and the agent then ends such a restore failed as before, because an
+	// older console would refuse the record; an older agent ignores it.
+	AcceptsEmptyFolders bool `json:"accepts_empty_folders,omitempty"`
 }
 
 func (RestoreSelection) pathBearing() {}

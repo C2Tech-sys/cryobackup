@@ -300,7 +300,7 @@ func TestRestoreSelectionKeys(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"expires_at", "id", "mode", "overwrite", "paths", "snapshot_id"}
+	want := []string{"accepts_empty_folders", "expires_at", "id", "mode", "overwrite", "paths", "snapshot_id"} // accepts_empty_folders: operator ruling A on ADR 0035
 	var got []string
 	for k := range m {
 		got = append(got, k)
@@ -676,10 +676,31 @@ func TestRestoreCouplings(t *testing.T) {
 			}, []string{"stats.restore_errors"}},
 			{"success that placed no file", func(r *RunRecord) { success(r); r.Stats = RunStats{BytesRestored: 9} }, []string{"stats.files_restored"}},
 			{"success with no block at all (restic exit 0, empty summary)", func(r *RunRecord) { success(r); r.Stats = RunStats{} }, []string{"stats.files_restored"}},
+			{"only empty folders (ruling A), empty_folders sent", func(r *RunRecord) { success(r); r.Stats = RunStats{EmptyFolders: 3} }, nil},
 			{"nothing matched reported as a success", func(r *RunRecord) {
 				success(r)
 				r.Stats = RunStats{RestoreResult: RestoreResultNothingMatched}
 			}, []string{"stats.files_restored", "stats.restore_result"}},
+		},
+		"empty_folders": {
+			{"a folders-only success", func(r *RunRecord) { success(r); r.Stats = RunStats{EmptyFolders: 2} }, nil},
+			{"at the bound", func(r *RunRecord) { success(r); r.Stats = RunStats{EmptyFolders: MaxRestoreCount} }, nil},
+			{"over the bound", func(r *RunRecord) { success(r); r.Stats = RunStats{EmptyFolders: MaxRestoreCount + 1} }, []string{"stats.empty_folders"}},
+			{"negative", func(r *RunRecord) { success(r); r.Stats = RunStats{FilesRestored: 1, EmptyFolders: -1} }, []string{"stats.empty_folders"}},
+			{"with a file restored", func(r *RunRecord) {
+				success(r)
+				r.Stats = RunStats{FilesRestored: 1, BytesRestored: 9, EmptyFolders: 2}
+			},
+				[]string{"stats.bytes_restored", "stats.files_restored"}},
+			{"with a file kept and its split", func(r *RunRecord) {
+				success(r)
+				r.Stats = RunStats{FilesSkipped: 1, BytesSkipped: 4, FilesSkippedBy: &RestoreSkips{Exists: 1}, EmptyFolders: 2}
+			}, []string{"stats.bytes_skipped", "stats.files_skipped", "stats.files_skipped_by"}},
+			{"on a failed restore", func(r *RunRecord) {
+				r.Outcome, r.Stats = restic.OutcomeFailed, RunStats{RestoreResult: RestoreResultOther, EmptyFolders: 2}
+			}, []string{"stats.empty_folders"}},
+			{"on an open restore", func(r *RunRecord) { open(r); r.Stats = RunStats{EmptyFolders: 2} }, []string{"stats.empty_folders"}},
+			{"on a backup", func(r *RunRecord) { backup(r); r.Stats.EmptyFolders = 2 }, []string{"stats.empty_folders"}},
 		},
 		"nothing_matched": {
 			{"failed, nothing counted", nothing, nil},

@@ -231,8 +231,9 @@ func okTokenRotate() TokenRotateResponse {
 func okRestoreSelection() RestoreSelection {
 	return RestoreSelection{
 		ID: ulidA, SnapshotID: hex6, Mode: DeviceRestoreOriginal, Overwrite: DeviceOverwriteIfChanged,
-		Paths:     []string{"/C/Users/x/Documents", "/D/Data/[a] $b/Report.docx"},
-		ExpiresAt: at(240),
+		Paths:               []string{"/C/Users/x/Documents", "/D/Data/[a] $b/Report.docx"},
+		ExpiresAt:           at(240),
+		AcceptsEmptyFolders: true,
 	}
 }
 
@@ -299,6 +300,11 @@ func assertAllSet(t *testing.T, v any) {
 		}
 		if strings.HasSuffix(path, ".Username") {
 			return // restic.Snapshot.Username must stay empty on the wire
+		}
+		if strings.HasSuffix(path, ".Stats.EmptyFolders") {
+			// Set only on a folders-only success, which no restore fixture with
+			// file counts can be: its own round trip is TestEmptyFoldersWire.
+			return
 		}
 		if rv.IsZero() && !strings.HasSuffix(path, ".Username") {
 			t.Errorf("%s is the zero value; the fixture must set it", path)
