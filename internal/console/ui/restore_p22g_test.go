@@ -428,7 +428,7 @@ func TestP22G_EveryStatusHasAFixtureAndItsSentence(t *testing.T) {
 		"device-queued-offline":     {"QUEUED", "Queued. LAB-RETINA-02 is offline.", "Last seen 9 d ago (", "Starts when online, until", "For files now, use Download as zip."},
 		"device-running":            {"RUNNING", "Running on HYGIENE-PC-2."},
 		"device-waiting":            {"WAITING", "Waiting for the running backup."},
-		"device-restored":           {"RESTORED", "RESTORED: 1284 restored, 37 skipped because they already exist.", "1,284", "already there"},
+		"device-restored":           {"RESTORED", "RESTORED: 1284 restored · 37 kept (already there).", "1,284", "<span class=\"meta-mono\">37 kept (already there)</span>"},
 		"device-partial":            {"RESTORED WITH ERRORS", "Errors by class: access_denied 3, target_locked 1, other 1.", "Windows refused access", "file held open by another program", "Not restored"},
 		"device-failed-auth":        {"FAILED", "the gateway refused the device&#39;s login", `role="alert"`},
 		"device-failed-disk":        {"FAILED", "not enough free space on the device (see the device&#39;s log for the numbers)"},
@@ -438,6 +438,11 @@ func TestP22G_EveryStatusHasAFixtureAndItsSentence(t *testing.T) {
 		"device-failed-repo":        {"FAILED", "could not reach its repository"},
 		"device-cancelled":          {"CANCELLED", "cancelled before the device started it"},
 		"device-expired":            {"EXPIRED", "EXPIRED: the device did not pick the restore up in time.", "Download as zip instead"},
+		// ADR 0035 (PL-A): the skipped files by reason, only the non-zero parts; an older agent's
+		// total is worded neutrally and the tile claims no reason.
+		"device-replaced": {"RESTORED", "RESTORED: 3 restored · 1 already identical · 1 link not restored.",
+			"their permissions and streams were not repaired", "<span class=\"meta-mono\">1 already identical · 1 link not restored</span>"},
+		"device-restored-oldagent": {"RESTORED", "RESTORED: 40 restored · 2 skipped.", "<span class=\"label-mono\">Skipped</span><b>2</b><span class=\"meta-mono\">files</span>"},
 	}
 	rows := fixtures.P22Restores()
 	if len(rows) != len(want) {

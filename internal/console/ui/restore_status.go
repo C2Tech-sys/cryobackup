@@ -55,13 +55,17 @@ type RestoreView struct {
 	ZipHint bool
 }
 
-// RestoreCounts are a device restore's numbers (restores.Outcome).
+// RestoreCounts are a device restore's numbers (restores.Outcome). SkipDetail says why files
+// were skipped, by reason (ADR 0035: "1 already identical · 2 kept (already there) · 1 link not
+// restored"); "" when the agent sent no reasons (an older agent), and the tile then says only
+// "files", claiming no reason.
 type RestoreCounts struct {
-	Restored string
-	Skipped  string
-	Bytes    string
-	Errors   []RestoreErrRow
-	ErrTotal string
+	Restored   string
+	Skipped    string
+	SkipDetail string
+	Bytes      string
+	Errors     []RestoreErrRow
+	ErrTotal   string
 }
 
 // RestoreErrRow is one error class of a restore with its count.
@@ -328,7 +332,7 @@ func (s *Service) deviceRestoreView(ctx context.Context, v *RestoreView, rr stor
 		v.Status, v.Class = Chip{ID: "q", Label: "RESTORED", Class: ClassOK}, ClassOK
 		v.Message = "Files that already existed were kept and are counted as skipped."
 		if rr.Overwrite == store.RestoreOverwriteIfChanged {
-			v.Message = "Files that differed from the snapshot were replaced; files that already matched are counted as skipped."
+			v.Message = "Files whose content differed from the snapshot were replaced. Files whose content already matched were left exactly as they were and are counted as skipped; their permissions and streams were not repaired."
 		}
 		if rr.Mode == store.RestoreModeDevicePath {
 			v.Message = "The files are on " + v.Host + " in " + `<system drive>\CryoBackup-Restore\` + rr.ID + `\<drive>\...` + ", one folder per drive."
@@ -359,7 +363,8 @@ func (s *Service) deviceRestoreView(ctx context.Context, v *RestoreView, rr stor
 	}
 	if rr.Status == "delivered" || rr.Status == "failed" || rr.Status == "cancelled" {
 		if oc.FilesRestored > 0 || oc.FilesSkipped > 0 || len(oc.Errors) > 0 || rr.Status == "delivered" {
-			rc := &RestoreCounts{Restored: commas(uint64(max(oc.FilesRestored, 0))), Skipped: commas(uint64(max(oc.FilesSkipped, 0))), Bytes: byteSize(oc.BytesRestored)}
+			rc := &RestoreCounts{Restored: commas(uint64(max(oc.FilesRestored, 0))), Skipped: commas(uint64(max(oc.FilesSkipped, 0))),
+				SkipDetail: restores.SkipDetail(oc.FilesSkipped, oc.SkippedBy), Bytes: byteSize(oc.BytesRestored)}
 			var total int64
 			for _, e := range oc.Errors {
 				rc.Errors = append(rc.Errors, RestoreErrRow{Class: e.Class, Label: restoreErrLabel(e.Class), Count: commas(uint64(max(e.Count, 0)))})

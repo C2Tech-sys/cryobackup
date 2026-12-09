@@ -136,7 +136,7 @@ func TestR2A_SilentRunningRestoreSaysSoAndTheSweepFreesTheDevice(t *testing.T) {
 		t.Fatalf("late report %+v %v", out, err)
 	}
 	late := html.UnescapeString(e.page("/restores/"+fx.ID, http.StatusOK))
-	mustContain(t, "late", late, "FAILED", "The device reported it later: restored, 12 restored, 3 skipped because they already exist.",
+	mustContain(t, "late", late, "FAILED", "The device reported it later: restored, 12 restored · 3 skipped.",
 		host+" reported it afterwards", "This restore stays closed", "Late report")
 	if strings.Contains(late, "RESTORED:") {
 		t.Error("the late report turned the page into RESTORED")
