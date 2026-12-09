@@ -50,13 +50,21 @@ func (a *Agent) restoreRun(ctx context.Context, id, snap string, g restoreGroup,
 		return false
 	}
 	resticRestoreErrors(res.Counts, &out.counts)
+	if res.ExitCode != 0 {
+		out.resticNonZero = true
+	}
 	s := res.RestoreSummary
 	if s == nil {
-		out.resticUnknown = true // no summary: what the selection held is not known
-	} else {
-		out.resticItems += s.TotalFiles
-		out.resticBytes += s.TotalBytes
+		// superviseRestore maps a run without a summary to a class; should one
+		// get here, what the selection held is not known, and nothing is read
+		// from the missing summary.
+		out.resticUnknown = true
+		a.log.Info("restore run finished", "restore", id, "drive", g.letter, "exit", res.ExitCode, "restic_summary", false)
+		return true
 	}
+	out.resticRestored += s.FilesRestored
+	out.resticItems += s.TotalFiles
+	out.resticBytes += s.TotalBytes
 	a.log.Info("restore run finished", "restore", id, "drive", g.letter, "exit", res.ExitCode,
 		"restic_files_restored", s.FilesRestored, "restic_files_skipped", s.FilesSkipped, "restic_total_bytes", s.TotalBytes,
 		"restic_bytes_restored", s.BytesRestored, "restic_bytes_skipped", s.BytesSkipped)

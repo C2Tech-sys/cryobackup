@@ -112,7 +112,8 @@ type Counts struct {
 	// staging (or the side folder), parents of selected paths included and
 	// reparse points excluded. It is not a result count: it is the agent's
 	// evidence that a selection held only empty folders (operator ruling A on
-	// ADR 0035, 2026-12-09), compared with restic's own item count.
+	// ADR 0035, 2026-12-09), compared with restic's files_restored, which counts
+	// the same folders (parents included) and every file.
 	Folders int64
 }
 

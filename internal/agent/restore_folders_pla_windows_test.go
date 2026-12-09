@@ -104,20 +104,27 @@ func TestEmptyFoldersOnlyOlderConsoleFails(t *testing.T) {
 	}
 }
 
-// A selection that held files of which none arrived (restic reported them,
-// the walk found only folders) fails exactly as before: never a quiet green.
+// A selection that held files of which none arrived (restic 0.19.1 counted
+// them in files_restored, the walk found only the folders above them) fails
+// exactly as before: never a quiet green. The verifier's case is one zero-byte
+// file under one parent, where total_files (1) does not exceed the folders
+// found (1) and only files_restored (2) tells them apart.
 func TestFilesThatDidNotArriveStillFail(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		id   string
-		mode api.DeviceRestoreMode
+		name  string
+		id    string
+		mode  api.DeviceRestoreMode
+		paths []string
 	}{
-		{"original", "01JB0000000000000000000B05", api.DeviceRestoreOriginal},
-		{"side", "01JB0000000000000000000B06", api.DeviceRestoreSide},
+		{"one parent, one zero-byte file (verifier)", "01JB0000000000000000000B05", api.DeviceRestoreOriginal, []string{"/C/d/a.txt"}},
+		{"one parent, one zero-byte file, side", "01JB0000000000000000000B06", api.DeviceRestoreSide, []string{"/C/d/a.txt"}},
+		{"several parents, one zero-byte file", "01JB0000000000000000000B08", api.DeviceRestoreOriginal, []string{"/C/x/y/z/a.txt"}},
+		{"several parents, one zero-byte file, side", "01JB0000000000000000000B09", api.DeviceRestoreSide, []string{"/C/x/y/z/a.txt"}},
+		{"two files under one parent", "01JB0000000000000000000B0A", api.DeviceRestoreOriginal, []string{"/C/d/a.txt", "/C/d/b.txt"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRestoreRig(t, "restore_files_vanish")
-			sel := selection(tc.id, tc.mode, api.DeviceOverwriteNever, "/C/d/a.txt", "/C/d/b.txt")
+			sel := selection(tc.id, tc.mode, api.DeviceOverwriteNever, tc.paths...)
 			sel.AcceptsEmptyFolders = true
 			r.fc.setRestore(tc.id, restoreAnswer{sel: sel})
 			run := start(t, r.o)

@@ -35,7 +35,7 @@ import (
 // ruling A on ADR 0035, 2026-12-09) is set only on a successful restore of a
 // selection that held no file, only empty folders: the number of folders the
 // agent found restic had made (parents of the selected ones included), which
-// matched restic's own item count. It is additive in the same way, and an
+// equalled restic's files_restored. It is additive in the same way, and an
 // agent sends it only to a console whose selection said it accepts it
 // (RestoreSelection.AcceptsEmptyFolders), so an older console never sees it.
 // Every count of the block is at most MaxRestoreCount. RunRecord.Validate ties

@@ -123,15 +123,21 @@ type restoreOutcome struct {
 	sideUnsecured bool
 
 	// The folders-only evidence (operator ruling A on ADR 0035, 2026-12-09):
-	// acceptEmpty is the console's AcceptsEmptyFolders; resticItems and
-	// resticBytes add up total_files and total_bytes of the summaries of the
-	// runs that matched something (restic counts each folder it makes as an
-	// item, parents included); resticUnknown is set when such a run left no
+	// acceptEmpty is the console's AcceptsEmptyFolders. resticRestored,
+	// resticItems and resticBytes add up files_restored, total_files and
+	// total_bytes of the summaries of the runs that matched something. Measured
+	// on restic 0.19.1 (PL-A verifier, and p22-spike.md: 14 vs 16):
+	// files_restored counts every folder restic makes, the parents of selected
+	// paths included, and every file; total_files counts the selected items
+	// and what is below them, but not the unselected parents. resticNonZero is
+	// set when such a run exited other than 0; resticUnknown when one left no
 	// summary, so the agent cannot tell what the selection held.
-	acceptEmpty   bool
-	resticItems   uint64
-	resticBytes   uint64
-	resticUnknown bool
+	acceptEmpty    bool
+	resticRestored uint64
+	resticItems    uint64
+	resticBytes    uint64
+	resticNonZero  bool
+	resticUnknown  bool
 }
 
 // removeSide reports whether a side restore that ended with outcome must
@@ -227,18 +233,22 @@ func restoreVerdict(o restoreOutcome) (restic.Outcome, api.RunStats) {
 //
 //   - the console said it accepts such a success (an older console would
 //     refuse the record);
-//   - every restic run matched something and left a summary;
+//   - every restic run matched something, exited 0 and left a summary;
 //   - restic wrote no byte (a selected file of any size other than zero would
 //     show here);
-//   - the agent's walk found at least one real folder, and restic's item count
-//     is no more than the folders found: restic counts each folder it makes,
-//     so an item it counted that the walk did not find as a folder (a file it
-//     reported and the walk did not see) fails the check.
+//   - the gate: restic's files_restored, summed over the runs, is exactly the
+//     number of real folders the agent's walk found (parents included).
+//     files_restored counts every folder restic made and every file, so a
+//     file it reported that the walk did not see (a zero-byte file that never
+//     arrived) makes it larger than the folders found, and a folder the walk
+//     found that restic did not make makes it smaller; either fails;
+//   - a guard: total_files (the selected items, without unselected parents) is
+//     no more than the folders found.
 func emptyFoldersOnly(o restoreOutcome) bool {
 	c := o.counts
-	return o.acceptEmpty && o.fatal == "" && o.runs > 0 && o.nothing == 0 && !o.resticUnknown &&
-		c.Restored == 0 && c.Skipped == 0 && c.ErrorTotal() == 0 && c.Alarms == 0 &&
-		o.resticBytes == 0 && o.resticItems > 0 && c.Folders > 0 && o.resticItems <= uint64(c.Folders)
+	return o.acceptEmpty && o.fatal == "" && o.runs > 0 && o.nothing == 0 && !o.resticUnknown && !o.resticNonZero &&
+		c.Restored == 0 && c.Skipped == 0 && c.ErrorTotal() == 0 && c.Alarms == 0 && o.resticBytes == 0 &&
+		c.Folders > 0 && o.resticRestored == uint64(c.Folders) && o.resticItems <= uint64(c.Folders)
 }
 
 // skipSplit is the wire's split of the skipped files by reason (ADR 0035,
