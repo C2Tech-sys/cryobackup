@@ -126,9 +126,9 @@ func TestPlaceKeepAndReplace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Restored: new.txt and g.txt; skipped: old.txt and the selected folder
-	// docs itself (it existed).
-	if c.Restored != 2 || c.Skipped != 2 || c.ErrorTotal() != 0 {
+	// Restored: new.txt and g.txt; skipped: old.txt (it exists). The selected
+	// folder docs is not counted (ADR 0035: the counts mean files).
+	if c.Restored != 2 || c.Skipped != 1 || c.SkippedExists != 1 || c.ErrorTotal() != 0 {
 		t.Fatalf("keep counts = %+v", c)
 	}
 	if read(t, filepath.Join(r.dest, "docs", "old.txt")) != "existing" || read(t, filepath.Join(r.dest, "docs", "new.txt")) != "restored-new" ||
@@ -544,7 +544,7 @@ func TestResetInheritNeverFollows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Restored != 3 || c.BytesRestored != 4 { // the selected folder itself, doc.txt and narrow.txt
+	if c.Restored != 2 || c.BytesRestored != 4 { // doc.txt and narrow.txt; the selected folder is not counted (ADR 0035)
 		t.Fatalf("side counts = %+v", c)
 	}
 }

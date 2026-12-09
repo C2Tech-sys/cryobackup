@@ -40,7 +40,7 @@ wording of 0027). The lab script that proves all of this before a pilot is
 | **Download as a zip** | The zip streams from the repository to your browser. Nothing is stored on the console host. Works while the device is off. | You need the files now, or the device is off, retired or gone. |
 | **Original location, keep existing files** (the default for a device) | Every item goes back where it was. A file that already exists is left as it is. Nothing is deleted or replaced. | A file was deleted or lost. |
 | **A new folder on <host>** | Everything lands in `C:\CryoBackup-Restore\<restore id>\<drive letter>\...` on the system drive. Nothing that exists is touched. | You want to look first, compare, or put files somewhere else. |
-| **Original location, replace changed files** | As keep, but a file that differs from the snapshot's copy is replaced by the snapshot's copy. You type the device's host name to confirm. | A file was damaged or changed and you want it back as it was. |
+| **Original location, replace changed files** | As keep, but a file whose content differs from the snapshot's copy is replaced by the snapshot's copy; a file whose content already matches is left exactly as it is. You type the device's host name to confirm. | A file was damaged or changed and you want it back as it was. |
 
 ### Zip
 
@@ -59,7 +59,8 @@ wording of 0027). The lab script that proves all of this before a pilot is
 
 ### Original location, keep existing files
 
-- Files that do not exist are put back. Files that exist are counted as **skipped**. Folders that exist are never
+- Files that do not exist are put back. Files that exist are left as they are and counted as skipped, **kept (already
+  there)**. Folders that exist are never
   changed (no permission, owner or attribute); Windows may update a folder's last-write time because a file was added
   to it.
 - A folder that was deleted is recreated and **gets its parent's permissions, not the snapshot's**.
@@ -80,6 +81,17 @@ wording of 0027). The lab script that proves all of this before a pilot is
 ### Original location, replace changed files
 
 - Type the device's host name exactly. Nothing is replaced until it matches.
+- **Only files whose content differs are replaced** ([ADR 0035](../decisions/0035-replace-mode-skips-identical-files-and-restore-counts-mean-files.md)).
+  The agent compares each existing file with the snapshot's copy, byte for byte (the size first, then the content; never
+  the dates). A file with the same content is **left exactly as it is** (content, owner, permissions, attributes, alternate
+  data streams, created and last-write times) and counted as skipped, **already identical**. Its **last-access time may
+  change**: the agent reads the file to compare it, and Windows updates the last-access time on a read when last-access
+  updates are enabled on the volume (`fsutil behavior query disablelastaccess`).
+- **Replace mode restores content; it does not repair permissions.** A file whose content matches the snapshot but whose
+  owner, permissions, attributes or alternate data streams differ is left as it is. To get the snapshot's permissions
+  back, restore to a new folder and copy the file, or replace it by hand.
+- If the agent cannot read an existing file to compare it (access denied, an I/O error), it replaces it as before; it never
+  calls a file identical without comparing it.
 - A replaced file is replaced whole: its alternate data streams are dropped and it takes the snapshot's owner and permissions.
 - A file that is **read-only or marked system is never replaced** (counted `access_denied`). A file **held open** by a
   program cannot be replaced (counted `target_locked`); the rest is placed.
@@ -106,6 +118,30 @@ wording of 0027). The lab script that proves all of this before a pilot is
 
 `/restores/<id>`. It refreshes itself while a restore can still change.
 
+### What the counts mean
+
+The counts are **files**, in every destination ([ADR 0035](../decisions/0035-replace-mode-skips-identical-files-and-restore-counts-mean-files.md)).
+A folder is never counted, whether the agent made it or it was already there.
+
+| Words | Meaning |
+| --- | --- |
+| **restored** | A file written from the snapshot (placed at its original location, or left in the new folder). |
+| **already identical** | Replace mode: the file on the device already had the snapshot's content; it was left exactly as it is. |
+| **kept (already there)** | Keep mode: the file already existed; it was left as it is. |
+| **link(s) not restored** | A link, junction or mount point in the snapshot. Links are never restored (section 4). |
+| **skipped** (no reason) | The device runs an agent older than ADR 0035, which reports the total only. The console does not guess why. |
+| **0 files · the selection held only empty folders (recreated where missing)** | Every selected item was an empty folder. The restore succeeded: the folders are in place, made where they were missing; no file was written or changed. |
+
+Runs before ADR 0035 keep their old numbers: a new-folder restore then counted the selected folders as well.
+
+**Only empty folders selected** (operator ruling on ADR 0035, 2026-12-09). Such a restore is RESTORED, not FAILED, and
+a new-folder restore keeps its folder. The agent decides it from evidence, never by guessing: every restic run exited
+0, restic wrote no byte, no error was counted, and restic's `files_restored` (which counts every folder restic made,
+the parents of the selected folders included, and every file) equals exactly the number of folders the agent found
+afterwards. If any of that does not hold (for example, restic counted a zero-byte file that never arrived, so
+`files_restored` is one more than the folders found), the restore ends FAILED (`other`) as before. An agent older than
+this rule, or a console older than it, also ends such a restore FAILED (`other`).
+
 ### A device restore
 
 | Status | Meaning | What to do |
@@ -115,7 +151,7 @@ wording of 0027). The lab script that proves all of this before a pilot is
 | **RUNNING** | Files are being restored. Counts arrive when it finishes. | Wait. |
 | **RUNNING**, device silent | "<host> has not been heard from since <time>. The outcome is unknown until it reports." with the Last seen line. The console closes it as interrupted after 24 hours of silence (ADR 0032). | Find out why the machine is off the network. If it stays silent, the restore ends FAILED and the device is free for another. |
 | **WAITING** | "Waiting for the running backup." The device runs one repository task at a time. | Wait; it starts when the backup ends. |
-| **RESTORED** | Done. "N restored, M skipped because they already exist." | Check the files. In keep mode the skipped ones were left as they are. |
+| **RESTORED** | Done, with the counts in words, only the parts that are not zero: "3 restored · 1 already identical · 2 kept (already there) · 1 link not restored" (section 3, "What the counts mean"). | Check the files. Skipped files were left as they are. |
 | **RESTORED WITH ERRORS** | Some files could not be written. The counts by class are shown. | See the class table below, fix the cause, run it again for the rest; what is in place is kept. |
 | **FAILED**, `interrupted` | "Cut short." The agent or the machine restarted. | Run the restore again. Files already placed stay. |
 | **FAILED**, `interrupted`, closed by the console | "The device stopped reporting this restore, so the console closed it as interrupted. What it restored is unknown." (no word for 24 hours, a restart with no record, or no result 48 hours after the start; ADR 0032). A report that arrives later is shown beside it; the restore stays FAILED. | Check the files on the device, then run the restore again for anything missing. |
@@ -158,13 +194,13 @@ The class table under **RESTORED WITH ERRORS** and **FAILED**:
 ## 4. What the agent refuses, and why
 
 The agent restores as SYSTEM, so a restore is a way to write files anywhere on the machine. These refusals keep it from being
-steered out of the place it was asked to restore into. Each is counted in `guard_refused` (or removed and counted skipped),
-never named in the console.
+steered out of the place it was asked to restore into. Each is counted in `guard_refused` (or removed and counted as a link
+not restored), never named in the console.
 
 - **Links.** A junction, symbolic link or mount point anywhere on a destination path: the item is not placed and is counted
   `guard_refused`. A link could point anywhere, and the agent cannot tell one a user made from one an attacker planted;
   restore those items to a new folder. A link **inside the snapshot** (restic restores a junction as a symbolic link) is
-  deleted from the restore's working folder without being followed and counted skipped. Cloud-file placeholders (OneDrive
+  deleted from the restore's working folder without being followed and counted as a link not restored. Cloud-file placeholders (OneDrive
   Files On-Demand) are ordinary files and folders and are placed normally.
 - **Hard links.** A restored file with more than one name is not placed, because its permissions are shared with its other
   names, which may lie outside the restore. In a new folder such a file is unlinked there; its other names keep the file.

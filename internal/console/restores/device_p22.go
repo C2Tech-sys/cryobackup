@@ -473,7 +473,10 @@ func FetchForDevice(ctx context.Context, st *store.Store, mk *escrow.MasterKey, 
 	if !okMode || !okOver {
 		return api.RestoreSelection{}, ErrSelectionUnreadable
 	}
-	sel := api.RestoreSelection{ID: r.ID, SnapshotID: r.SnapshotID, Mode: mode, Overwrite: over, Paths: paths, ExpiresAt: r.ExpiresAt.UTC()}
+	// AcceptsEmptyFolders: this console reads a folders-only success
+	// (api.RunStats.EmptyFolders, operator ruling A on ADR 0035).
+	sel := api.RestoreSelection{ID: r.ID, SnapshotID: r.SnapshotID, Mode: mode, Overwrite: over, Paths: paths, ExpiresAt: r.ExpiresAt.UTC(),
+		AcceptsEmptyFolders: true}
 	if sel.Validate() != nil {
 		return api.RestoreSelection{}, ErrSelectionUnreadable
 	}
@@ -508,6 +511,12 @@ type Outcome struct {
 	Text          string
 	FilesRestored int64
 	FilesSkipped  int64
+	// SkippedBy splits FilesSkipped by reason (ADR 0035); nil when the agent
+	// sent none (an older agent): the total is then worded neutrally.
+	SkippedBy *store.RestoreSkips
+	// EmptyFolders is set when the selection held only empty folders and the
+	// restore succeeded with no file (operator ruling A on ADR 0035).
+	EmptyFolders  int64
 	BytesRestored uint64
 	Errors        []store.RestoreClassCounted
 	// Skipped counts what a download left out (links, devices), by kind; nil
@@ -534,10 +543,93 @@ var classText = map[string]string{
 	string(api.RestoreResultRepoUnreachable): "FAILED: the device could not reach its repository.",
 }
 
+// CountsText words a device restore's file counts (ADR 0035, Decision 8):
+// "3 restored · 1 already identical · 2 kept (already there) · 1 link not
+// restored", only the parts that are not zero. With no split (an agent older
+// than ADR 0035) the skipped total is worded neutrally, "2 skipped", and no
+// reason is claimed. All zero is "0 restored": a count is never left out
+// entirely.
+func CountsText(restored, skipped int64, by *store.RestoreSkips) string {
+	var parts []string
+	if restored > 0 {
+		parts = append(parts, fmt.Sprintf("%d restored", restored))
+	}
+	if sk, _ := skipParts(skipped, by); sk != nil {
+		parts = append(parts, sk...)
+	}
+	if len(parts) == 0 {
+		return "0 restored"
+	}
+	return strings.Join(parts, " · ")
+}
+
+// EmptyFoldersText is the counts of a restore whose selection held only empty
+// folders (operator ruling A on ADR 0035, 2026-12-09): no file, and the
+// folders are in place, made where they were missing.
+const EmptyFoldersText = "0 files · the selection held only empty folders (recreated where missing)"
+
+// OutcomeCountsText is CountsText, or EmptyFoldersText for a restore that
+// placed and skipped no file and reported the empty folders it holds.
+func OutcomeCountsText(restored, skipped int64, by *store.RestoreSkips, emptyFolders int64) string {
+	if restored <= 0 && skipped <= 0 && emptyFolders > 0 {
+		return EmptyFoldersText
+	}
+	return CountsText(restored, skipped, by)
+}
+
+// SkipDetail is the skipped files by reason, "1 already identical · 2 kept
+// (already there) · 1 link not restored", or "" when nothing was skipped or
+// the agent sent no split (the reason is then unknown and is not claimed).
+func SkipDetail(skipped int64, by *store.RestoreSkips) string {
+	if sk, split := skipParts(skipped, by); split {
+		return strings.Join(sk, " · ")
+	}
+	return ""
+}
+
+// ReportedSkips is the split of a restore's skipped count by reason, when the
+// agent reported one (ADR 0035) and its parts are non-negative and add up to
+// skipped. ok is false for nothing skipped, for an older agent's bare total and
+// for a split that does not add up: those are worded without a reason, because
+// the console does not guess why a file was skipped.
+func ReportedSkips(skipped int64, by *store.RestoreSkips) (split store.RestoreSkips, ok bool) {
+	if skipped <= 0 || by == nil || by.Exists < 0 || by.Identical < 0 || by.Link < 0 || by.Exists+by.Identical+by.Link != skipped {
+		return store.RestoreSkips{}, false
+	}
+	return *by, true
+}
+
+// skipParts are the non-zero parts of the skipped count: by reason when the
+// split is present and adds up to the total (split true), else the neutral
+// "N skipped". Nil when nothing was skipped.
+func skipParts(skipped int64, by *store.RestoreSkips) (parts []string, split bool) {
+	if skipped <= 0 {
+		return nil, false
+	}
+	sp, ok := ReportedSkips(skipped, by)
+	if !ok {
+		return []string{fmt.Sprintf("%d skipped", skipped)}, false
+	}
+	by = &sp
+	if by.Identical > 0 {
+		parts = append(parts, fmt.Sprintf("%d already identical", by.Identical))
+	}
+	if by.Exists > 0 {
+		parts = append(parts, fmt.Sprintf("%d kept (already there)", by.Exists))
+	}
+	switch {
+	case by.Link == 1:
+		parts = append(parts, "1 link not restored")
+	case by.Link > 1:
+		parts = append(parts, fmt.Sprintf("%d links not restored", by.Link))
+	}
+	return parts, true
+}
+
 // lateText is the sentence of a device restore's late report (ADR 0032), in the
 // words of the status it would have closed the row with.
 func lateText(l store.DeviceRestoreLate) string {
-	counts := fmt.Sprintf("%d restored, %d skipped because they already exist", l.FilesRestored, l.FilesSkipped)
+	counts := OutcomeCountsText(l.FilesRestored, l.FilesSkipped, l.SkippedBy, l.EmptyFolders)
 	switch {
 	case l.Status == "delivered" && l.Class == store.RestoreClassPartial:
 		var parts []string
@@ -583,9 +675,9 @@ func DescribeOutcome(r store.RestoreRequest) Outcome {
 	var pr store.DeviceRestoreProgress
 	if len(r.Progress) > 0 && json.Unmarshal(r.Progress, &pr) == nil {
 		out.FilesRestored, out.FilesSkipped, out.BytesRestored, out.Errors = pr.FilesRestored, pr.FilesSkipped, pr.BytesRestored, pr.Errors
-		out.ClosedBy, out.Late = pr.ClosedBy, pr.Late
+		out.SkippedBy, out.EmptyFolders, out.ClosedBy, out.Late = pr.SkippedBy, pr.EmptyFolders, pr.ClosedBy, pr.Late
 	}
-	counts := fmt.Sprintf("%d restored, %d skipped because they already exist", out.FilesRestored, out.FilesSkipped)
+	counts := OutcomeCountsText(out.FilesRestored, out.FilesSkipped, out.SkippedBy, out.EmptyFolders)
 	switch {
 	case r.Status == "failed" && out.ClosedBy != "":
 		out.Text = "FAILED: the device stopped reporting this restore, so the console closed it as interrupted. What it restored is unknown."

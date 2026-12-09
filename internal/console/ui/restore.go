@@ -619,10 +619,14 @@ func (d *RestoreData) modes(chosen string) {
 	d.Modes = []ModeOpt{
 		opt(modeOriginal, "Original location, keep existing files", "Each item goes back where it was on "+d.Host+". A file that is already there is left as it is; only missing files are written. Nothing is deleted.", true),
 		opt(modeSide, "A new folder on "+d.Host, "Files go to "+sideFolderPath+" on "+d.Host+". The restore id is shown when it starts. Nothing that exists is touched.", true),
-		opt(modeReplace, "Original location, replace changed files", "Each item goes back where it was; a file that differs from the snapshot is replaced by the snapshot's copy. Nothing is deleted. You type the host name to confirm.", true),
+		opt(modeReplace, "Original location, replace changed files", "Each item goes back where it was; a file whose content differs from the snapshot is replaced by the snapshot's copy, and a file whose content already matches is left as it is. Nothing is deleted. You type the host name to confirm.", true),
 		opt(modeZip, "Download as a zip", "The zip streams from the snapshot straight to your browser. Nothing is stored on the server. The download link works once.", false),
 	}
 }
+
+// replaceUnchangedLine is the wizard's one line on what replace mode does not do (ADR 0035,
+// Decisions 3 and 8): it restores content, it is not a permissions repair.
+const replaceUnchangedLine = "A file whose content already matches the snapshot is left exactly as it is: its permissions and alternate data streams are not repaired. To get the snapshot's permissions back, restore to a new folder and copy."
 
 func (d *RestoreData) createInput(confirm string) restores.CreateInput {
 	in := restores.CreateInput{SnapshotID: d.SnapshotID, Paths: d.basketPaths()}
@@ -727,7 +731,8 @@ func reviewWith(c fmtCtx, d *RestoreData, live liveFacts) {
 		case modeReplace:
 			rv.Title = "Restore " + items + " to their original places on " + d.Host + ", replacing changed files"
 			rv.Replace = true
-			rv.Lines = []string{"A file that differs from the snapshot's copy is overwritten with the snapshot's copy. Changes made since the snapshot are lost for those files.", "Nothing on " + d.Host + " is deleted."}
+			rv.Lines = []string{"A file whose content differs from the snapshot's copy is overwritten with the snapshot's copy. Changes made since the snapshot are lost for those files.",
+				replaceUnchangedLine, "Nothing on " + d.Host + " is deleted."}
 		}
 		switch {
 		case live.Offline && live.SeenKnown:

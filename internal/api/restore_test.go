@@ -300,7 +300,7 @@ func TestRestoreSelectionKeys(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"expires_at", "id", "mode", "overwrite", "paths", "snapshot_id"}
+	want := []string{"accepts_empty_folders", "expires_at", "id", "mode", "overwrite", "paths", "snapshot_id"} // accepts_empty_folders: operator ruling A on ADR 0035
 	var got []string
 	for k := range m {
 		got = append(got, k)
@@ -512,7 +512,7 @@ func TestOldShapeRunRecordStillValidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"files_restored", "files_skipped", "bytes_restored", "bytes_skipped", "restore_result", "restore_errors"} {
+	for _, k := range []string{"files_restored", "files_skipped", "bytes_restored", "bytes_skipped", "restore_result", "restore_errors", "files_skipped_by"} {
 		if bytes.Contains(out, []byte(`"`+k+`"`)) {
 			t.Errorf("a backup record encodes %q: %s", k, out)
 		}
@@ -578,7 +578,9 @@ func TestValidateRunStatsRestoreBlock(t *testing.T) {
 		{"error class twice", func(s *RunStats) { s.RestoreErrors[1].Class = s.RestoreErrors[0].Class }, []string{"restore_errors[1].class"}},
 		{"files_restored at the JSON-safe bound", func(s *RunStats) { s.FilesRestored = MaxRestoreCount }, nil},
 		{"files_restored over the bound", func(s *RunStats) { s.FilesRestored = MaxRestoreCount + 1 }, []string{"files_restored"}},
-		{"files_skipped at the bound", func(s *RunStats) { s.FilesSkipped = MaxRestoreCount }, nil},
+		{"files_skipped at the bound", func(s *RunStats) {
+			s.FilesSkipped, s.FilesSkippedBy = MaxRestoreCount, &RestoreSkips{Exists: MaxRestoreCount}
+		}, nil},
 		{"files_skipped over the bound", func(s *RunStats) { s.FilesSkipped = MaxRestoreCount + 1 }, []string{"files_skipped"}},
 		{"bytes_restored at the bound", func(s *RunStats) { s.BytesRestored = MaxRestoreCount }, nil},
 		{"bytes_restored over the bound", func(s *RunStats) { s.BytesRestored = MaxRestoreCount + 1 }, []string{"bytes_restored"}},
@@ -589,6 +591,13 @@ func TestValidateRunStatsRestoreBlock(t *testing.T) {
 		{"error count over the bound", func(s *RunStats) { s.RestoreErrors[1].Count = math.MaxInt64 }, []string{"restore_errors[1].count"}},
 		{"error count 0", func(s *RunStats) { s.RestoreErrors[0].Count = 0 }, []string{"restore_errors[0].count"}},
 		{"error count negative", func(s *RunStats) { s.RestoreErrors[0].Count = -3 }, []string{"restore_errors[0].count"}},
+		// ADR 0035, Decision 6: the skip split is additive and must add up.
+		{"skip split absent (an older agent)", func(s *RunStats) { s.FilesSkippedBy = nil }, nil},
+		{"skip split one reason", func(s *RunStats) { s.FilesSkippedBy = &RestoreSkips{Identical: 14} }, nil},
+		{"skip split short of the total", func(s *RunStats) { s.FilesSkippedBy.Exists = 9 }, []string{"files_skipped_by"}},
+		{"skip split over the total", func(s *RunStats) { s.FilesSkippedBy.Link = 2 }, []string{"files_skipped_by"}},
+		{"skip split negative", func(s *RunStats) { s.FilesSkippedBy.Exists, s.FilesSkippedBy.Link = -1, 12 }, []string{"files_skipped_by.exists"}},
+		{"skip split over the bound", func(s *RunStats) { s.FilesSkippedBy.Identical = MaxRestoreCount + 1 }, []string{"files_skipped_by.identical"}},
 		{"too many error rows", func(s *RunStats) {
 			s.RestoreErrors = make([]RestoreClassCount, len(restoreResultClasses)+1)
 			for i := range s.RestoreErrors {
@@ -633,8 +642,9 @@ func TestRestoreCouplings(t *testing.T) {
 				r.Stats.RestoreErrors = []RestoreClassCount{{Class: RestoreResultOther, Count: 1}}
 			}, []string{"stats.restore_errors"}},
 			{"the whole block on a backup", func(r *RunRecord) { *r = okRun() }, []string{
-				"stats.bytes_restored", "stats.bytes_skipped", "stats.files_restored", "stats.files_skipped", "stats.restore_errors", "stats.restore_result",
+				"stats.bytes_restored", "stats.bytes_skipped", "stats.files_restored", "stats.files_skipped", "stats.files_skipped_by", "stats.restore_errors", "stats.restore_result",
 			}},
+			{"files_skipped_by on a backup", func(r *RunRecord) { backup(r); r.Stats.FilesSkippedBy = &RestoreSkips{} }, []string{"stats.files_skipped_by"}},
 		},
 		"open": {
 			{"an open restore with an empty block", func(r *RunRecord) { open(r); r.Stats = RunStats{} }, nil},
@@ -647,6 +657,7 @@ func TestRestoreCouplings(t *testing.T) {
 				open(r)
 				r.Stats = RunStats{RestoreErrors: []RestoreClassCount{{Class: RestoreResultAccessDenied, Count: 1}}}
 			}, []string{"stats.restore_errors"}},
+			{"a skip split on an open restore", func(r *RunRecord) { open(r); r.Stats = RunStats{FilesSkippedBy: &RestoreSkips{}} }, []string{"stats.files_skipped_by"}},
 			{"the whole block on an open restore", open, []string{
 				"stats.bytes_restored", "stats.bytes_skipped", "stats.files_restored", "stats.files_skipped", "stats.restore_errors", "stats.restore_result",
 			}},
@@ -654,6 +665,10 @@ func TestRestoreCouplings(t *testing.T) {
 		"success": {
 			{"files restored", func(r *RunRecord) { success(r); r.Stats.FilesSkipped = 0 }, nil},
 			{"every file kept (skipped), nothing replaced", func(r *RunRecord) { success(r); r.Stats.FilesRestored, r.Stats.BytesRestored = 0, 0 }, nil},
+			{"every file already identical (ADR 0035), split sent", func(r *RunRecord) {
+				success(r)
+				r.Stats.FilesRestored, r.Stats.BytesRestored, r.Stats.FilesSkippedBy = 0, 0, &RestoreSkips{Identical: 10, Link: 4}
+			}, nil},
 			{"success with a result", func(r *RunRecord) { success(r); r.Stats.RestoreResult = RestoreResultPartial }, []string{"stats.restore_result"}},
 			{"success with error rows", func(r *RunRecord) {
 				success(r)
@@ -661,10 +676,31 @@ func TestRestoreCouplings(t *testing.T) {
 			}, []string{"stats.restore_errors"}},
 			{"success that placed no file", func(r *RunRecord) { success(r); r.Stats = RunStats{BytesRestored: 9} }, []string{"stats.files_restored"}},
 			{"success with no block at all (restic exit 0, empty summary)", func(r *RunRecord) { success(r); r.Stats = RunStats{} }, []string{"stats.files_restored"}},
+			{"only empty folders (ruling A), empty_folders sent", func(r *RunRecord) { success(r); r.Stats = RunStats{EmptyFolders: 3} }, nil},
 			{"nothing matched reported as a success", func(r *RunRecord) {
 				success(r)
 				r.Stats = RunStats{RestoreResult: RestoreResultNothingMatched}
 			}, []string{"stats.files_restored", "stats.restore_result"}},
+		},
+		"empty_folders": {
+			{"a folders-only success", func(r *RunRecord) { success(r); r.Stats = RunStats{EmptyFolders: 2} }, nil},
+			{"at the bound", func(r *RunRecord) { success(r); r.Stats = RunStats{EmptyFolders: MaxRestoreCount} }, nil},
+			{"over the bound", func(r *RunRecord) { success(r); r.Stats = RunStats{EmptyFolders: MaxRestoreCount + 1} }, []string{"stats.empty_folders"}},
+			{"negative", func(r *RunRecord) { success(r); r.Stats = RunStats{FilesRestored: 1, EmptyFolders: -1} }, []string{"stats.empty_folders"}},
+			{"with a file restored", func(r *RunRecord) {
+				success(r)
+				r.Stats = RunStats{FilesRestored: 1, BytesRestored: 9, EmptyFolders: 2}
+			},
+				[]string{"stats.bytes_restored", "stats.files_restored"}},
+			{"with a file kept and its split", func(r *RunRecord) {
+				success(r)
+				r.Stats = RunStats{FilesSkipped: 1, BytesSkipped: 4, FilesSkippedBy: &RestoreSkips{Exists: 1}, EmptyFolders: 2}
+			}, []string{"stats.bytes_skipped", "stats.files_skipped", "stats.files_skipped_by"}},
+			{"on a failed restore", func(r *RunRecord) {
+				r.Outcome, r.Stats = restic.OutcomeFailed, RunStats{RestoreResult: RestoreResultOther, EmptyFolders: 2}
+			}, []string{"stats.empty_folders"}},
+			{"on an open restore", func(r *RunRecord) { open(r); r.Stats = RunStats{EmptyFolders: 2} }, []string{"stats.empty_folders"}},
+			{"on a backup", func(r *RunRecord) { backup(r); r.Stats.EmptyFolders = 2 }, []string{"stats.empty_folders"}},
 		},
 		"nothing_matched": {
 			{"failed, nothing counted", nothing, nil},

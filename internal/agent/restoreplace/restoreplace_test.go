@@ -46,3 +46,21 @@ func TestCountsMergeAndClasses(t *testing.T) {
 		t.Fatalf("classes = %v", got)
 	}
 }
+
+// TestCountsSkipSplit (ADR 0035, Decision 6): Skip keeps Skipped equal to the
+// sum of the three reasons, and Merge carries the split.
+func TestCountsSkipSplit(t *testing.T) {
+	var a, b Counts
+	a.Skip(SkipExists, 2, 20)
+	a.Skip(SkipIdentical, 1, 7)
+	a.Skip(SkipLink, 0, 0) // nothing
+	b.Skip(SkipLink, 3, 0)
+	b.Skip(SkipIdentical, 1, 1)
+	a.Merge(b)
+	if a.Skipped != 7 || a.SkippedExists != 2 || a.SkippedIdentical != 2 || a.SkippedLink != 3 || a.BytesSkipped != 28 {
+		t.Fatalf("merged = %+v", a)
+	}
+	if a.Skipped != a.SkippedExists+a.SkippedIdentical+a.SkippedLink {
+		t.Fatal("Skipped is not the sum of the reasons")
+	}
+}

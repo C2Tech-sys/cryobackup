@@ -111,7 +111,8 @@ func P22Restores() []P22Restore {
 		{Key: "device-running", Title: "Running on the device", Host: "HYGIENE-PC-2", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteNever, Status: "running", Count: 6, Age: 9 * m, Started: 8 * m, Wrapped: true},
 		{Key: "device-waiting", Title: "Waiting for the running backup", Host: "DR-OFFICE-PC", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteIfChanged, Status: "running", Count: 1, Age: 5 * m, Started: 4 * m, Wrapped: true},
 		{Key: "device-restored", Title: "Restored, some kept because they exist", Host: "BILLING-H3", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteNever, Status: "delivered", Count: 5,
-			Progress: store.DeviceRestoreProgress{Outcome: "success", FilesRestored: 1284, FilesSkipped: 37, BytesRestored: 2_140_000_000}, Age: 3 * h, Started: 3 * h, Finished: 2*h + 40*m},
+			Progress: store.DeviceRestoreProgress{Outcome: "success", FilesRestored: 1284, FilesSkipped: 37, BytesRestored: 2_140_000_000,
+				SkippedBy: &store.RestoreSkips{Exists: 37}}, Age: 3 * h, Started: 3 * h, Finished: 2*h + 40*m},
 		{Key: "device-partial", Title: "RESTORED WITH ERRORS", Host: "EXAM-H2", Mode: store.RestoreModeDevicePath, Overwrite: store.RestoreOverwriteNever, Status: "delivered", ErrorClass: store.RestoreClassPartial, Count: 3,
 			Progress: store.DeviceRestoreProgress{Outcome: "partial", FilesRestored: 412, FilesSkipped: 0, BytesRestored: 380_000_000,
 				Errors: []store.RestoreClassCounted{{Class: "access_denied", Count: 3}, {Class: "target_locked", Count: 1}, {Class: "other", Count: 1}}}, Age: 5 * h, Started: 5 * h, Finished: 4*h + 50*m},
@@ -124,6 +125,18 @@ func P22Restores() []P22Restore {
 		{Key: "device-failed-repo", Title: "Failed: repository unreachable", Host: "FRONTDESK-H1", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteNever, Status: "failed", ErrorClass: "repo_unreachable", Count: 1, Age: 31 * h, Started: 31 * h, Finished: 31 * h},
 		{Key: "device-cancelled", Title: "Cancelled", Host: "FRONTDESK-H1", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteNever, Status: "cancelled", Count: 1, Age: 32 * h, Finished: 32 * h},
 		{Key: "device-expired", Title: "Expired: the device never picked it up", Host: "FRONTDESK-H1", Mode: store.RestoreModeDevicePath, Overwrite: store.RestoreOverwriteNever, Status: "expired", Count: 1, Age: 50 * h, Expired: true},
+		// ADR 0035 (PL-A), appended so the ids above keep their numbers: replace mode leaves files
+		// whose content already matched and does not restore links; an agent older than ADR 0035
+		// sends no reasons, so the total is worded neutrally.
+		{Key: "device-replaced", Title: "Restored, replace changed files: identical files left, a link not restored", Host: "BILLING-H3", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteIfChanged, Status: "delivered", Count: 4,
+			Progress: store.DeviceRestoreProgress{Outcome: "success", FilesRestored: 3, FilesSkipped: 2, BytesRestored: 1_250_000, BytesSkipped: 640_000,
+				SkippedBy: &store.RestoreSkips{Identical: 1, Link: 1}}, Age: 6 * h, Started: 6 * h, Finished: 6*h - 2*m},
+		{Key: "device-restored-oldagent", Title: "Restored by an agent older than ADR 0035: skipped, no reason", Host: "BILLING-H3", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteNever, Status: "delivered", Count: 2,
+			Progress: store.DeviceRestoreProgress{Outcome: "success", FilesRestored: 40, FilesSkipped: 2, BytesRestored: 52_000_000}, Age: 7 * h, Started: 7 * h, Finished: 7*h - 5*m},
+		// Operator ruling A on ADR 0035 (PL-A, 2026-12-09): a selection that held only empty
+		// folders succeeds with no file count and says so.
+		{Key: "device-restored-emptyfolders", Title: "Restored: the selection held only empty folders", Host: "BILLING-H3", Mode: store.RestoreModeDeviceOriginal, Overwrite: store.RestoreOverwriteNever, Status: "delivered", Count: 2,
+			Progress: store.DeviceRestoreProgress{Outcome: "success", EmptyFolders: 4}, Age: 8 * h, Started: 8 * h, Finished: 8*h - 1*m},
 	}
 	for i := range rows {
 		rows[i].ID = P22RestoreID(i + 1)

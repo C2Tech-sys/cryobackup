@@ -90,7 +90,7 @@ func removeHeld(h windows.Handle, links *int) error {
 // with the clean-up walk, never following or descending into one, and returns
 // how many it deleted (ADR 0027: restic restores a junction in the snapshot as
 // a symbolic link; each is deleted in staging or the side folder, never moved
-// into place, and counted as skipped).
+// into place, and counted as skipped with reason link, ADR 0035).
 func RemoveReparsePoints(path string) (int, error) {
 	h, err := openNoFollow(path, holdAccess, shareRW)
 	if err != nil {

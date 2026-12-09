@@ -39,6 +39,11 @@
     "files_new": 1,
     "files_restored": 13,
     "files_skipped": 14,
+    "files_skipped_by": {
+      "exists": 10,
+      "identical": 3,
+      "link": 1
+    },
     "files_unmodified": 3,
     "lease": "granted",
     "long_run": true,

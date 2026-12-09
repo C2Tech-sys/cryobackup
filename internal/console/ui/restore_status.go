@@ -55,13 +55,17 @@ type RestoreView struct {
 	ZipHint bool
 }
 
-// RestoreCounts are a device restore's numbers (restores.Outcome).
+// RestoreCounts are a device restore's numbers (restores.Outcome). SkipDetail says why files
+// were skipped, by reason (ADR 0035: "1 already identical · 2 kept (already there) · 1 link not
+// restored"); "" when the agent sent no reasons (an older agent), and the tile then says only
+// "files", claiming no reason.
 type RestoreCounts struct {
-	Restored string
-	Skipped  string
-	Bytes    string
-	Errors   []RestoreErrRow
-	ErrTotal string
+	Restored   string
+	Skipped    string
+	SkipDetail string
+	Bytes      string
+	Errors     []RestoreErrRow
+	ErrTotal   string
 }
 
 // RestoreErrRow is one error class of a restore with its count.
@@ -118,6 +122,47 @@ func failureMessage(class string) string {
 		return "The prepared zip is no longer on the server. Start the restore again."
 	}
 	return "The restore failed. Nothing was restored. The request id in the console log identifies it."
+}
+
+// The delivered banner's sentences, one per skip reason the agent reported (ADR 0035).
+const (
+	skipMsgIdentical = "Files whose content already matched the snapshot were left exactly as they were and are counted as skipped; their permissions and streams were not repaired."
+	skipMsgExists    = "Files that already existed were kept and are counted as skipped."
+	skipMsgLink      = "Links were not restored and are counted as skipped."
+	skipMsgNoReason  = "The device's agent does not report why files were skipped, and the console does not guess."
+)
+
+// emptyFoldersMsg is the delivered banner of a selection that held only empty
+// folders (operator ruling A on ADR 0035, 2026-12-09), after the headline that
+// already says so: what it means for the files on the device.
+func emptyFoldersMsg(host string) string {
+	return "No file on " + host + " was written or changed."
+}
+
+// deliveredSkipMessage explains a delivered device restore's skipped files. It
+// states a reason only for the parts the agent's split reports, one sentence
+// each; an agent older than ADR 0035 sends a bare total, which gets the neutral
+// sentence in either mode (such agents replaced identical files in replace mode,
+// so "left exactly as they were" would be false). Nothing skipped: no sentence.
+func deliveredSkipMessage(skipped int64, by *store.RestoreSkips) string {
+	if skipped <= 0 {
+		return ""
+	}
+	sp, ok := restores.ReportedSkips(skipped, by)
+	if !ok {
+		return skipMsgNoReason
+	}
+	var s []string
+	if sp.Identical > 0 {
+		s = append(s, skipMsgIdentical)
+	}
+	if sp.Exists > 0 {
+		s = append(s, skipMsgExists)
+	}
+	if sp.Link > 0 {
+		s = append(s, skipMsgLink)
+	}
+	return strings.Join(s, " ")
 }
 
 // deviceNext is what the operator does after a device restore ended with class.
@@ -326,12 +371,17 @@ func (s *Service) deviceRestoreView(ctx context.Context, v *RestoreView, rr stor
 		}
 	case "delivered":
 		v.Status, v.Class = Chip{ID: "q", Label: "RESTORED", Class: ClassOK}, ClassOK
-		v.Message = "Files that already existed were kept and are counted as skipped."
-		if rr.Overwrite == store.RestoreOverwriteIfChanged {
-			v.Message = "Files that differed from the snapshot were replaced; files that already matched are counted as skipped."
+		v.Message = deliveredSkipMessage(oc.FilesSkipped, oc.SkippedBy)
+		foldersOnly := oc.FilesRestored <= 0 && oc.FilesSkipped <= 0 && oc.EmptyFolders > 0
+		if foldersOnly {
+			v.Message = emptyFoldersMsg(v.Host)
 		}
 		if rr.Mode == store.RestoreModeDevicePath {
-			v.Message = "The files are on " + v.Host + " in " + `<system drive>\CryoBackup-Restore\` + rr.ID + `\<drive>\...` + ", one folder per drive."
+			what := "The files are on "
+			if foldersOnly {
+				what = "The folders are on "
+			}
+			v.Message = what + v.Host + " in " + `<system drive>\CryoBackup-Restore\` + rr.ID + `\<drive>\...` + ", one folder per drive."
 		}
 		if rr.ErrorClass == store.RestoreClassPartial {
 			v.Status, v.Class = Chip{ID: "q", Label: "RESTORED WITH ERRORS", Class: ClassWarn}, ClassWarn
@@ -359,7 +409,8 @@ func (s *Service) deviceRestoreView(ctx context.Context, v *RestoreView, rr stor
 	}
 	if rr.Status == "delivered" || rr.Status == "failed" || rr.Status == "cancelled" {
 		if oc.FilesRestored > 0 || oc.FilesSkipped > 0 || len(oc.Errors) > 0 || rr.Status == "delivered" {
-			rc := &RestoreCounts{Restored: commas(uint64(max(oc.FilesRestored, 0))), Skipped: commas(uint64(max(oc.FilesSkipped, 0))), Bytes: byteSize(oc.BytesRestored)}
+			rc := &RestoreCounts{Restored: commas(uint64(max(oc.FilesRestored, 0))), Skipped: commas(uint64(max(oc.FilesSkipped, 0))),
+				SkipDetail: restores.SkipDetail(oc.FilesSkipped, oc.SkippedBy), Bytes: byteSize(oc.BytesRestored)}
 			var total int64
 			for _, e := range oc.Errors {
 				rc.Errors = append(rc.Errors, RestoreErrRow{Class: e.Class, Label: restoreErrLabel(e.Class), Count: commas(uint64(max(e.Count, 0)))})

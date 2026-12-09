@@ -94,8 +94,9 @@ func okRun() RunRecord {
 			Lease: LeaseGranted,
 			// the restore block (P22): set so the round trip and the golden file pin its keys
 			FilesRestored: 13, FilesSkipped: 14, BytesRestored: 15, BytesSkipped: 16,
-			RestoreResult: RestoreResultPartial,
-			RestoreErrors: []RestoreClassCount{{Class: RestoreResultTargetLocked, Count: 2}, {Class: RestoreResultAccessDenied, Count: 1}},
+			RestoreResult:  RestoreResultPartial,
+			RestoreErrors:  []RestoreClassCount{{Class: RestoreResultTargetLocked, Count: 2}, {Class: RestoreResultAccessDenied, Count: 1}},
+			FilesSkippedBy: &RestoreSkips{Exists: 10, Identical: 3, Link: 1}, // ADR 0035: adds up to files_skipped
 		},
 		ErrorCounts: []restic.ErrorProjection{
 			{During: "archival", Class: restic.ClassPermission, Ext: "docx", Count: 3},
@@ -113,7 +114,7 @@ func okRun() RunRecord {
 func okBackupRun() RunRecord {
 	r := okRun()
 	r.Stats.FilesRestored, r.Stats.FilesSkipped, r.Stats.BytesRestored, r.Stats.BytesSkipped = 0, 0, 0, 0
-	r.Stats.RestoreResult, r.Stats.RestoreErrors = "", nil
+	r.Stats.RestoreResult, r.Stats.RestoreErrors, r.Stats.FilesSkippedBy = "", nil, nil
 	return r
 }
 
@@ -230,8 +231,9 @@ func okTokenRotate() TokenRotateResponse {
 func okRestoreSelection() RestoreSelection {
 	return RestoreSelection{
 		ID: ulidA, SnapshotID: hex6, Mode: DeviceRestoreOriginal, Overwrite: DeviceOverwriteIfChanged,
-		Paths:     []string{"/C/Users/x/Documents", "/D/Data/[a] $b/Report.docx"},
-		ExpiresAt: at(240),
+		Paths:               []string{"/C/Users/x/Documents", "/D/Data/[a] $b/Report.docx"},
+		ExpiresAt:           at(240),
+		AcceptsEmptyFolders: true,
 	}
 }
 
@@ -298,6 +300,11 @@ func assertAllSet(t *testing.T, v any) {
 		}
 		if strings.HasSuffix(path, ".Username") {
 			return // restic.Snapshot.Username must stay empty on the wire
+		}
+		if strings.HasSuffix(path, ".Stats.EmptyFolders") {
+			// Set only on a folders-only success, which no restore fixture with
+			// file counts can be: its own round trip is TestEmptyFoldersWire.
+			return
 		}
 		if rv.IsZero() && !strings.HasSuffix(path, ".Username") {
 			t.Errorf("%s is the zero value; the fixture must set it", path)
