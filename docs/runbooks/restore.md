@@ -84,7 +84,9 @@ wording of 0027). The lab script that proves all of this before a pilot is
 - **Only files whose content differs are replaced** ([ADR 0035](../decisions/0035-replace-mode-skips-identical-files-and-restore-counts-mean-files.md)).
   The agent compares each existing file with the snapshot's copy, byte for byte (the size first, then the content; never
   the dates). A file with the same content is **left exactly as it is** (content, owner, permissions, attributes, alternate
-  data streams, dates) and counted as skipped, **already identical**.
+  data streams, created and last-write times) and counted as skipped, **already identical**. Its **last-access time may
+  change**: the agent reads the file to compare it, and Windows updates the last-access time on a read when last-access
+  updates are enabled on the volume (`fsutil behavior query disablelastaccess`).
 - **Replace mode restores content; it does not repair permissions.** A file whose content matches the snapshot but whose
   owner, permissions, attributes or alternate data streams differ is left as it is. To get the snapshot's permissions
   back, restore to a new folder and copy the file, or replace it by hand.
@@ -128,8 +130,15 @@ A folder is never counted, whether the agent made it or it was already there.
 | **kept (already there)** | Keep mode: the file already existed; it was left as it is. |
 | **link(s) not restored** | A link, junction or mount point in the snapshot. Links are never restored (section 4). |
 | **skipped** (no reason) | The device runs an agent older than ADR 0035, which reports the total only. The console does not guess why. |
+| **0 files · the selection held only empty folders (recreated where missing)** | Every selected item was an empty folder. The restore succeeded: the folders are in place, made where they were missing; no file was written or changed. |
 
 Runs before ADR 0035 keep their old numbers: a new-folder restore then counted the selected folders as well.
+
+**Only empty folders selected** (operator ruling on ADR 0035, 2026-12-09). Such a restore is RESTORED, not FAILED, and
+a new-folder restore keeps its folder. The agent decides it from evidence, never by guessing: restic wrote no byte, no
+error was counted, and every item restic reported is a folder the agent found. If any of that does not hold (for
+example, restic reported a file that never arrived), the restore ends FAILED (`other`) as before. An agent older than
+this rule, or a console older than it, also ends such a restore FAILED (`other`).
 
 ### A device restore
 
