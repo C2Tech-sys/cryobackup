@@ -204,6 +204,7 @@ type Config struct {
 	AgentProbe       AgentProbe      `json:"agent_probe"`
 	HealthProber     HealthProber    `json:"health_prober"`
 	HealthcheckPing  HealthcheckPing `json:"healthcheck_ping"`
+	HostStall        HostStall       `json:"host_stall"` // PL-M: see hoststall_pl_m.go
 	Fixtures         bool            `json:"fixtures"`
 	// Drill marks a console restored from its self-backup for a disaster-recovery drill (ADR 0029,
 	// ruling C8). serve then opens no agent listener, sends no mail and runs no job that pings
@@ -246,6 +247,7 @@ func Default() Config {
 		AgentProbe:      AgentProbe{IntervalS: 180},
 		HealthProber:    HealthProber{IntervalS: 60},
 		HealthcheckPing: HealthcheckPing{Method: "GET", IntervalS: 300},
+		HostStall:       HostStall{ThresholdS: DefaultHostStallThresholdS},
 	}
 }
 
@@ -540,6 +542,9 @@ func (c Config) Validate() error {
 	}
 	if c.HealthProber.IntervalS < 30 || c.HealthProber.IntervalS > 300 {
 		add("health_prober.interval_s must be between 30 and 300")
+	}
+	if t := c.HostStall.ThresholdS; t < HostStallMinThresholdS || t > HostStallMaxThresholdS {
+		add("host_stall.threshold_s must be between %d and %d (at least twice the %d s wake interval)", HostStallMinThresholdS, HostStallMaxThresholdS, HostStallIntervalS)
 	}
 	hp := c.HealthcheckPing
 	if hp.IntervalS < HeartbeatMinIntervalS || hp.IntervalS > HeartbeatMaxIntervalS {
