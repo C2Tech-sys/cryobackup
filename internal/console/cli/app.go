@@ -70,8 +70,11 @@ type App struct {
 	// Endpoint is the self-probe of the public agent endpoint (ADR 0013, banners C04, C05, C04b).
 	Endpoint *probe.Prober
 	// Prober is the health-prober job (M3; nil in fixtures mode, which uses canned probe facts).
-	Prober   *jobs.HealthProber
-	Htpasswd *jobs.HtpasswdSync
+	Prober *jobs.HealthProber
+	// HostWatch is the host-stall detector (PL-M, banner host_stalled; nil in fixtures mode). It runs in drill
+	// mode too: it only reads the clocks.
+	HostWatch *health.HostWatch
+	Htpasswd  *jobs.HtpasswdSync
 	// Display is the live display zone and refresh interval (M2-W3A) shared by the UI and the API.
 	Display *store.DisplayPrefs
 	// Mail sends the operator mail (ADR 0020): the relay of config.json, or a mail.FakeSender in
@@ -260,6 +263,9 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 		// P22-R2b B7: serve and maintain decide drill independently; a mismatch is a critical banner
 		// on every page (workermode.go). Fixtures mode has no worker to compare with.
 		fleet.WorkerMode = (&workerMode{ping: a.Backend.Ping, drill: drill, clock: a.clock, log: a.log}).Banners
+		// PL-M: a host that stops scheduling the console is a banner (health/hoststall_pl_m.go).
+		a.HostWatch = health.NewHostWatch(cfg.HostStall.ThresholdS, a.log)
+		fleet.HostStall = a.HostWatch.Banners
 	}
 	idle := time.Duration(cfg.Session.IdleH) * time.Hour
 	abs := time.Duration(cfg.Session.AbsoluteH) * time.Hour
@@ -452,6 +458,10 @@ func (a *App) Run(parent context.Context) (err error) {
 	if !a.drill { // a drill copy never connects to the production agent endpoint (drillJobs)
 		wg.Add(1)
 		go func() { defer wg.Done(); a.Endpoint.Run(ctx) }() // after Listen: the first probe meets a bound listener
+	}
+	if a.HostWatch != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); a.HostWatch.Run(ctx) }()
 	}
 	a.Runner.Start(ctx)
 	// Every step below is bounded: shutdownWorstCase is the sum. Serve returns when ctx
