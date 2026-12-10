@@ -398,3 +398,23 @@ func TestSelfBackupDrillFlagReachesTheRepo(t *testing.T) {
 		t.Fatalf("CRYO_DRILL=maybe: ok=%v %q", ok, errb)
 	}
 }
+
+// PL-L item 6: a self-backup the worker's stop ended is class interrupted, and the operator is told
+// what that means (restic was stopped, exit 130; nothing about the storage; run it again). Other
+// classes print as before. Without the change the line ended at the class name.
+func TestPLLSelfBackupInterruptedHasOperatorWording(t *testing.T) {
+	msg, code := selfStepOutcome("run", "maintain: self-backup backup=error:interrupted verify=not_due\n")
+	if code != ExitFailed || !strings.Contains(msg, "FAILED, class interrupted: ") || !strings.Contains(msg, "exit 130") || !strings.Contains(msg, "run it again") {
+		t.Errorf("run: %d %q", code, msg)
+	}
+	msg, code = selfStepOutcome("verify", "maintain: self-backup backup=not_due verify=inconclusive:interrupted\n")
+	if code != ExitFailed || !strings.Contains(msg, "no verdict, class interrupted: ") || !strings.Contains(msg, "exit 130") {
+		t.Errorf("verify: %d %q", code, msg)
+	}
+	if txt := selfClassText(maintain.SelfClassInterrupted); !strings.Contains(txt, "exit 130") || !strings.Contains(txt, "run it again") {
+		t.Errorf("selfClassText(interrupted) = %q", txt)
+	}
+	if msg, _ := selfStepOutcome("run", "maintain: self-backup backup=error:network verify=not_due\n"); msg != "self-backup run: FAILED, class network" {
+		t.Errorf("network: %q, want the line unchanged", msg)
+	}
+}

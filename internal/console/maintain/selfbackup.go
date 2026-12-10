@@ -461,7 +461,11 @@ func (w *Worker) selfExec(ctx context.Context, t *target, cmd restic.Command, ti
 		}
 		return res, string(restic.ClassInternal)
 	}
-	return res, selfClass(res)
+	class := selfClass(res)
+	if w.selfStoppedRun(res, class) {
+		class = SelfClassInterrupted
+	}
+	return res, class
 }
 
 // selfClass is the class of a finished run, "" when it succeeded.
@@ -471,6 +475,10 @@ func selfClass(r execResult) string {
 		return SelfClassInterrupted
 	case r.TimedOut:
 		return SelfClassTimeout
+	case r.interrupted():
+		// restic exit 130: stopped by a signal (the unit's stop, or the worker's), not failed by
+		// anything it found; its stderr class says nothing about the storage (PL-L).
+		return SelfClassInterrupted
 	}
 	switch r.Result.Outcome {
 	case restic.OutcomeSuccess:

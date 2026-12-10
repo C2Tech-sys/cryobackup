@@ -201,7 +201,7 @@ func selfStepOutcome(what, out string) (string, int) {
 		case b == "ok":
 			return head + "ok: a new snapshot was written (class none)", ExitOK
 		case strings.HasPrefix(b, "error:"):
-			return head + "FAILED, class " + strings.TrimPrefix(b, "error:"), ExitFailed
+			return head + "FAILED, class " + strings.TrimPrefix(b, "error:") + classNote(strings.TrimPrefix(b, "error:")), ExitFailed
 		}
 		return head + "the backup did not run", ExitFailed
 	}
@@ -211,7 +211,7 @@ func selfStepOutcome(what, out string) (string, int) {
 	case strings.HasPrefix(v, "failed:"):
 		return head + "verdict FAILED, class " + strings.TrimPrefix(v, "failed:"), ExitFailed
 	case strings.HasPrefix(v, "inconclusive:"):
-		return head + "no verdict, class " + strings.TrimPrefix(v, "inconclusive:"), ExitFailed
+		return head + "no verdict, class " + strings.TrimPrefix(v, "inconclusive:") + classNote(strings.TrimPrefix(v, "inconclusive:")), ExitFailed
 	}
 	return head + "no verification ran: no self-backup is recorded yet, or the step stopped before it", ExitFailed
 }
@@ -483,11 +483,20 @@ func selfClassText(class string) string {
 	case maintain.SelfClassDisk:
 		return "not enough free disk beside --out for the restored files and the copy that is checked"
 	case maintain.SelfClassInterrupted:
-		return "stopped before it finished"
+		return "stopped before it finished: restic or the process running it was stopped mid-run (restic exit 130, a signal or systemctl stop), which says nothing about the storage; run it again"
 	case maintain.SelfClassTimeout:
 		return "restic hit its deadline"
 	}
 	return "see the class"
+}
+
+// classNote is what a step outcome adds after a class that needs words: interrupted, which reads
+// like a failure of the self-backup and is not one (PL-L).
+func classNote(class string) string {
+	if class == maintain.SelfClassInterrupted {
+		return ": " + selfClassText(class)
+	}
+	return ""
 }
 
 func orDash(s string) string {
