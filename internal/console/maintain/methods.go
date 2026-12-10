@@ -2,9 +2,7 @@ package maintain
 
 import (
 	"context"
-	"errors"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/c2tech-sys/cryobackup/internal/console/adminpath"
@@ -191,68 +189,35 @@ func (w *Worker) CatConfig(ctx context.Context, req adminpath.DeviceRequest) (re
 
 // Ls implements adminpath.Backend. It always passes a directory to restic
 // ("/" for the snapshot roots; without one restic 0.19.1 walks the whole
-// snapshot, architecture §13.3). restic prints the directory node itself before
-// its children; that node is dropped so Nodes are exactly the children of Dir.
-// restic has no paging (it returned 2 000 entries in one call in the P22 spike,
-// item 7), so the worker reads the whole JSON stream and keeps only the window
-// Offset..Offset+Limit (Limit DefaultLsLimit when zero, never above
-// MaxLsLimit), counting every child into Total; Truncated says children follow
-// the window. The order is restic's, the folder's tree order (sorted by name),
-// which is the same on every call for one snapshot. Memory holds the window
-// only. The nodes are PATH-BEARING and are returned, never logged.
+// snapshot, architecture §13.3), cleaned (path.Clean) so that one folder has one
+// name. restic prints the directory node itself before its children; that node
+// is dropped so Nodes are exactly the children of Dir. restic has no paging (it
+// returned 2 000 entries in one call in the P22 spike, item 7), so the worker
+// reads the whole JSON stream and keeps only the window Offset..Offset+Limit
+// (Limit DefaultLsLimit when zero, never above MaxLsLimit), counting every child
+// into Total; Truncated says children follow the window. The order is restic's,
+// the folder's tree order (sorted by name), which is the same on every call for
+// one snapshot. The nodes are PATH-BEARING and are returned, never logged.
+//
+// ADR 0036: the run carries --no-lock and no --retry-lock in every mode, so a
+// browse writes no lock object and never waits on another run's lock. A
+// production worker answers a folder of a snapshot named by its full id from the
+// browse cache when it holds it, and runs restic once for identical requests in
+// flight (lscache_pl_l.go); a drill worker neither reads nor fills the cache.
+// Memory holds the window, and, for a listing the cache may keep, every child up
+// to the per-entry budget.
 func (w *Worker) Ls(ctx context.Context, req adminpath.LsRequest) (adminpath.LsResult, error) {
-	limit := req.Limit
-	if limit <= 0 {
-		limit = adminpath.DefaultLsLimit
-	}
-	if limit > adminpath.MaxLsLimit {
-		limit = adminpath.MaxLsLimit
-	}
-	offset := req.Offset
-	if offset < 0 {
-		offset = 0
-	}
-	dir := req.Dir
-	if dir == "" {
-		dir = "/"
-	}
-	self := strings.TrimRight(dir, "/") // "" for the roots: no node to drop
-	var out adminpath.LsResult
-	out.Nodes = []restic.Node{}
-	total := 0
-	res, err := w.readCall(ctx, req.DeviceID, w.cfg.Timeouts.Ls,
-		func(c restic.Common) (restic.Command, error) { return restic.Ls(req.SnapshotID, dir, c) },
-		func(r io.Reader) error {
-			dec := restic.NewDecoder(r)
-			for {
-				msg, derr := dec.Next()
-				if derr != nil {
-					if errors.Is(derr, io.EOF) {
-						return nil
-					}
-					return derr
-				}
-				switch m := msg.(type) {
-				case restic.LsSnapshot:
-					out.Snapshot = m
-				case restic.Node:
-					if self != "" && m.Path == self {
-						continue
-					}
-					if total >= offset && len(out.Nodes) < limit {
-						out.Nodes = append(out.Nodes, m)
-					}
-					total++
-				}
-			}
-		})
+	q := newLsQuery(req)
+	t, err := w.prepare(ctx, req.DeviceID)
 	if err != nil {
 		return adminpath.LsResult{}, err
 	}
-	out.Total = total
-	out.Truncated = total-len(out.Nodes) > offset // children after the window; no overflow for a huge Offset
-	out.ResultMeta = okMeta(res.Elapsed)
-	return out, nil
+	if c := w.lsCache; c != nil && !w.inDrill() {
+		return w.lsCached(ctx, c, t, q)
+	}
+	defer t.drop()
+	out, _, err := w.lsList(ctx, t, q, 0)
+	return out, err
 }
 
 // Find implements adminpath.Backend. The total number of matches over all

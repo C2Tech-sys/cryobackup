@@ -350,10 +350,20 @@ func TestDrillReadsRunWithNoLock(t *testing.T) {
 	if len(prod) < 4 {
 		t.Fatalf("production reads made %d restic calls, want at least 4", len(prod))
 	}
+	browseSeen := false
 	for _, c := range prod {
 		if c.Args[0] == "cat" { // P22-R2b B1: cat config reads the config only and leaves no lock object, in every mode
 			if !hasArg(c, "--no-lock") || hasArg(c, "--retry-lock") {
 				t.Fatalf("production cat config: argv %v, want --no-lock and no --retry-lock", c.Args)
+			}
+			continue
+		}
+		if c.Args[0] == "ls" && !browseSeen {
+			// PL-L (ADR 0036): the first ls is the browse (Worker.Ls), which runs with --no-lock and no
+			// --retry-lock in every mode; the second is the download's lookup, which keeps the lock.
+			browseSeen = true
+			if !hasArg(c, "--no-lock") || hasArg(c, "--retry-lock") {
+				t.Fatalf("production browse ls: argv %v, want --no-lock and no --retry-lock", c.Args)
 			}
 			continue
 		}

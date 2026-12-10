@@ -176,6 +176,15 @@ type Config struct {
 	// storage probe, escrow verify and purge. The rule promises only that
 	// downloads and the self-backup together never hold every slot.
 	MaxStreams int
+	// LsCacheEntries, LsCacheBytes and LsCacheTTL bound the browse cache of Ls
+	// (lscache_pl_l.go, ADR 0036): at most this many folder listings, this many
+	// bytes (the names and paths of their children plus a fixed overhead per
+	// child), each kept this long. Zero takes DefaultLsCacheEntries (1024),
+	// DefaultLsCacheBytes (64 MiB) and DefaultLsCacheTTL (15 minutes); a negative
+	// value turns the cache off. No environment variable sets them.
+	LsCacheEntries int
+	LsCacheBytes   int64
+	LsCacheTTL     time.Duration
 	// UsageInterval is how often step 8 (usage refresh) samples a device
 	// (default 6h). usage_samples keeps one row per hour bucket.
 	UsageInterval time.Duration
@@ -231,6 +240,15 @@ func (c Config) withDefaults() (Config, error) {
 	}
 	if c.TickEvery <= 0 {
 		c.TickEvery = DefaultTickEvery
+	}
+	if c.LsCacheEntries == 0 {
+		c.LsCacheEntries = DefaultLsCacheEntries
+	}
+	if c.LsCacheBytes == 0 {
+		c.LsCacheBytes = DefaultLsCacheBytes
+	}
+	if c.LsCacheTTL == 0 {
+		c.LsCacheTTL = DefaultLsCacheTTL
 	}
 	c.Timeouts = c.Timeouts.withDefaults()
 	if c.ScratchDir == "" {

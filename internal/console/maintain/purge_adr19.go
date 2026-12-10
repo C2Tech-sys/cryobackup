@@ -173,6 +173,10 @@ func (w *Worker) PurgeRepo(ctx context.Context, req adminpath.PurgeRepoRequest) 
 		// on the socket; this refuses a call that reaches the Worker any other way.
 		return adminpath.PurgeRepoResult{}, w.drillRefused(adminpath.MethodPurgeRepo)
 	}
+	// The browse cache forgets the device before and after any purge request (ADR 0036): a listing
+	// of a repository being deleted is never answered again, and one read meanwhile is not stored.
+	w.lsInvalidate(req.DeviceID)
+	defer w.lsInvalidate(req.DeviceID)
 	pctx, cancel := context.WithTimeout(ctx, purgeDeadline)
 	defer cancel()
 	res, err := w.purgeRepo(pctx, req)
