@@ -269,6 +269,11 @@ func (w *Worker) lookupSelections(ctx context.Context, t *target, snapID string,
 		}
 		elapsed += res.Elapsed
 		if err := readError(ctx, res); err != nil {
+			if w.shuttingDown() && endedByStderr(err) {
+				// Ended by the worker's stop, as a dump would be (dumpRun): unavailable, never the
+				// storage class of a dying restic's stderr (PL-L).
+				return "", elapsed, adminpath.NewError(adminpath.CodeUnavailable, "")
+			}
 			return "", elapsed, err
 		}
 		if resolved != "" {
@@ -491,7 +496,9 @@ func (w *Worker) dumpIdleStopped(t *target, res execResult, limit time.Duration)
 	w.log.Warn("dump stopped: restic sent no data within the idle limit; removing its stale lock",
 		attrDevice(deviceID), attrClass("dump_idle"), attrElapsed(limit))
 	started := w.goBackground(func(bg context.Context) {
-		ctx, cancel := context.WithTimeout(bg, w.cfg.Timeouts.Unlock+closeTimeout)
+		// Drain cancels this unlock when its wait runs out: a failure then is the stop's, not the
+		// storage's (withStopEnds, PL-L).
+		ctx, cancel := context.WithTimeout(withStopEnds(bg), w.cfg.Timeouts.Unlock+closeTimeout)
 		defer cancel()
 		ur, err := w.unlock(ctx, deviceID, false, triggerSchedule)
 		if err != nil || ur.Exit != 0 {

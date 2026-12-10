@@ -2,7 +2,6 @@ package maintain
 
 import (
 	"archive/tar"
-	"context"
 	"errors"
 	"io"
 	"strings"
@@ -164,7 +163,8 @@ func TestPLIShutdownDoesNotMaskFactsOfTheirOwn(t *testing.T) {
 		{name: "repo_missing", exit: 10, code: adminpath.CodeRepoMissing, class: restic.ClassRepoMissing, stderr: "Fatal: connection reset by peer\n"},
 		{name: "wrong_password", exit: 12, code: adminpath.CodeWrongPassword, class: restic.ClassWrongPassword, stderr: "Fatal: connection reset by peer\n"},
 		{name: "locked", exit: 11, code: adminpath.CodeLocked, class: restic.ClassLock, stderr: "Fatal: connection reset by peer\n"},
-		{name: "timeout", exit: 1, sleep: 20000, code: adminpath.CodeTimeout, tmo: time.Second, stderr: "Fatal: connection reset by peer\n"},
+		// The timeout case is TestPLLShutdownKeepsTheTimeoutCode (PL-L item 5): through Dump the
+		// download's own deadline always ends the run first, so a row here could not fail.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rules := stoppedDumpRules(t, tc.exit, tc.stderr)
@@ -178,9 +178,6 @@ func TestPLIShutdownDoesNotMaskFactsOfTheirOwn(t *testing.T) {
 			})
 			e.w.stopping.Store(true)
 			_, err := e.w.Dump(e.ctx, multiReq(e, "latest", multiTree+"/docs"), io.Discard)
-			if tc.code == adminpath.CodeTimeout && errors.Is(err, context.DeadlineExceeded) {
-				return // the download's own deadline: the server turns it into code timeout
-			}
 			wantCode(t, err, tc.code, tc.class)
 		})
 	}
