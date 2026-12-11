@@ -1,6 +1,6 @@
 # ADR 0036 - The worker caches browse listings, and the browse `ls` runs without a lock
 
-**Date:** 2026-12-10 - **Status:** Proposed - **Decider:** the operator; drafted by the PL-L worker for the foreman
+**Date:** 2026-12-10 - **Status:** Accepted (operator, 2026-12-11) - **Decider:** the operator; drafted by the PL-L worker for the foreman
 
 This ADR narrows, for the restore wizard's browse `ls` only, what [ADR 0031](0031-implementation-rulings-for-the-pilot-slice.md)
 section 6 records for production reads: "A read through restic still **writes** to storage: it creates a lock object in the
