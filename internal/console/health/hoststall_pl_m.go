@@ -53,7 +53,7 @@ import (
 // Constants of the detector.
 const (
 	// BannerHostStalled is the id of the stall banner. A named id, like BannerWorkerMode: it is not a
-	// C-number and maps to no system health row.
+	// C-number, and it speaks for the "host" row of the System health page (adminapi healthRowBanners).
 	BannerHostStalled = "host_stalled"
 	// HostStallWindow is how long a stall keeps the banner up.
 	HostStallWindow = 24 * time.Hour
@@ -334,8 +334,7 @@ func (w *HostWatch) Banners(now time.Time, loc *time.Location) []state.Banner {
 		loc = time.UTC
 	}
 	last := st[len(st)-1]
-	secs := int((last.Length + 500*time.Millisecond) / time.Second)
-	text := "The host stalled " + strconv.Itoa(secs) + " s at " + hostClock(last.Start, now, loc) + " (" + strconv.Itoa(len(st)) + " " + plural(len(st), "stall", "stalls") + " in 24 h)." +
+	text := "The host stalled " + strconv.Itoa(hostSecs(last)) + " s at " + hostClock(last.Start, now, loc) + " (" + strconv.Itoa(len(st)) + " " + plural(len(st), "stall", "stalls") + " in 24 h)." +
 		" The machine this console runs on stopped scheduling it (hypervisor or VPS), not CryoBackup: agents may have seen upload errors meanwhile."
 	sev := state.SeverityAlarm
 	if status == HostFailed {
@@ -344,6 +343,26 @@ func (w *HostWatch) Banners(now time.Time, loc *time.Location) []state.Banner {
 	}
 	return []state.Banner{{ID: BannerHostStalled, Severity: sev, Count: len(st), At: last.Start, Text: text}}
 }
+
+// Line is the host line for the System health page (the "host" row, PL-N): the same Status the banner
+// reads, and with it a one-line text, empty while the line is ok, else "the host stalled N s at 3:04 PM CST,
+// k stalls in 24 h" for the newest stall, worded in loc (the display zone; nil is UTC) exactly as the
+// banner words its time. It adds no state: it is Status and a sentence.
+func (w *HostWatch) Line(now time.Time, loc *time.Location) (status, text string) {
+	status, st := w.Status(now)
+	if status == HostOK {
+		return status, ""
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	last := st[len(st)-1]
+	return status, "the host stalled " + strconv.Itoa(hostSecs(last)) + " s at " + hostClock(last.Start, now, loc) + ", " +
+		strconv.Itoa(len(st)) + " " + plural(len(st), "stall", "stalls") + " in 24 h"
+}
+
+// hostSecs is a stall's length in whole seconds, rounded to the nearest.
+func hostSecs(e HostEvent) int { return int((e.Length + 500*time.Millisecond) / time.Second) }
 
 func plural(n int, one, many string) string {
 	if n == 1 {
