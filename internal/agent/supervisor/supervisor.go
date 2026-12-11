@@ -85,8 +85,10 @@ type Spec struct {
 	RunLogPath string
 	// MaxRuntime cancels the run when exceeded (Result.LongRun); zero = none.
 	MaxRuntime time.Duration
-	// NoWindow starts the child with CREATE_NO_WINDOW (service mode). In console
-	// mode the child shares the console so CTRL_BREAK can reach it.
+	// NoWindow is service mode: the agent has no console of its own, and the
+	// child shares the windowless one the supervisor gives the agent (or, if
+	// none can be had, gets CREATE_NO_WINDOW). In console mode the child shares
+	// the agent's console. Either way CTRL_BREAK can reach it.
 	NoWindow bool
 	// MemoryLimitMiB caps the child's memory through the job object; zero = none.
 	MemoryLimitMiB int
@@ -153,6 +155,12 @@ type Result struct {
 	// Spec.MemoryLimitMiB (JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT). A child that
 	// then died on its own is classified failed/memory.
 	MemoryLimitHit bool
+	// Killed is true when the supervisor ended the child by force
+	// (TerminateJobObject, TerminateProcess or Kill): after a cancel whose
+	// interrupt failed or was not honoured within the grace, or after the
+	// memory cap. restic had no chance to remove its repository lock, so the
+	// caller records the run for the next "restic unlock" (agent PL-F).
+	Killed bool
 }
 
 // Supervisor runs restic children and remembers which binary it has verified.
@@ -162,7 +170,11 @@ type Supervisor struct {
 
 	progMu   sync.Mutex
 	progress Progress
-	active   atomic.Bool
+	// active counts the backup and restore children in progress, the runs
+	// whose progress the heartbeat reports (tracksProgress). A side run of the
+	// same supervisor (unlock, snapshots, a version query) never touches it,
+	// so its end cannot hide the progress of a backup still running (PL-F).
+	active atomic.Int32
 }
 
 type verifiedBinary struct {
@@ -176,9 +188,10 @@ type verifiedBinary struct {
 // New returns a Supervisor.
 func New() *Supervisor { return &Supervisor{verified: map[string]verifiedBinary{}} }
 
-// Progress returns the latest published sample of the run in progress.
+// Progress returns the latest published sample of the backup or restore in
+// progress; false when none is running.
 func (s *Supervisor) Progress() (Progress, bool) {
-	if !s.active.Load() {
+	if s.active.Load() == 0 {
 		return Progress{}, false
 	}
 	s.progMu.Lock()
@@ -438,8 +451,10 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 	defer ctrl.close()
 
 	st := &runState{kind: spec.Command.Kind, counts: make(restic.ErrorCounts), plain: make(restic.ErrorCounts), lastMoved: started}
-	s.active.Store(true)
-	defer s.active.Store(false)
+	if tracksProgress(spec.Command.Kind) {
+		s.active.Add(1)
+		defer s.active.Add(-1)
+	}
 
 	interval := spec.ProgressInterval
 	if interval <= 0 {
@@ -559,7 +574,7 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 		}
 		interrupted.Store(true)
 		if ctrl.interrupt() != nil {
-			// No way to ask politely (no console in service mode): go
+			// No way to ask politely (the event could not be sent): go
 			// straight to the hard stop.
 			terminated.Store(true)
 			_ = ctrl.terminate()
@@ -642,6 +657,7 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 		FailedFiles: st.failedFiles, Unparsed: st.unparsed, Elapsed: finished.Sub(started),
 		LongRun: longRun.Load(), Cancel: cause, Progress: st.latest, Stdout: captured.Bytes(),
 		VSSFallbacks: st.vssFallbacks, MemoryLimitHit: memHit,
+		Killed: terminated.Load() || memKilled.Load(),
 	}
 	for v := range st.vssVolumes {
 		res.VSSFallbackVolumes = append(res.VSSFallbackVolumes, v)
@@ -773,6 +789,13 @@ func isDocumentKind(k restic.Kind) bool {
 		return true
 	}
 	return false
+}
+
+// tracksProgress reports whether a run of kind k is one whose progress the
+// heartbeat reports (Supervisor.Progress): a backup or a restore. Every other
+// kind is a side run.
+func tracksProgress(k restic.Kind) bool {
+	return k == restic.KindBackup || k == restic.KindRestore
 }
 
 // consume reads a decoded stream to its end.

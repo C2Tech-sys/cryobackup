@@ -50,14 +50,84 @@ type control struct {
 	portDone chan struct{}
 }
 
-// prepare sets the creation flags: a new process group (so CTRL_BREAK_EVENT can
-// address the child alone) and, in service mode, no console window.
+// prepare sets the creation flags: a new process group, so CTRL_BREAK_EVENT
+// can address the child alone. In service mode (spec.NoWindow) the child
+// shares this process's console, which shareConsole provides without a window,
+// because CTRL_BREAK_EVENT reaches only processes attached to the caller's own
+// console: a child with a console of its own (CREATE_NO_WINDOW) could only be
+// killed, and a killed restic leaves its repository lock behind (PL-F).
+// CREATE_NO_WINDOW remains the fallback when no console can be had.
 func prepare(cmd *exec.Cmd, spec Spec) {
 	flags := uint32(windows.CREATE_NEW_PROCESS_GROUP)
-	if spec.NoWindow {
+	if spec.NoWindow && !shareConsole() {
 		flags |= windows.CREATE_NO_WINDOW
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
+}
+
+// Console allocation. x/sys/windows has no wrapper for these calls.
+var (
+	procAllocConsoleWithOptions = windows.NewLazySystemDLL("kernel32.dll").NewProc("AllocConsoleWithOptions")
+	procAllocConsole            = windows.NewLazySystemDLL("kernel32.dll").NewProc("AllocConsole")
+	procGetConsoleWindow        = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow")
+	procShowWindow              = windows.NewLazySystemDLL("user32.dll").NewProc("ShowWindow")
+)
+
+// ALLOC_CONSOLE_OPTIONS and its values (consoleapi.h).
+type allocConsoleOptions struct {
+	mode          uint32 // ALLOC_CONSOLE_MODE
+	useShowWindow int32  // BOOL
+	showWindow    uint16 // WORD
+}
+
+const (
+	allocConsoleModeNoWindow    = 2 // ALLOC_CONSOLE_MODE_NO_WINDOW
+	allocConsoleResultNoConsole = 0 // ALLOC_CONSOLE_RESULT_NO_CONSOLE
+	swHide                      = 0 // SW_HIDE
+)
+
+var (
+	consoleOnce   sync.Once
+	consoleShared bool
+)
+
+// shareConsole makes sure this process is attached to a console its children
+// can share, once per process, and reports whether it is. A process started
+// from a console (console mode, tests) already has one. A service has none: it
+// gets a console without a window (AllocConsoleWithOptions with
+// ALLOC_CONSOLE_MODE_NO_WINDOW, Windows 11 24H2 and Windows Server 2025 on) or,
+// where that call does not exist, AllocConsole with its window hidden at once
+// (a service runs in session 0, whose desktop nobody sees). The console is
+// never read from or written to: the agent's children have their standard
+// handles set by the supervisor (pipes, or the null device).
+func shareConsole() bool {
+	consoleOnce.Do(func() { consoleShared = attachConsole() })
+	return consoleShared
+}
+
+func attachConsole() bool {
+	if procAllocConsoleWithOptions.Find() == nil {
+		opts := allocConsoleOptions{mode: allocConsoleModeNoWindow}
+		result := uint32(allocConsoleResultNoConsole)
+		hr, _, _ := procAllocConsoleWithOptions.Call(uintptr(unsafe.Pointer(&opts)), uintptr(unsafe.Pointer(&result)))
+		if int32(hr) >= 0 && result != allocConsoleResultNoConsole {
+			return true // a new console without a window, or the one already attached
+		}
+	}
+	if procAllocConsole.Find() != nil {
+		return false
+	}
+	r, _, err := procAllocConsole.Call()
+	if r == 0 {
+		// ERROR_ACCESS_DENIED: the process is attached to a console already.
+		return errors.Is(err, windows.ERROR_ACCESS_DENIED)
+	}
+	if procGetConsoleWindow.Find() == nil && procShowWindow.Find() == nil {
+		if hwnd, _, _ := procGetConsoleWindow.Call(); hwnd != 0 {
+			_, _, _ = procShowWindow.Call(hwnd, swHide)
+		}
+	}
+	return true
 }
 
 // newControl assigns the started child to a new job object. It always returns
@@ -219,10 +289,12 @@ func (c *control) memoryLimitHit() bool {
 	return c.memHit.Load()
 }
 
-// interrupt sends CTRL_BREAK_EVENT to the child's process group. UNCERTAIN
-// (L-CANCEL-1): it reaches the child only when agent and child share a console
-// (console mode); a service has none and the call fails, so the caller falls
-// back to terminate.
+// interrupt sends CTRL_BREAK_EVENT to the child's process group. It reaches
+// the child only when agent and child share a console: in console mode they
+// share the agent's, and in service mode the one shareConsole gave the agent.
+// Where no console could be had the child has its own, the event does not
+// reach it, and the caller terminates it after the grace (or at once when the
+// call fails).
 func (c *control) interrupt() error {
 	return windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, c.pid)
 }
