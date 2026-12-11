@@ -212,7 +212,7 @@ func TestHostRingIsBounded(t *testing.T) {
 	}
 	w, _, now := scripted(t, script)
 	w.mu.Lock()
-	n := w.n
+	n := w.stalls.n
 	w.mu.Unlock()
 	if n != hostRingSize {
 		t.Fatalf("ring holds %d, want %d", n, hostRingSize)
@@ -306,5 +306,54 @@ func TestEvaluatorRaisesTheHostBannerInTheDisplayZone(t *testing.T) {
 	e.HostStall = nil
 	if f, _ = e.Fleet(context.Background(), store.ScopeAll()); banner(f, BannerHostStalled) != nil {
 		t.Fatal("an evaluator without the detector raised the banner")
+	}
+}
+
+// MEDIUM-1: clock steps live in a ring of their own; no number of them can evict a stall.
+func TestHostClockStepsNeverEvictStalls(t *testing.T) {
+	back := []step{{5 * time.Second, -5 * time.Second}} // wall 10 s back against a normal monotonic gap
+	var script []step
+	script = append(script, even(1)...)
+	for i := 0; i < 3; i++ {
+		script = append(script, step{50 * time.Second, 50 * time.Second}, even(1)[0])
+	}
+	for i := 0; i < 3*hostRingSize; i++ { // 384 backward steps, all within 24 h (10 s of wall time each way)
+		script = append(script, back...)
+	}
+	w, _, now := scripted(t, script)
+	st, ev := w.Status(now)
+	if st != HostFailed || len(ev) != 3 {
+		t.Fatalf("after 3 stalls and %d clock steps: status %s with %d stalls, want failed with 3", 3*hostRingSize, st, len(ev))
+	}
+	b := w.Banners(now, time.UTC)
+	if len(b) != 1 || b[0].Severity != state.SeverityCritical || b[0].Count != 3 {
+		t.Fatalf("banner %+v, want one critical host_stalled with count 3", b)
+	}
+	if n := len(w.Events(now.Add(-time.Hour), HostEventClockStep)); n != hostStepRingSize {
+		t.Fatalf("%d clock steps held, want the ring's %d", n, hostStepRingSize)
+	}
+	if all := w.Events(now.Add(-time.Hour), ""); len(all) != 3+hostStepRingSize {
+		t.Fatalf("%d events of every kind, want %d", len(all), 3+hostStepRingSize)
+	}
+}
+
+// LOW-1: a monotonic-only stall (the wall clock froze with the guest) is one stall, not also a
+// backward clock step; a wall clock that really went back inside a stall is still a step.
+func TestHostStallDoesNotAlsoLogItsOwnSkewAsAClockStep(t *testing.T) {
+	w, buf, now := scripted(t, []step{{65 * time.Second, 5 * time.Second}})
+	if ev := w.Events(now, HostEventStall); len(ev) != 1 {
+		t.Fatalf("stalls %+v, want one", ev)
+	}
+	if steps := w.Events(now, HostEventClockStep); len(steps) != 0 {
+		t.Fatalf("a monotonic-only stall also recorded clock steps %+v", steps)
+	}
+	if strings.Contains(buf.String(), logHostClockStep) || strings.Count(buf.String(), "\n") != 1 {
+		t.Fatalf("log %s: want the stall line only", buf.String())
+	}
+	// The wall clock went 20 s back while the process was stalled 65 s: the stall is recorded, and so is the step.
+	w, _, now = scripted(t, []step{{65 * time.Second, -20 * time.Second}})
+	steps := w.Events(now.Add(-time.Hour), HostEventClockStep)
+	if len(w.Events(now.Add(-time.Hour), HostEventStall)) != 1 || len(steps) != 1 || steps[0].Forward || steps[0].Length != 20*time.Second {
+		t.Fatalf("stall with a real backward step: stalls %+v steps %+v, want 1 stall and one 20 s backward step", w.Events(now.Add(-time.Hour), HostEventStall), steps)
 	}
 }

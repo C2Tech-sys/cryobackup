@@ -2,6 +2,7 @@ package health
 
 import (
 	"context"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -24,17 +25,26 @@ import (
 //   - a CLOCK STEP when the wall clock moved against the monotonic one: any step backwards of more than
 //     hostBackStepMin, or a step forwards of more than the threshold, with a normal monotonic gap. That
 //     is not a pause (the process kept running), but it matters to every schedule the console keeps, so
-//     it is logged and kept, never called a stall. A host that was suspended whole (monotonic time stands
-//     still, wall time jumps) therefore reads as a forward clock step: the two cannot be told apart from
-//     inside.
+//     it is logged and kept, never called a stall.
+//
+// A stall explains its own skew: when a gap is recorded as a stall, the wall clock lagging the monotonic
+// one inside that gap (the wall clock froze with the guest, the monotonic clock did not) is part of the
+// stall and is not also logged as a backward clock step. Only a wall clock that itself moved backwards
+// by more than hostBackStepMin, or a forward skew above the threshold, is recorded as a step next to it.
+//
+// What it cannot see: a pause in which both guest clocks freeze (a live migration or a snapshot under
+// kvmclock, say) and the wall clock is then slewed rather than stepped produces neither a stall nor a
+// step, and is not detectable from inside the guest. A guest whose monotonic clock stops (a suspend)
+// and whose wall clock is then stepped forward reads as a forward clock step, not as a pause.
 //
 // What the operator sees: one WARN log line per event (constant message, fields length_ms, clock, start_utc);
 // the banner "host_stalled" on every page and in the daily digest while any stall is inside the last 24 h
 // (a warning; critical from the third, HostStallEscalateAt). No mail is sent at the moment of a stall: the
 // console's own condition banners reach the operator through the page and the digest, as C06 and C11 do.
 //
-// History is in memory: a bounded ring (hostRingSize events). A console restart forgets it, and the banner
-// with it; the detector itself restarts with the console. Persisting it is out of scope.
+// History is in memory: two bounded rings, one for stalls (hostRingSize) and one for clock steps
+// (hostStepRingSize), so a flapping clock can never push a stall out of the 24 h window. A console
+// restart forgets both, and the banner with it; the detector itself restarts with the console. Persisting it is out of scope.
 //
 // Cost: one goroutine and one reused timer; nothing is allocated per wake except when an event is logged.
 // Drill mode runs it (read-only, harmless: a drill copy that is being frozen is worth knowing); fixtures
@@ -53,6 +63,9 @@ const (
 	// fill it in well under a day, and the count then reads at most hostRingSize, which is far above
 	// HostStallEscalateAt.
 	hostRingSize = 128
+	// hostStepRingSize bounds the clock-step history, a ring of its own: clock steps are not throttled
+	// (a host with a misbehaving time source can step every wake) and must never evict a stall.
+	hostStepRingSize = 32
 	// hostBackStepMin: a wall clock that moved backwards against the monotonic one by more than this is a
 	// clock step. Ordinary NTP slewing is milliseconds per wake.
 	hostBackStepMin = time.Second
@@ -107,10 +120,35 @@ type HostWatch struct {
 	// Log receives one line per event; nil is logx.Default().
 	Log *logx.Logger
 
-	mu   sync.Mutex
-	ring [hostRingSize]HostEvent
+	mu     sync.Mutex
+	stalls hostRing // size hostRingSize
+	steps  hostRing // size hostStepRingSize
+}
+
+// hostRing is a bounded history, oldest overwritten first. The zero value is empty; the slice is
+// allocated on the first add, so a HostWatch literal needs no setup.
+type hostRing struct {
+	buf  []HostEvent
 	next int // slot of the next event
-	n    int // events held, at most hostRingSize
+	n    int // events held, at most len(buf)
+}
+
+func (r *hostRing) add(e HostEvent, size int) {
+	if r.buf == nil {
+		r.buf = make([]HostEvent, size)
+	}
+	r.buf[r.next] = e
+	r.next = (r.next + 1) % size
+	if r.n < size {
+		r.n++
+	}
+}
+
+// each calls f for the held events, oldest first.
+func (r *hostRing) each(f func(HostEvent)) {
+	for i := r.n; i > 0; i-- {
+		f(r.buf[((r.next-i)%len(r.buf)+len(r.buf))%len(r.buf)])
+	}
 }
 
 // NewHostWatch returns a detector for a threshold of thresholdS seconds (config.HostStall.ThresholdS;
@@ -208,21 +246,25 @@ func (w *HostWatch) observe(prev, cur hostSample) {
 		w.record(HostEvent{Kind: HostEventStall, Start: prev.wall.UTC(), Length: late, Clock: clock})
 	}
 	// The wall clock against the monotonic one. A stall that both clocks saw leaves skew near zero.
+	stalled := monoLate > th
 	switch skew := wallGap - monoGap; {
 	case skew > th:
 		w.record(HostEvent{Kind: HostEventClockStep, Start: prev.wall.UTC(), Length: skew, Clock: "wall", Forward: true})
-	case skew < -hostBackStepMin:
+	case skew < -hostBackStepMin && !stalled:
 		w.record(HostEvent{Kind: HostEventClockStep, Start: prev.wall.UTC(), Length: -skew, Clock: "wall"})
+	case skew < -hostBackStepMin && wallGap < -hostBackStepMin:
+		// A stall explains a wall clock that lagged (wallGap between 0 and monoGap), not one that went back.
+		w.record(HostEvent{Kind: HostEventClockStep, Start: prev.wall.UTC(), Length: -wallGap, Clock: "wall"})
 	}
 }
 
 // record keeps e in the ring and says it once in the log.
 func (w *HostWatch) record(e HostEvent) {
 	w.mu.Lock()
-	w.ring[w.next] = e
-	w.next = (w.next + 1) % hostRingSize
-	if w.n < hostRingSize {
-		w.n++
+	if e.Kind == HostEventStall {
+		w.stalls.add(e, hostRingSize)
+	} else {
+		w.steps.add(e, hostStepRingSize)
 	}
 	w.mu.Unlock()
 	start := e.Start.UTC().Format("20060102T150405Z")
@@ -244,11 +286,19 @@ func (w *HostWatch) Events(now time.Time, kind string) []HostEvent {
 	defer w.mu.Unlock()
 	var out []HostEvent
 	cut := now.Add(-HostStallWindow)
-	for i := w.n; i > 0; i-- { // oldest first: the ring's oldest slot is next-n
-		e := w.ring[((w.next-i)%hostRingSize+hostRingSize)%hostRingSize]
+	keep := func(e HostEvent) {
 		if (kind == "" || e.Kind == kind) && e.Start.After(cut) {
 			out = append(out, e)
 		}
+	}
+	if kind == "" || kind == HostEventStall {
+		w.stalls.each(keep)
+	}
+	if kind == "" || kind == HostEventClockStep {
+		w.steps.each(keep)
+	}
+	if kind == "" { // both rings: merge by start, oldest first
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Start.Before(out[j].Start) })
 	}
 	return out
 }
