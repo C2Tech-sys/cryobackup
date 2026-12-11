@@ -246,12 +246,19 @@ late, agents see upload errors, and the console has no way to know unless it ask
 wakes every 5 seconds and measures how late the wake came, on the monotonic clock and on the wall
 clock.
 
-- **No `host_stalled` banner**: no stall in the last 24 hours. The detector has no row on the System health page; the banner is where it shows.
+- **No `host_stalled` banner**: no stall in the last 24 hours. The **Host** row on the System health page
+  reads OK ("no host stall in the last 24 h").
 - **`HOST STALLED`, warning**: "The host stalled 40 s at 2:14 AM CST (1 stall in 24 h)." One or two
   stalls were recorded in the last 24 hours; the banner shows the newest. It is on every page and in
-  the daily digest's console conditions. It clears 24 hours after the newest stall.
+  the daily digest's console conditions. It clears 24 hours after the newest stall. The **Host** row
+  on the System health page reads WARNING with "the host stalled 40 s at 2:14 AM CST, 1 stall in 24 h"
+  (the display zone, as in the banner), and **Overall** reads at least WARNING.
 - **`HOST STALLED`, critical**: from the third stall in 24 hours ("3 stalls in 24 h"). Same banner,
-  critical colour, listed as CRITICAL in the digest. Nothing is mailed at the moment of a stall.
+  critical colour, listed as CRITICAL in the digest. The **Host** row reads FAILED and **Overall**
+  reads FAILED, so a monitor that reads `overall` from `GET /api/v1/system/health` (the row is `host`
+  in `components`) sees it. Nothing is mailed at the moment of a stall.
+- A console started in fixtures mode runs no detector: its Host row reads NOT CHECKED ("the console does
+  not supply the host-stall detector's state").
 - The console's own log carries one WARN line per stall ("the host stalled: ...", with `length_ms`,
   `clock` and `start_utc`) and one per clock step ("the system clock stepped: ..."). A clock step is
   the wall clock jumping against the monotonic one (a forward jump longer than the threshold, or any
