@@ -352,16 +352,25 @@ func TestLs(t *testing.T) {
 	if err != nil || len(res.Nodes) != 1 || res.Nodes[0].Name != "C" {
 		t.Fatalf("roots = %+v, %v", res.Nodes, err)
 	}
+	// The second listing of /C/fixture/tree may come from the browse cache (ADR 0036): the roots
+	// call is found by its directory argument, not by its position.
 	calls := e.repoCalls()
-	if got := calls[2].Args; got[0] != "ls" || got[3] != "/" {
-		t.Fatalf("roots args = %v, want the directory argument \"/\"", got)
+	var roots []string
+	for _, c := range calls {
+		if c.Args[0] == "ls" && c.Args[3] == "/" {
+			roots = c.Args
+		}
+	}
+	if roots == nil {
+		t.Fatalf("no ls call with the directory argument \"/\": %v", calls)
 	}
 	if got := calls[0].Args; got[3] != "/C/fixture/tree" {
 		t.Fatalf("args = %v", got)
 	}
 
 	e.scenario([]fakeRule{{Cmd: "ls", Exit: 1, Stderr: "inline:Fatal: no matching ID found for prefix\n"}})
-	_, err = e.w.Ls(e.ctx, adminpath.LsRequest{DeviceRequest: dev(e.esc), SnapshotID: snap, Dir: "/"})
+	// A folder not listed before, so the browse cache cannot answer it.
+	_, err = e.w.Ls(e.ctx, adminpath.LsRequest{DeviceRequest: dev(e.esc), SnapshotID: snap, Dir: "/C"})
 	wantCode(t, err, adminpath.CodeResticFailed, "")
 }
 

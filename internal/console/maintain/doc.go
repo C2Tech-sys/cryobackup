@@ -56,7 +56,7 @@
 //	ping        -                              version, uptime, master key loaded, last storage probe
 //	init        init --json, then cat config   idempotent (below)
 //	cat_config  cat config                     restic.Config
-//	ls          ls --json <snap> <dir>         one level; "/" lists the roots; the Offset/Limit window, Total, Truncated
+//	ls          ls --json <snap> <dir>         one level; "/" lists the roots; the Offset/Limit window, Total, Truncated; --no-lock, browse cache (ADR 0036)
 //	find        find --json                    capped over all snapshots
 //	snapshots   snapshots --json               every snapshot of the device repository
 //	dump        ls, dump or dump -a tar        one zip streamed over the socket; nothing on disk (ADR 0008, 0028)
@@ -88,7 +88,18 @@
 // directory's own node, which restic prints before the children, so Nodes are the
 // children of Dir. restic has no paging, so the worker reads the whole stream and
 // keeps only the window Offset..Offset+Limit (Limit at most adminpath.MaxLsLimit),
-// counting every child into Total.
+// counting every child into Total. The browse ls runs with --no-lock and no
+// --retry-lock in every mode (ADR 0036): it writes no lock object and never waits
+// on another run's lock; if a prune removes a pack it needs, restic fails and the
+// failure is the ordinary ls error, never wrong names. A production worker keeps
+// the complete, successful listings of snapshots named by their full id in memory
+// (lscache_pl_l.go): at most Config.LsCacheEntries (1024) listings and
+// LsCacheBytes (64 MiB), least recently used evicted first, each for LsCacheTTL
+// (15 minutes); identical requests in flight share one restic run, error
+// included; a forget or prune run of a device and any purge request drop its
+// listings; a drill worker neither reads nor fills it. Nothing of it reaches the
+// disk, and the log gets counts only. The download's own ls of its selections
+// keeps the repository's lock protocol.
 //
 // Dump (dump.go, dump_multi.go; ADR 0028) streams one path or up to 50 as ONE
 // zip, and a single path is built exactly as a list of one. It first lists each
@@ -120,7 +131,10 @@
 // stopping is logged and noted as before). A download Drain cut is that same
 // error, built by the worker. The same exit 130 is code unavailable for every
 // read-only call (readError), so a probe killed by a stop is "not checked", not
-// a storage failure. No file is created anywhere, not even briefly. A
+// a storage failure. A browse ls, a download's lookup ls and the idle watchdog's
+// background unlock that fail while the worker is stopping are treated the same
+// way: no "could not reach the storage" line and no change to the last storage
+// result (stopmask_pl_l.go). No file is created anywhere, not even briefly. A
 // stream holds its restic slot for as long as the browser takes, so streams
 // have their own budget below the worker's total (Config.MaxStreams,
 // CRYO_MAINTAIN_MAX_STREAMS, default 2 of 4): one over it is refused at once

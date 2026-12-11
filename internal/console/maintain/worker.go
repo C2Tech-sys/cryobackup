@@ -64,6 +64,8 @@ type Worker struct {
 
 	storageOK atomic.Pointer[bool] // last storage probe result; nil until a call reached the repository
 	seq       atomic.Uint64        // request ids of scheduler-originated calls
+	// lsCache is the browse cache of Ls (lscache_pl_l.go, ADR 0036); nil when Config turns it off.
+	lsCache *lsCache
 	// probeSlotWait overrides ProbeSlotWait (tests).
 	probeSlotWait time.Duration
 	// renewEvery is how often a pass renews the scheduler lease; zero means a third of leaseTTL (tests shorten it).
@@ -163,6 +165,7 @@ func New(cfg Config, st *store.Store, keys KeyUnwrapper, clock func() time.Time)
 		retryAfter: make(map[string]time.Time),
 		freeDisk:   freeDiskBytes,
 	}
+	w.lsCache = newLsCache(cfg.LsCacheEntries, cfg.LsCacheBytes, cfg.LsCacheTTL)
 	if sk, ok := keys.(SelfBackupKeyer); ok {
 		w.selfKeys = sk
 	}
@@ -586,8 +589,15 @@ func (w *Worker) execHeld(ctx context.Context, t *target, cmd restic.Command, ti
 	}
 	// A dump that ends while the worker is stopping was ended by the stop, not by the storage:
 	// whatever restic's stderr says, it is no evidence about the storage (PL-I).
-	stopped := cmd.Kind == restic.KindDump && w.shuttingDown()
+	// So is an ls (the browse's, or a download's lookup of its selections) and the idle watchdog's
+	// background unlock (stopEndsRun), which the stop cuts the same way (PL-L, stopmask_pl_l.go).
+	stopped := (cmd.Kind == restic.KindDump || cmd.Kind == restic.KindLs || stopEndsRun(ctx)) && w.shuttingDown()
 	w.noteStorage(res, stopped)
+	if cmd.Kind == restic.KindForget || cmd.Kind == restic.KindPrune {
+		// A forget removes snapshots and a prune removes packs, whatever their outcome: the browse
+		// cache forgets the device (ADR 0036).
+		w.lsInvalidate(t.dev.ID)
+	}
 	w.log.Info("restic run finished",
 		attrKind(string(cmd.Kind)), attrDevice(t.dev.ID), attrExit(res.Exit),
 		attrOutcome(string(res.Result.Outcome)), attrElapsed(res.Elapsed))
