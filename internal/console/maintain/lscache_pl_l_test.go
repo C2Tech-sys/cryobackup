@@ -89,7 +89,8 @@ func TestPLLCacheServesARepeatedFolderWithoutRestic(t *testing.T) {
 
 // TestPLLCacheComparesFullSnapshotIDsOnly: "latest" and a short id never read the cache; a listing
 // asked for as "latest" fills it under the full id restic reported; another full id that shares the
-// first 8 digits is another snapshot.
+// first 8 digits is another snapshot. A listing whose snapshot line names another full id than the
+// one asked for is not stored (TestPLLCacheStoresNoListingOfAnotherSnapshotThanAsked).
 func TestPLLCacheComparesFullSnapshotIDsOnly(t *testing.T) {
 	e := newTenv(t, []fakeRule{{Cmd: "ls", Stdout: "inline:" + plTree}}, nil)
 	plMustLs(t, e, plLsReq(e, "latest", multiTree, 0, 0))
@@ -102,10 +103,29 @@ func TestPLLCacheComparesFullSnapshotIDsOnly(t *testing.T) {
 	other := dumpSnapID[:8] + strings.Repeat("0", 56)
 	plMustLs(t, e, plLsReq(e, other, multiTree, 0, 0))
 	plMustLs(t, e, plLsReq(e, other, multiTree, 0, 0))
-	plWantCalls(t, e, 5, "a listing that names another snapshot id than the full one asked for is not stored")
+	plWantCalls(t, e, 5, "another full id is never answered from the listing of the first")
 	if !fullSnapshotID(dumpSnapID) || fullSnapshotID(dumpSnapID[:63]) || fullSnapshotID(strings.ToUpper(dumpSnapID)) || fullSnapshotID("latest") {
 		t.Fatal("fullSnapshotID accepts only 64 lower-case hex digits")
 	}
+}
+
+// TestPLLCacheStoresNoListingOfAnotherSnapshotThanAsked: restic is asked for the full id `other` and
+// its snapshot line names dumpSnapID (a fake that answers every ls with dumpSnapID's listing). The
+// run is answered, but nothing is stored: the full id asked for is not the one restic reported, so a
+// later request for dumpSnapID itself runs restic instead of being served from that listing.
+// Killed mutant: the `q.snap != id` comparison in lsList deleted.
+func TestPLLCacheStoresNoListingOfAnotherSnapshotThanAsked(t *testing.T) {
+	e := newTenv(t, []fakeRule{{Cmd: "ls", Stdout: "inline:" + plTree}}, nil)
+	other := dumpSnapID[:8] + strings.Repeat("0", 56)
+	plMustLs(t, e, plLsReq(e, other, multiTree, 0, 0))
+	plWantCalls(t, e, 1, "the asked listing runs restic")
+	if n := e.w.lsCache.len(); n != 0 {
+		t.Fatalf("%d listings stored for a snapshot id other than the one asked for", n)
+	}
+	plMustLs(t, e, plLsReq(e, dumpSnapID, multiTree, 0, 0))
+	plWantCalls(t, e, 2, "dumpSnapID was never listed under its own request: it runs restic")
+	plMustLs(t, e, plLsReq(e, dumpSnapID, multiTree, 0, 0))
+	plWantCalls(t, e, 2, "its own listing is stored")
 }
 
 // TestPLLCacheEntriesExpire: an entry lives DefaultLsCacheTTL after it was stored.
@@ -216,6 +236,75 @@ func TestPLLCacheDoesNotStoreACancelledRun(t *testing.T) {
 	plWantCalls(t, e, 2, "the request after the cancelled one runs restic")
 	plMustLs(t, e, plLsReq(e, dumpSnapID, multiTree, 0, 0))
 	plWantCalls(t, e, 2, "its successful run is stored")
+}
+
+// plWaiters is the number of callers on all flights now, 0 when there is none.
+func plWaiters(e *tenv) int {
+	c := e.w.lsCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, fl := range c.flights {
+		n += fl.waiters
+	}
+	return n
+}
+
+// TestPLLCacheLeaderGoingAwayDoesNotCancelTheOthersRun: the caller that started the run goes away
+// while a second one waits for the same run. The run keeps going, the waiter gets the whole
+// listing, and it is stored (the next request is answered from the cache). Only the last waiter to
+// leave cancels the run (TestPLLCacheDoesNotStoreACancelledRun).
+// Killed mutant: leave cancels the run whenever any waiter goes (`if fl.waiters <= 0` -> `if true`).
+func TestPLLCacheLeaderGoingAwayDoesNotCancelTheOthersRun(t *testing.T) {
+	e := newTenv(t, []fakeRule{{Cmd: "ls", Stdout: "inline:" + plTree, SleepMS: 4000}}, nil)
+	leaderCtx, cancelLeader := context.WithCancel(e.ctx)
+	defer cancelLeader()
+	leaderErr := make(chan error, 1)
+	go func() {
+		_, err := e.w.Ls(leaderCtx, plLsReq(e, dumpSnapID, multiTree, 0, 0))
+		leaderErr <- err
+	}()
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	waitFor("the leader's restic ls", func() bool { return plLsCalls(e) == 1 })
+	type answer struct {
+		res adminpath.LsResult
+		err error
+	}
+	waiter := make(chan answer, 1)
+	go func() {
+		r, err := e.w.Ls(e.ctx, plLsReq(e, dumpSnapID, multiTree, 0, 0))
+		waiter <- answer{r, err}
+	}()
+	waitFor("the second caller to join the flight", func() bool { return plWaiters(e) == 2 })
+	cancelLeader()
+	select {
+	case err := <-leaderErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("leader error = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the leader's Ls did not return when its caller went away")
+	}
+	select {
+	case a := <-waiter:
+		if a.err != nil || plNames(a.res) != "alpha,beta.txt,gamma.txt" {
+			t.Fatalf("waiter: %q, %v; want the whole listing", plNames(a.res), a.err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the waiter never got its answer")
+	}
+	plWantCalls(t, e, 1, "the waiter shared the one run")
+	plMustLs(t, e, plLsReq(e, dumpSnapID, multiTree, 0, 0))
+	plWantCalls(t, e, 1, "the run the waiter outlived stored its listing")
 }
 
 // TestPLLCacheEvictsTheLeastRecentlyUsed: with room for two listings, a third pushes out the one
