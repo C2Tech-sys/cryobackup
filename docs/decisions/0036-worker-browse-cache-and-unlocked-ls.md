@@ -56,7 +56,8 @@ A restic snapshot is immutable: while it exists, the listing of (device reposito
    worker's RAM, go back to the console over the admin-path socket as before, and are never logged. A cache hit logs
    "ls served from cache" with the device id and counts only.
 9. **The browse `ls` runs with `--no-lock` and no `--retry-lock`, in every mode** (`Worker.noLockCommon`, as the escrow
-   `cat config` already does, ADR 0031 section 5). A browse writes no lock object and never waits on, or is blocked by,
+   `cat config` already does: `Worker.catConfig`, pinned by `TestP22R2bEscrowCatConfigRunsWithNoLock`; no earlier ADR
+   records that choice). A browse writes no lock object and never waits on, or is blocked by,
    another lock. `internal/restic` needs no change: its Kind table has no per-Kind flag list, `Common.Extra` is checked
    against the forbidden-flag list for every builder, and `--no-lock` is not on it (a test pins that).
 
@@ -66,18 +67,20 @@ Without a lock, an `ls` is not protected against a prune that runs at the same m
 addressed and authenticated: a blob's id is the SHA-256 of its plaintext and every pack is encrypted with authenticated
 encryption, so a read never returns a tree other than the one its id names. When the pack that holds a tree the `ls`
 needs is gone, loading it fails, restic prints an error and exits non-zero. It may already have printed the snapshot
-line; that is why only exit 0 is stored. Measured on the shared PC with the pinned restic 0.19.1 against a local
-repository (packs deleted by hand to stand in for a prune):
+line; that is why only exit 0 is stored. Reproducible with the pinned restic 0.19.1 against a local repository (the
+deleted packs stand in for a prune):
 
-- `restic ls --no-cache --no-lock --json latest <dir>` on the intact repository: exit 0, and `locks/` is still empty
-  afterwards (no lock object written).
-- Both packs under `data/` deleted, same command: **exit 1**. restic had already printed the snapshot line on stdout (one
-  line), then stderr said `Load(<data/5a7b4368fa>, ...) failed: ... cannot find the file` and the final `exit_error` had
-  code 1. No node line was printed. `locks/` stayed empty.
+1. Create a repository with `restic init`, back up a small tree (it yields two packs under `data/`), and note the
+   snapshot id.
+2. `restic ls --no-cache --no-lock --json latest <dir>` on the intact repository: exit 0, and `locks/` is still empty
+   afterwards (no lock object written).
+3. Delete both packs under `data/` and run the same command: **exit 1**. restic had already printed the snapshot line on
+   stdout (one line), then stderr said `Load(<data/5a7b4368fa>, ...) failed: ... cannot find the file` and the final
+   `exit_error` had code 1. No node line was printed. `locks/` stayed empty.
 
 Not measured: the same race against object storage through the rclone backend, where the missing object is reported by
 rclone rather than by the local filesystem; the exit code path is the same, the stderr wording (and so the error class)
-may differ. Log: `C:\dev\cryo-wt\_view\pl\l-live.log` on the shared PC (not in the repository).
+may differ.
 
 The worker turns that exit into the ordinary `ls` error (`readError`: `restic_failed` with the stderr class, or
 `storage_unreachable` for the network, tls and storage classes), nothing is cached, and the operator's next click runs
