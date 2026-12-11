@@ -246,7 +246,7 @@ late, agents see upload errors, and the console has no way to know unless it ask
 wakes every 5 seconds and measures how late the wake came, on the monotonic clock and on the wall
 clock.
 
-- **No banner**: no stall in the last 24 hours. This is the `host` check being OK.
+- **No `host_stalled` banner**: no stall in the last 24 hours. The detector has no row on the System health page; the banner is where it shows.
 - **`HOST STALLED`, warning**: "The host stalled 40 s at 2:14 AM CST (1 stall in 24 h)." One or two
   stalls were recorded in the last 24 hours; the banner shows the newest. It is on every page and in
   the daily digest's console conditions. It clears 24 hours after the newest stall.
