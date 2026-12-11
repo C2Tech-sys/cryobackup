@@ -150,8 +150,8 @@ func abortError(ctx context.Context, r execResult) error {
 
 // catConfig runs `restic cat config` for t and decodes the document. It runs
 // with --no-lock in every mode (noLockCommon): reading the config needs no lock,
-// and a lock object would be a write to the repository (ADR 0031 section 5: the
-// escrow check reads only the config).
+// and a lock object would be a write to the repository (the escrow check reads
+// only the config; no ADR records this choice, see ADR 0036 item 9).
 func (w *Worker) catConfig(ctx context.Context, t *target) (restic.Config, execResult, error) {
 	cmd, err := restic.CatConfig(w.noLockCommon())
 	if err != nil {
