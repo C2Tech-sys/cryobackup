@@ -22,6 +22,9 @@
 // dead-man's-switch ping, sent only while the alarm-evaluator is healthy. No
 // default names an operator, a host or a monitoring service.
 //
+// host_stall.threshold_s (30; 10 to 3600) is how many seconds later than expected the console's own
+// 5-second wake must come before it is recorded as a host stall (hoststall_pl_m.go).
+//
 // The smtp block (ADR 0020) names the relay that carries alert and digest mail.
 // security is starttls (default), tls or plain; plain needs smtp.allow_plaintext
 // (CRYO_SMTP_ALLOW_PLAINTEXT) and cannot carry a username, because credentials

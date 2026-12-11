@@ -53,6 +53,9 @@ type Evaluator struct {
 	// drill mode (BannerWorkerMode, P22-R2b B7; serve wires it, fixtures mode and unit tests leave it
 	// nil). It is not Extra: Extra is the fixtures hook, which a real console must never carry.
 	WorkerMode func(now time.Time) []state.Banner
+	// HostStall supplies the banner of the host-stall detector (BannerHostStalled, PL-M; HostWatch.Banners). It is
+	// given the display zone the banner time is worded in. serve wires it, outside fixtures mode; nil raises nothing.
+	HostStall func(now time.Time, loc *time.Location) []state.Banner
 	// Probes is the probe source (the health-prober's Facts; FixtureProbes in
 	// fixtures mode). Set, the World is wired (probes.go assembles every check)
 	// and the engine derives C01-C03, C05 (gateway), C06, C07, C10-C12 and C14-C16;
@@ -172,6 +175,15 @@ func (e *Evaluator) fleet(ctx context.Context, scope store.Scope, page bool) (Fl
 	}
 	if e.WorkerMode != nil {
 		extra = append(extra, e.WorkerMode(now)...)
+	}
+	if e.HostStall != nil {
+		loc := time.UTC
+		if e.DisplayLoc != nil {
+			if l := e.DisplayLoc(); l != nil {
+				loc = l
+			}
+		}
+		extra = append(extra, e.HostStall(now, loc)...)
 	}
 	f.View.Banners = SortBanners(dedupe(append(append([]state.Banner(nil), view.Banners...), extra...)))
 	return f, nil

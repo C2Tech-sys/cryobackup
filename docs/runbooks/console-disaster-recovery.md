@@ -237,3 +237,45 @@ purge.
 
 Keep it at 2 unless technicians regularly need three downloads at once. If they do, raise it only for
 as long as they need it, and accept that the console is not backed up meanwhile.
+
+## 7. The `host stalled` banner: the machine paused, not CryoBackup
+
+A console on a VM or a VPS can be frozen by its hypervisor for tens of seconds at a time (a kernel
+soft lockup, a live migration, a noisy neighbour). From inside, nothing looks wrong: every timer fires
+late, agents see upload errors, and the console has no way to know unless it asks. `serve` therefore
+wakes every 5 seconds and measures how late the wake came, on the monotonic clock and on the wall
+clock.
+
+- **No `host_stalled` banner**: no stall in the last 24 hours. The detector has no row on the System health page; the banner is where it shows.
+- **`HOST STALLED`, warning**: "The host stalled 40 s at 2:14 AM CST (1 stall in 24 h)." One or two
+  stalls were recorded in the last 24 hours; the banner shows the newest. It is on every page and in
+  the daily digest's console conditions. It clears 24 hours after the newest stall.
+- **`HOST STALLED`, critical**: from the third stall in 24 hours ("3 stalls in 24 h"). Same banner,
+  critical colour, listed as CRITICAL in the digest. Nothing is mailed at the moment of a stall.
+- The console's own log carries one WARN line per stall ("the host stalled: ...", with `length_ms`,
+  `clock` and `start_utc`) and one per clock step ("the system clock stepped: ..."). A clock step is
+  the wall clock jumping against the monotonic one (a forward jump longer than the threshold, or any
+  backward jump over a second; during a stall, a backward jump is logged only when the wall clock
+  itself went back, so one hidden inside the stall's gap goes unlogged). It is not a pause and raises no banner, but it matters to every
+  schedule the console keeps (the digest time, the alarm evaluator).
+
+The stall history is in the console's memory: a restart clears it, and the banner with it.
+
+**What it means.** The host stopped scheduling the console. It reflects the hypervisor or the VPS
+provider, not CryoBackup, and restarting the console does not fix it. The threshold is
+`host_stall.threshold_s` (default 30, 10 to 3600; `CRYO_HOST_STALL_THRESHOLD_S`).
+`cryo-console doctor` prints the configured threshold; it cannot read the history, which lives in
+`serve`.
+
+**What to collect** for the provider's ticket:
+
+1. The banner text (the stall length and time) and the console log's `host stalled` lines
+   (`journalctl -u <the serve unit>`), which carry `start_utc` for each.
+2. The kernel's view of the same window: `journalctl -k --since "<start_utc>" | grep -i -E "soft lockup|hung_task|clocksource|watchdog"`.
+   A "soft lockup - CPU#n stuck for NNs" line that matches a stall by time is the guest seeing the
+   freeze from inside.
+3. Whether the agents' upload errors fall in the same window (the device pages show the run times).
+4. The VM's host, region and instance id, for the ticket.
+
+Several stalls in a day are a host problem to take to the provider (a different host, a different
+instance type, or a different provider), not a setting to raise.

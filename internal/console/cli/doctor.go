@@ -159,6 +159,7 @@ func runDoctor(args []string, io IO) int {
 	c.Close()
 	checkMail(cfg, st, dbWhy, report)
 	checkHeartbeat(cfg, report)
+	checkHostStall(cfg, report)
 	if failed {
 		return ExitFailed
 	}
