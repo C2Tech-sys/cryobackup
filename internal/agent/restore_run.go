@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/c2tech-sys/cryobackup/internal/agent/journal"
 	"github.com/c2tech-sys/cryobackup/internal/agent/restoreplace"
 	"github.com/c2tech-sys/cryobackup/internal/agent/supervisor"
 	"github.com/c2tech-sys/cryobackup/internal/api"
@@ -152,7 +153,7 @@ func (a *Agent) superviseRestore(ctx context.Context, id string, cmd restic.Comm
 			}
 		}
 	}()
-	res, runErr := a.sup.Run(wctx, spec)
+	res, runErr := a.runRestic(wctx, id, spec)
 	close(done)
 	switch {
 	case runErr != nil:
@@ -177,13 +178,14 @@ func (a *Agent) superviseRestore(ctx context.Context, id string, cmd restic.Comm
 			"bound_s", int(bound/time.Second))
 		return res, true, api.RestoreResultRepoUnreachable
 	case res.RestoreSummary == nil && a.endedByStop(res):
-		// Exit 130, or any exit while the agent itself is stopping: restic
-		// was stopped, the repository did not fail. Whatever its stderr
-		// says (a stop can leave "context canceled" or a dropped connection
-		// in it), this is interrupted (or cancelled), never repo_unreachable.
-		out := restic.Map(restic.KindRestore, res.ExitCode, restic.Evidence{Cancel: res.Cancel})
+		// restic.Map says interrupted or cancelled (restic's 130, or a child
+		// the supervisor stopped), or any exit while the agent itself is
+		// stopping: restic was stopped, the repository did not fail. Whatever
+		// its stderr says (a stop can leave "context canceled" or a dropped
+		// connection in it), this is interrupted (or cancelled), never
+		// repo_unreachable.
 		class := api.RestoreResultInterrupted
-		if out.Outcome == restic.OutcomeCancelled {
+		if res.Restic.Outcome == restic.OutcomeCancelled {
 			class = api.RestoreResultCancelled
 		}
 		a.log.Warn("restic restore was stopped", "restore", id, "exit", res.ExitCode, "result", string(class))
@@ -200,12 +202,13 @@ func (a *Agent) superviseRestore(ctx context.Context, id string, cmd restic.Comm
 }
 
 // endedByStop reports that a restic restore which wrote no summary ended
-// because it was stopped: it exited 130 (restic's answer to an interrupt,
-// exitmap.go), or the agent was already stopping when it ended. The exit-code
-// rule is restic.Map's, not a copy of it: 130 is interrupted, or cancelled
-// when the agent asked for it.
+// because it was stopped: restic.Map (the supervisor's res.Restic) says
+// interrupted or cancelled, which is its reading of restic's 130 and of a
+// child the supervisor stopped, or the agent was already stopping when it
+// ended with any other non-zero exit. The exit-code rule is restic.Map's alone.
 func (a *Agent) endedByStop(res supervisor.Result) bool {
-	if res.ExitCode == 130 {
+	switch res.Restic.Outcome {
+	case restic.OutcomeInterrupted, restic.OutcomeCancelled:
 		return true
 	}
 	a.mu.Lock()
@@ -216,24 +219,21 @@ func (a *Agent) endedByStop(res supervisor.Result) bool {
 // restoreUnlock runs "restic unlock" after a restic the agent stopped: a
 // killed restic leaves its lock object in the repository
 // (p22-spike.md:347-351), and the append-only gateway allows removing it. A
-// failure is logged only.
+// success clears the unlock intent it was started for (the stopped restore's
+// run among them when its restic had to be killed); a failure is logged and
+// keeps the intent for the next start.
 func (a *Agent) restoreUnlock(id string) {
-	cmd, err := restic.Unlock(false, restic.Common{})
-	if err != nil {
-		return
-	}
-	spec, err := a.baseSpec(cmd)
-	if err != nil {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	res, err := a.sup.Run(ctx, spec)
-	if err != nil || res.ExitCode != 0 {
-		a.log.Warn("restic unlock after the stopped restore did not succeed", "restore", id, "exit", res.ExitCode)
+	ids, _ := a.unlockIntent(ctx)
+	r, err := a.runUnlock(ctx)
+	if err != nil || r.exit != 0 {
+		a.log.Warn("restic unlock after the stopped restore did not succeed", "restore", id, "exit", r.exit)
 		return
 	}
-	a.log.Info("restic unlock after the stopped restore", "restore", id)
+	a.clearUnlockIntent(ctx, ids)
+	a.unlockSucceeded("restic unlock after the stopped restore removed stale repository locks",
+		"restic unlock after the stopped restore ran and succeeded", r, "restore", id)
 }
 
 // startUnlockBackoff is the wait before each retry of the start-time unlock:
@@ -249,30 +249,41 @@ const startUnlockTimeout = 2 * time.Minute
 // because the previous process died without closing it (a power cut, a kill,
 // a crash). A restore gets the Event Log 1021 the graceful path writes in
 // runRestore, so an RMM watching the Event Log sees a restore that a power cut
-// killed; exactly once, because a run is closed once. A backup or restore also
-// means a restic child died with the process: backup and restore both take a
-// repository lock, and a killed restic leaves it, so Run unlocks the device
-// repository (startUnlock). A run closed by a graceful stop was closed by that
-// process, not by this start, so it is not here.
-func (a *Agent) noteClosedAtStart(r api.RunRecord) {
+// killed; exactly once: a run is closed once, and a restore whose 1021 the
+// previous process already wrote although it could not close the run
+// (journal.KVRestoreEventSent) gets none here. A backup or restore also means
+// a restic child died with the process: backup and restore both take a
+// repository lock, and a killed restic leaves it, so the run joins the
+// persisted unlock intent that Run works off (startUnlock). A run closed by a
+// graceful stop was closed by that process, not by this start, so it is not
+// here.
+func (a *Agent) noteClosedAtStart(ctx context.Context, r api.RunRecord) {
 	switch r.Kind {
 	case restic.KindRestore:
-		a.eventLog("error", eventRestoreFailed, restoreFailedMessage(r))
-		a.staleLockRuns++
+		sent, err := a.kvSetTake(ctx, journal.KVRestoreEventSent, r.ID)
+		if err != nil {
+			a.log.Warn("the record of restore events already written could not be read; writing the event", "restore", r.ID, "err", err.Error())
+		}
+		if !sent {
+			a.eventLog("error", eventRestoreFailed, restoreFailedMessage(r))
+		}
+		a.addUnlockIntent(ctx, r.ID)
 	case restic.KindBackup:
-		a.staleLockRuns++
+		a.addUnlockIntent(ctx, r.ID)
 	}
 }
 
-// startUnlock removes the stale repository lock a restic killed with the
-// previous process left behind. It runs in the background and never delays
+// startUnlock removes the stale repository locks of ids, the runs in the
+// unlock intent when Run started. It runs in the background and never delays
 // service start: the first attempt is at once, later ones wait out
 // startUnlockBackoff (the gateway may not be reachable yet), and it ends at the
 // first success, when ctx (the agent's stop context) ends, or after the last
-// attempt. "restic unlock" without --remove-all removes stale locks only: a
-// live lock (another device process, a running backup) is never removed. The
-// log says outcome and class, never a path.
-func (a *Agent) startUnlock(ctx context.Context) {
+// attempt. Only a success clears ids from the intent; a stop or a give-up
+// leaves them for the next start. "restic unlock" without --remove-all
+// removes stale locks only: a live lock (another device process, a running
+// backup) is never removed. The log says outcome and class, and how many locks
+// restic said it removed, never a path.
+func (a *Agent) startUnlock(ctx context.Context, ids []string) {
 	delays := a.o.startUnlockDelays
 	if delays == nil {
 		delays = startUnlockBackoff
@@ -282,8 +293,7 @@ func (a *Agent) startUnlock(ctx context.Context) {
 		run = a.runStartUnlock
 	}
 	attempts := len(delays) + 1
-	var exit int
-	var class restic.ErrorClass
+	var r unlockResult
 	for i := 0; i < attempts; i++ {
 		if i > 0 {
 			t := time.NewTimer(delays[i-1])
@@ -300,9 +310,11 @@ func (a *Agent) startUnlock(ctx context.Context) {
 			return
 		}
 		var err error
-		exit, class, err = run(ctx)
-		if err == nil && exit == 0 {
-			a.log.Info("restic unlock at start removed stale repository locks", "attempt", i+1, "runs", a.staleLockRuns)
+		r, err = run(ctx)
+		if err == nil && r.exit == 0 {
+			a.clearUnlockIntent(context.WithoutCancel(ctx), ids)
+			a.unlockSucceeded("restic unlock at start removed stale repository locks", "restic unlock at start ran and succeeded",
+				r, "attempt", i+1, "runs", len(ids))
 			return
 		}
 		if ctx.Err() != nil {
@@ -310,36 +322,43 @@ func (a *Agent) startUnlock(ctx context.Context) {
 			return
 		}
 		if err != nil {
-			exit, class = -1, restic.ClassInternal
+			r.exit, r.class = -1, restic.ClassInternal
 		}
 		if i+1 < attempts {
-			a.log.Warn("restic unlock at start did not succeed; will try again", "attempt", i+1, "exit", exit, "class", string(class))
+			a.log.Warn("restic unlock at start did not succeed; will try again", "attempt", i+1, "exit", r.exit, "class", string(r.class))
 		}
 	}
 	a.log.Warn("restic unlock at start gave up; a stale lock may remain until restic treats it as stale", "attempts", attempts,
-		"exit", exit, "class", string(class))
+		"exit", r.exit, "class", string(r.class))
 }
 
-// runStartUnlock is one "restic unlock" (never --remove-all) against the
-// device repository, bounded by startUnlockTimeout and by ctx. It reports the
-// exit code and restic's dominant stderr class; err is set when restic could
-// not be run at all (the binary guard, a missing binary).
-func (a *Agent) runStartUnlock(ctx context.Context) (int, restic.ErrorClass, error) {
+// runStartUnlock is one start-time "restic unlock", bounded by
+// startUnlockTimeout and by ctx.
+func (a *Agent) runStartUnlock(ctx context.Context) (unlockResult, error) {
+	actx, cancel := context.WithTimeout(ctx, startUnlockTimeout)
+	defer cancel()
+	return a.runUnlock(actx)
+}
+
+// runUnlock is one "restic unlock" (never --remove-all) against the device
+// repository. It reports the exit code, restic's dominant stderr class and the
+// number of locks restic said it removed; err is set when restic could not be
+// run at all (the binary guard, a missing binary). "restic unlock" takes no
+// lock of its own, so it is run without a run id (runRestic).
+func (a *Agent) runUnlock(ctx context.Context) (unlockResult, error) {
 	cmd, err := restic.Unlock(false, restic.Common{})
 	if err != nil {
-		return -1, restic.ClassInternal, err
+		return unlockResult{exit: -1, class: restic.ClassInternal, removed: -1}, err
 	}
 	spec, err := a.baseSpec(cmd)
 	if err != nil {
-		return -1, restic.ClassInternal, err
+		return unlockResult{exit: -1, class: restic.ClassInternal, removed: -1}, err
 	}
-	actx, cancel := context.WithTimeout(ctx, startUnlockTimeout)
-	defer cancel()
-	res, err := a.sup.Run(actx, spec)
+	res, err := a.sup.Run(ctx, spec)
 	if err != nil {
-		return -1, restic.ClassInternal, err
+		return unlockResult{exit: -1, class: restic.ClassInternal, removed: -1}, err
 	}
-	return res.ExitCode, restic.StderrClass(res.ExitError, res.Counts), nil
+	return unlockResult{exit: res.ExitCode, class: restic.StderrClass(res.ExitError, res.Counts), removed: unlockRemoved(res.Stdout)}, nil
 }
 
 // ---- places on the device ---------------------------------------------------

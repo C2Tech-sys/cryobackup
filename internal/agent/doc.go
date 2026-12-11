@@ -279,15 +279,17 @@
 // stored with the applied policy. A run without either id is refused with
 // guard_refused rather than tagged with a placeholder.
 //
-// # Open lab test L-CANCEL-1
+// # Stopping restic (L-CANCEL-1, PL-F)
 //
-// The graceful stop of restic is CTRL_BREAK_EVENT to the child's process group.
-// It reaches the child only when agent and child share a console (console mode,
-// where this repository's tests see it work); a service has none, the call
-// fails and the supervisor terminates the job object at once, leaving a lock
-// that goes stale after 30 minutes. Whether restic removes its lock on the
-// graceful path against the real gateway, and what a service sees, is for
-// P1-T8's VM. See package supervisor.
+// The graceful stop of restic is CTRL_BREAK_EVENT to the child's process group:
+// restic exits 130 and removes its repository lock. It reaches the child only
+// when agent and child share a console. In console mode they share the
+// agent's; a service has none, so the supervisor gives it one without a window
+// and the child shares that (package supervisor). A restic that does not exit
+// within the grace, or that the memory cap ended, is terminated
+// (supervisor.Result.Killed) and leaves its lock: the run is added to the
+// persisted unlock intent (unlock_intent.go), which the next start's "restic
+// unlock" works off.
 //
 // # Restore to the device (agent 0.4.0, ADR 0027)
 //

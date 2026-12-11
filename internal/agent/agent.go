@@ -92,7 +92,8 @@ type Options struct {
 	// the open run it sees may belong to the live service.
 	OneShot bool
 	// ServiceMode is true when the SCM started the process: ACL failures refuse
-	// to start and restic gets CREATE_NO_WINDOW.
+	// to start, and restic shares the windowless console the supervisor gives
+	// the service so a stop can reach it with CTRL_BREAK (supervisor.Spec.NoWindow).
 	ServiceMode bool
 	// Clock is the device clock; nil means time.Now.
 	Clock func() time.Time
@@ -136,8 +137,11 @@ type Options struct {
 	restoreFetchFor         time.Duration                       // 0 = restoreFetchFor
 	restoreBeforeSideRemove func(top string)                    // tests: runs just before a failed side restore's folder is removed
 	// Unlock after a start that closed stale runs (restore_run.go, startUnlock). Production leaves both unset.
-	startUnlockRun    func(ctx context.Context) (exit int, class restic.ErrorClass, err error) // nil = run "restic unlock"
-	startUnlockDelays []time.Duration                                                          // nil = startUnlockBackoff
+	startUnlockRun    func(ctx context.Context) (unlockResult, error) // nil = run "restic unlock"
+	startUnlockDelays []time.Duration                                 // nil = startUnlockBackoff
+	// restoreFinishRun replaces the journal's FinishRun of a restore (tests:
+	// a close that fails). nil = a.jr.FinishRun.
+	restoreFinishRun func(ctx context.Context, rec api.RunRecord) error
 }
 
 // Agent is the endpoint: config, secrets, journal, uplink, scheduler,
@@ -215,10 +219,9 @@ type Agent struct {
 	baseCtx context.Context
 	runWG   sync.WaitGroup
 
-	// staleLockRuns counts the backup and restore runs New closed at start: a
-	// restic that died with the process may have left its lock in the
-	// repository, so Run unlocks it in the background (startUnlock).
-	staleLockRuns int
+	// kvSetMu serialises the read-modify-write of the journal's id sets
+	// (unlock_intent.go): the unlock intent and the restore events sent.
+	kvSetMu sync.Mutex
 
 	// HandleEvent state (events_power.go): schedUp is closed by the first
 	// facts() call made after Run has set a.sched (the heartbeat's or the
@@ -414,7 +417,7 @@ func New(ctx context.Context, o Options) (*Agent, error) {
 		}
 		for _, r := range closed {
 			a.log.Warn("closed a run left open by the previous process", "run", r.ID, "outcome", string(r.Outcome))
-			a.noteClosedAtStart(r)
+			a.noteClosedAtStart(ctx, r)
 		}
 		_ = emptyDir(a.layout.TempDir()) // include files a killed restore left behind go here too
 		// Staging folders of a restore cut short (closed as interrupted just

@@ -186,6 +186,17 @@ const (
 	// UTC since>", and deleted when the restore gets the restic slot or ends.
 	// It holds no path.
 	KVRestoreWaiting = "restore_waiting"
+	// KVUnlockIntent is the set of run ids whose restic may have left its
+	// repository lock behind (a run the start closed because the previous
+	// process died, or a restic the supervisor had to kill), as sorted,
+	// comma-separated ULIDs. The next "restic unlock" that succeeds removes the
+	// ids it was started for (agent unlock_intent.go, PL-F). No path.
+	KVUnlockIntent = "unlock_intent"
+	// KVRestoreEventSent is the set of restore run ids, sorted and
+	// comma-separated, whose Event Log 1021 the agent wrote although the run
+	// could not be closed in the journal: the start that closes such a run
+	// writes no second 1021 (PL-F). No path.
+	KVRestoreEventSent = "restore_event_sent"
 )
 
 // PlannedStart is the value of KVPlannedStart: when the scheduler plans to

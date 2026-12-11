@@ -53,15 +53,22 @@ func (a *Agent) Run(ctx context.Context) error {
 	kick(a.kickOutbox)
 	kick(a.kickPolicy)
 
-	// A restic killed with the previous process left its repository lock:
-	// remove it in the background, never delaying the start (restore_run.go).
-	if a.staleLockRuns > 0 && !a.repoMissing {
+	// A restic killed with the previous process (or killed by it) left its
+	// repository lock: the persisted unlock intent names those runs. Remove
+	// the locks in the background, never delaying the start (restore_run.go,
+	// unlock_intent.go). Without a repository key nothing can be unlocked;
+	// the intent stays for a later start.
+	ids, err := a.unlockIntent(context.Background())
+	if err != nil {
+		a.log.Error("the unlock intent could not be read from the journal; no restic unlock at this start", "err", err.Error())
+	}
+	if len(ids) > 0 && !a.repoMissing {
 		a.mu.Lock()
 		a.runWG.Add(1)
 		a.mu.Unlock()
 		go func() {
 			defer a.runWG.Done()
-			a.startUnlock(ctx)
+			a.startUnlock(ctx, ids)
 		}()
 	}
 
@@ -340,7 +347,7 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 		_ = a.jr.TouchProgress(jctx, id, st)
 		watch.progress(p, a.clock())
 	}
-	res, runErr := a.sup.Run(wctx, spec)
+	res, runErr := a.runRestic(wctx, id, spec)
 	gatewayDown := watch.end()
 	finished := a.clock().UTC()
 	rec.FinishedAt = &finished
@@ -399,7 +406,7 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 
 	if (rec.Outcome == restic.OutcomeSuccess || rec.Outcome == restic.OutcomePartial) && rec.SnapshotID != "" && ctx.Err() == nil {
 		a.clearRunning(id)
-		a.uploadSnapshots(ctx, spec)
+		a.uploadSnapshots(ctx, id, spec)
 	}
 }
 
@@ -625,8 +632,9 @@ const maxSnapshotsUploaded = 2000
 // uploadSnapshots refreshes the console's snapshot-list cache after a
 // successful backup (§6.3 "snapshots", §5.1): "restic snapshots --json --host
 // <device>", the account name blanked, roots only in Paths. A failure is
-// logged by class and does not affect the run.
-func (a *Agent) uploadSnapshots(ctx context.Context, backupSpec supervisor.Spec) {
+// logged by class and does not affect the run. runID is the backup's: a
+// snapshots restic the supervisor had to kill joins the unlock intent under it.
+func (a *Agent) uploadSnapshots(ctx context.Context, runID string, backupSpec supervisor.Spec) {
 	cmd, err := restic.Snapshots(a.cfg.DeviceID, restic.Common{RetryLock: 2 * time.Minute})
 	if err != nil {
 		return
@@ -636,7 +644,7 @@ func (a *Agent) uploadSnapshots(ctx context.Context, backupSpec supervisor.Spec)
 	spec.RunLogPath = ""
 	spec.MaxRuntime = 10 * time.Minute
 	spec.StallAfter, spec.OnProgress = 0, nil
-	res, err := a.sup.Run(ctx, spec)
+	res, err := a.runRestic(ctx, runID, spec)
 	if err != nil || res.ExitCode != 0 {
 		a.log.Warn("snapshot list could not be read", "class", string(res.Restic.ErrorClass))
 		return

@@ -30,6 +30,11 @@ const (
 	// Tree is a directory whose file names the "pathy" scenario puts into its
 	// error lines.
 	Tree = "CRYO_FAKE_TREE"
+	// UnlockRemoved, when set to a number, makes "unlock" print restic
+	// 0.19.1's report of the locks it removed ("successfully removed <n>
+	// locks"); unset, "unlock" prints nothing, as restic does when it
+	// removed none.
+	UnlockRemoved = "CRYO_FAKE_UNLOCK_REMOVED"
 )
 
 // Dir is the fixture directory of restic 0.19.1.
@@ -95,6 +100,9 @@ func MaybeRun() {
 	case "restore":
 		os.Exit(restore(scenario, args))
 	case "unlock":
+		if n := os.Getenv(UnlockRemoved); n != "" {
+			fmt.Println("successfully removed " + n + " locks")
+		}
 		os.Exit(0)
 	}
 	os.Exit(2)

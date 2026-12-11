@@ -50,9 +50,9 @@
 //     written to the run log as a "cryo_supervisor_note" line and kept in
 //     Result.Cancel.
 //
-// Document commands (snapshots, version, cat config, stats, find) have their
-// stdout captured into Result.Stdout (64 MiB cap) instead of decoded as a
-// stream.
+// Document commands (snapshots, version, cat config, stats, find), and unlock
+// (whose only stdout is its removed-locks count), have their stdout captured
+// into Result.Stdout (64 MiB cap) instead of decoded as a stream.
 //
 // # Cancellation (L-CANCEL-1)
 //

@@ -135,7 +135,8 @@ type Result struct {
 	Cancel     restic.CancelCause
 	CancelMode string
 	Progress   Progress
-	// Stdout is the captured output of a document command (snapshots, version).
+	// Stdout is the captured output of a document command (snapshots, version)
+	// and of unlock (its removed-locks count).
 	Stdout []byte
 	// VSSFallbacks counts restic's "failed to create snapshot for [<volume>]"
 	// errors: volumes read live because their VSS snapshot failed
@@ -786,6 +787,10 @@ func cancelCauseName(c restic.CancelCause) string {
 func isDocumentKind(k restic.Kind) bool {
 	switch k {
 	case restic.KindSnapshots, restic.KindVersion, restic.KindCatConfig, restic.KindStats, restic.KindFind:
+		return true
+	case restic.KindUnlock:
+		// Not a document, but its only stdout is restic's plain-text count
+		// ("successfully removed <n> locks"), which the agent reads (PL-F).
 		return true
 	}
 	return false

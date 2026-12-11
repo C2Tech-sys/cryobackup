@@ -113,11 +113,11 @@ func plbOptions(t *testing.T, calls *atomic.Int32, fails int32) (Options, *plbEv
 	sink := &plbEventSink{}
 	o.eventHook = sink.hook
 	o.startUnlockDelays = []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, 10 * time.Millisecond, 10 * time.Millisecond}
-	o.startUnlockRun = func(ctx context.Context) (int, restic.ErrorClass, error) {
+	o.startUnlockRun = func(ctx context.Context) (unlockResult, error) {
 		if n := calls.Add(1); n <= fails {
-			return 1, restic.ClassNetwork, nil
+			return unlockResult{exit: 1, class: restic.ClassNetwork, removed: -1}, nil
 		}
-		return 0, "", nil
+		return unlockResult{removed: -1}, nil
 	}
 	return o, sink
 }
@@ -280,13 +280,15 @@ func (c *plbCapture) WithGroup(string) slog.Handler      { return c }
 // attempt.
 func TestStartUnlockStopsWithTheAgentAndGivesUp(t *testing.T) {
 	cap := &plbCapture{}
-	fail := func(context.Context) (int, restic.ErrorClass, error) { return 1, restic.ClassNetwork, nil }
+	fail := func(context.Context) (unlockResult, error) {
+		return unlockResult{exit: 1, class: restic.ClassNetwork, removed: -1}, nil
+	}
 
 	// Stop during the wait before a retry.
-	a := &Agent{o: Options{startUnlockRun: fail, startUnlockDelays: []time.Duration{time.Hour, time.Hour}}, log: slog.New(cap), staleLockRuns: 1}
+	a := &Agent{o: Options{startUnlockRun: fail, startUnlockDelays: []time.Duration{time.Hour, time.Hour}}, log: slog.New(cap)}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { a.startUnlock(ctx); close(done) }()
+	go func() { a.startUnlock(ctx, []string{plbRestoreID}); close(done) }()
 	time.Sleep(100 * time.Millisecond)
 	cancel()
 	select {
@@ -297,22 +299,22 @@ func TestStartUnlockStopsWithTheAgentAndGivesUp(t *testing.T) {
 
 	// A context cancelled before the first attempt: no attempt at all.
 	var calls atomic.Int32
-	a2 := &Agent{o: Options{startUnlockRun: func(context.Context) (int, restic.ErrorClass, error) { calls.Add(1); return 0, "", nil },
+	a2 := &Agent{o: Options{startUnlockRun: func(context.Context) (unlockResult, error) { calls.Add(1); return unlockResult{}, nil },
 		startUnlockDelays: []time.Duration{time.Hour}}, log: slog.New(cap)}
 	cctx, ccancel := context.WithCancel(context.Background())
 	ccancel()
-	a2.startUnlock(cctx)
+	a2.startUnlock(cctx, []string{plbRestoreID})
 	if calls.Load() != 0 {
 		t.Errorf("an unlock ran after the stop context ended")
 	}
 
 	// Every attempt fails: it tries len(delays)+1 times and says so.
 	var n atomic.Int32
-	a3 := &Agent{o: Options{startUnlockRun: func(context.Context) (int, restic.ErrorClass, error) {
+	a3 := &Agent{o: Options{startUnlockRun: func(context.Context) (unlockResult, error) {
 		n.Add(1)
-		return 1, restic.ClassNetwork, nil
+		return unlockResult{exit: 1, class: restic.ClassNetwork, removed: -1}, nil
 	}, startUnlockDelays: []time.Duration{time.Millisecond, time.Millisecond}}, log: slog.New(cap)}
-	a3.startUnlock(context.Background())
+	a3.startUnlock(context.Background(), []string{plbRestoreID})
 	if n.Load() != 3 {
 		t.Errorf("attempts = %d, want 3", n.Load())
 	}
