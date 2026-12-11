@@ -255,7 +255,8 @@ clock.
 - The console's own log carries one WARN line per stall ("the host stalled: ...", with `length_ms`,
   `clock` and `start_utc`) and one per clock step ("the system clock stepped: ..."). A clock step is
   the wall clock jumping against the monotonic one (a forward jump longer than the threshold, or any
-  backward jump over a second). It is not a pause and raises no banner, but it matters to every
+  backward jump over a second; during a stall, a backward jump is logged only when the wall clock
+  itself went back, so one hidden inside the stall's gap goes unlogged). It is not a pause and raises no banner, but it matters to every
   schedule the console keeps (the digest time, the alarm evaluator).
 
 The stall history is in the console's memory: a restart clears it, and the banner with it.
