@@ -98,6 +98,11 @@ type Service struct {
 	// GatewaySyncWait bounds how long a retire waits for the login to leave that file before it
 	// answers pending. Zero means DefaultGatewaySyncWait.
 	GatewaySyncWait time.Duration
+	// HostLine is the host-stall detector's line (health.HostWatch.Line; PL-N): its status and a sentence, for
+	// the "host" row of the system health page. Nil is a console with no detector (fixtures mode): the row
+	// says it is not supplied. The banner host_stalled is the same Status, so the row and the banner
+	// cannot disagree.
+	HostLine func(now time.Time, loc *time.Location) (status, text string)
 	// Jobs is the console's job runner (jobs.Runner), for the job table and "run
 	// now" (M3-T3). Nil answers "run now" with 503 and lists only the job_state rows.
 	Jobs JobRunner

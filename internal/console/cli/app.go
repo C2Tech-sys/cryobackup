@@ -294,16 +294,20 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 	if fix { // no gateway and no file in fixtures mode: the fictional file holds no retired login
 		checkLogins = func(context.Context) jobs.LoginFileCheck { return jobs.LoginFileCheck{At: a.clock()} }
 	}
+	var hostLine func(time.Time, *time.Location) (string, string) // PL-N: the System page's "host" row; nil in fixtures mode (no detector)
+	if a.HostWatch != nil {
+		hostLine = a.HostWatch.Line
+	}
 	a.Admin = &adminapi.Service{Auth: a.Auth, Store: a.Store, Fleet: fleet, Restores: a.Restores, Backend: a.Backend, Clock: a.clock, Log: a.log, Loc: disp.Loc(), Display: disp,
 		PublicURL: cfg.PublicURL, ArtifactsDir: cfg.ArtifactsDir, WakeAgent: wake, SyncGateway: a.Htpasswd.Sig.Notify, CheckGatewayLogins: checkLogins,
-		Events: a.Hub, MaxEventStreams: cfg.RateLimits.EventStreamsMax, MaxEventStreamsPerPrincipal: cfg.RateLimits.EventStreamsPerAccount}
+		Events: a.Hub, MaxEventStreams: cfg.RateLimits.EventStreamsMax, MaxEventStreamsPerPrincipal: cfg.RateLimits.EventStreamsPerAccount, HostLine: hostLine}
 	a.Admin.GatewaySyncWait = o.GatewaySyncWait // zero is the 5 s default; the pages' API below gets the same value
 	u, err := ui.New(&ui.Service{Auth: a.Auth, Store: a.Store, Fleet: fleet, Restores: a.Restores, Backend: a.Backend, Hub: a.Hub, Clock: a.clock, Loc: disp.Loc(), Display: disp,
 		Zone: disp.Zone(), Refresh: disp.RefreshS(), Fixtures: fix, Drill: drill, Log: a.log, MasterLoaded: a.Master.Loaded, Maintain: a.Probe.Status,
 
 		GatewaySyncWait: o.GatewaySyncWait,
 
-		PublicURL: cfg.PublicURL, ArtifactsDir: cfg.ArtifactsDir, WakeAgent: wake, SyncGateway: a.Htpasswd.Sig.Notify, CheckGatewayLogins: checkLogins, Mail: mailSvc})
+		PublicURL: cfg.PublicURL, ArtifactsDir: cfg.ArtifactsDir, WakeAgent: wake, SyncGateway: a.Htpasswd.Sig.Notify, CheckGatewayLogins: checkLogins, Mail: mailSvc, HostLine: hostLine})
 	if err != nil {
 		return nil, err
 	}

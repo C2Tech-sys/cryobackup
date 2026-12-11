@@ -82,6 +82,8 @@ type Service struct {
 	// CheckGatewayLogins reads the file the gateway reads (jobs.HtpasswdSync.Check). A retire says
 	// removed only when a read finds the login gone.
 	CheckGatewayLogins func(context.Context) jobs.LoginFileCheck
+	// HostLine is the host-stall detector's line for the System page's "host" row (adminapi.Service.HostLine; PL-N). Nil: no detector (fixtures mode).
+	HostLine func(now time.Time, loc *time.Location) (status, text string)
 	// GatewaySyncWait bounds how long a retire from the pages waits for the login to leave that file
 	// (initM3 copies it into the pages' in-process admin API). Zero keeps adminapi.DefaultGatewaySyncWait,
 	// and serve leaves it zero; cli sets it from BuildOptions, so a test can lengthen it.

@@ -201,7 +201,8 @@ var healthRowBanners = map[string][]string{
 	"fleet_data":         {"C08", "C09", "C10"},
 	"clock":              {"C13"},
 	"release_manifest":   {"C16", "C16b"},
-	"jobs":               {"C19", "C19b"}, // the outbound heartbeat ping (healthcheck-ping) is failing
+	"jobs":               {"C19", "C19b"},            // the outbound heartbeat ping (healthcheck-ping) is failing
+	"host":               {health.BannerHostStalled}, // PL-M/PL-N: the host-stall detector; a named id, not a C-number
 }
 
 // bannerNotWired is C00: the console's own self-checks are not wired, so no
@@ -217,7 +218,7 @@ var healthRowOrder = []struct{ id, label string }{
 	{"gateway", "Gateway"}, {"storage", "Storage"}, {"storage_quota", "Storage quota"}, {"smtp", "Alert e-mail"}, {"admin_url", "Console link in e-mails"}, {"digest", "Daily digest"},
 	{"certificates", "Certificates"}, {"agent_api", "Agent API"}, {"maintenance_worker", "Maintenance worker"},
 	{"database", "Console database"}, {"self_backup", "Database self-backup"}, {"evaluator", "Alarm evaluator"}, {"master_key", "Master key"},
-	{"escrow", "Escrow verification"}, {"jobs", "Background jobs"}, {"fleet_data", "Fleet data"}, {"clock", "Server clock"}, {"release_manifest", "Release manifest"},
+	{"escrow", "Escrow verification"}, {"jobs", "Background jobs"}, {"fleet_data", "Fleet data"}, {"clock", "Server clock"}, {"host", "Host"}, {"release_manifest", "Release manifest"},
 }
 
 // jobsFirstRunGrace is how long after this console started a registered job may
@@ -281,6 +282,15 @@ type healthFacts struct {
 	// ADR 0030), for the "Escrow verification" row. Nil: not gathered (the POST probe), and the row is
 	// not shown, and neither is it with no escrowed key to verify; a read that failed is NotRead, and the row says not_checked.
 	Escrow *state.EscrowVerifyFacts
+	// Host is the host-stall detector's line (Service.HostLine; PL-N). Nil: this console runs no detector
+	// (fixtures mode), and the "host" row says it is not supplied.
+	Host *hostFacts
+}
+
+// hostFacts is the host-stall detector's line: its status (health.HostOK, HostWarn, HostFailed) and, with
+// a stall in the last 24 h, the sentence that names the newest one in the display zone.
+type hostFacts struct {
+	Status, Text string
 }
 
 // mailLinkFacts are the configuration facts of the "Console link in e-mails" row. Nothing here is
@@ -458,6 +468,7 @@ var rowAttempts = map[string]func(healthFacts) []attempt{
 	"jobs":               healthFacts.jobsAttempts,
 	"fleet_data":         healthFacts.fleetDataAttempts,
 	"clock":              healthFacts.clockAttempts,
+	"host":               healthFacts.hostAttempts,
 	"release_manifest":   healthFacts.releaseAttempts,
 }
 
@@ -988,6 +999,29 @@ func (f healthFacts) clockAttempts() []attempt {
 	return []attempt{a}
 }
 
+// hostAttempts is the "host" row: the host-stall detector's line (health.HostWatch.Status, the one source
+// the host_stalled banner also reads). No stall in 24 h passes; one or two are a warning and from
+// health.HostStallEscalateAt a severe failure. A console with no detector does not supply it.
+func (f healthFacts) hostAttempts() []attempt {
+	a := attempt{What: "the host-stall detector", Why: "the console does not supply the host-stall detector's state (fixtures mode runs none)"}
+	h := f.Host
+	if h == nil {
+		return []attempt{a}
+	}
+	a.At = f.Now
+	switch h.Status {
+	case health.HostOK:
+		a.Result, a.Note = passed, "no host stall in the last 24 h"
+	case health.HostWarn:
+		a.Result, a.Why = failed, h.Text
+	case health.HostFailed:
+		a.Result, a.Severe, a.Why = failed, true, h.Text
+	default: // a status added later: not an outcome
+		a.Why = "the host-stall detector reported a state this console does not know (" + h.Status + ")"
+	}
+	return []attempt{a}
+}
+
 func (f healthFacts) releaseAttempts() []attempt {
 	a := attempt{What: "release-check", MaxAge: state.ReleaseCheckMaxAge, Why: "release-check has never run"}
 	switch r := f.Probes.Release; {
@@ -1155,6 +1189,10 @@ func (s *Service) healthFactsOf(p *auth.Principal, f health.Fleet, probes state.
 			facts.ProbeRows[j.Name] = j
 		}
 	}
+	if s.HostLine != nil {
+		st, text := s.HostLine(f.Computed, s.loc())
+		facts.Host = &hostFacts{Status: st, Text: text}
+	}
 	facts.NeverRun, facts.FirstRunning = unfinishedJobs(names, facts.Jobs, f.Computed)
 	facts.EvaluatorLast, _ = f.JobStatus(health.EvaluatorJob)
 	facts.SchedulerLast, _ = f.JobStatus(health.SchedulerJob)
@@ -1214,6 +1252,7 @@ func labFacts(now time.Time) healthFacts {
 		EvaluatorLast: store.JobState{LastStatus: "ok"}, SchedulerLast: store.JobState{LastStatus: "ok"}, MasterKeyWired: true, MasterKeyLoaded: true, ReportingDevices: 3,
 		Jobs:     []store.JobState{{Name: "lab", LastStatus: "ok", LastFinishedAt: &ran}},
 		MailLink: &mailLinkFacts{Configured: true, Link: "https://console.example.net/"},
+		Host:     &hostFacts{Status: health.HostOK},
 		Escrow:   &state.EscrowVerifyFacts{Keys: []state.EscrowKeyFacts{{DeviceID: "lab", Escrow: state.EscrowFacts{Custody: "escrowed", CreatedAt: at(30 * 24 * time.Hour), VerifiedAt: at(24 * time.Hour)}}}},
 		Probes: state.ProbeFacts{Wired: true, Gateway: &gw, Storage: &st, SMTP: &state.SMTPFacts{Probe: ok()}, Evaluator: good,
 			Maintain: &state.MaintainFacts{RPC: ok(), Scheduler: good}, MasterKey: &state.MasterKeyFacts{Loaded: true, KeyID: "lab"},

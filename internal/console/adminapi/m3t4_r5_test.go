@@ -288,6 +288,16 @@ func r5Feeds() map[string]r5Feed {
 			r5FailedNewest: set(func(f *healthFacts) { f.Banners = []state.Banner{{ID: "C13", Severity: state.SeverityAlarm}} }),
 			r5PassedFresh:  set(func(*healthFacts) {}),
 		},
+		"host": {
+			r5None: set(func(f *healthFacts) { f.Host = nil }),
+			r5FailedNewest: set(func(f *healthFacts) {
+				f.Host = &hostFacts{Status: health.HostWarn, Text: "the host stalled 40 s at 2:00 AM CST, 1 stall in 24 h"}
+			},
+				func(f *healthFacts) {
+					f.Host = &hostFacts{Status: health.HostFailed, Text: "the host stalled 40 s at 2:00 AM CST, 3 stalls in 24 h"}
+				}),
+			r5PassedFresh: set(func(*healthFacts) {}),
+		},
 		"release_manifest": {
 			r5None: set(func(f *healthFacts) { f.Probes.Release = nil }, func(f *healthFacts) { f.Probes.Release = &state.ReleaseFacts{} }),
 			r5FailedNewest: set(func(f *healthFacts) {
@@ -322,6 +332,7 @@ var r5NoFact = map[string]map[r5Kind]string{
 	"evaluator":          {r5FailedThenSkipped: oneStatus},
 	"fleet_data":         {r5FailedThenSkipped: noSkips, r5None: "the load is this request's own", r5SkippedFresh: "same", r5SkippedStale: "same", r5Stale: "same, and C10 names a stale view"},
 	"clock":              {r5FailedThenSkipped: noSkips, r5None: "too few reporting devices is not_applicable: TestR4ClockRowAtTheEnginesBoundary", r5SkippedFresh: "the engine judges this request's load", r5SkippedStale: "same", r5Stale: "same"},
+	"host":               {r5FailedThenSkipped: noSkips, r5SkippedFresh: "the detector's line is read in this request, not attempted", r5SkippedStale: "same", r5Stale: "same: the line is the 24 h window as of this request"},
 	"release_manifest":   {r5FailedThenSkipped: noSkips, r5SkippedFresh: "ReleaseFacts records checks, not attempts", r5SkippedStale: "same"},
 }
 
