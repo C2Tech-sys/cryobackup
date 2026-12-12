@@ -19,7 +19,8 @@
 $Wrapper = $env:CRYO_WRAPPER   # optional: the wrapper to check; default .\install-cryobackup.ps1
 if (-not $Wrapper) { $Wrapper = Join-Path $PSScriptRoot 'install-cryobackup.ps1' }
 
-function Say($m) { Write-Host "test-install-cryobackup: $m" }
+$script:said = @()
+function Say($m) { $script:said += "$m"; Write-Host "test-install-cryobackup: $m" }
 $script:failed = 0
 $script:count = 0
 function Check($ok, $what) {
@@ -34,11 +35,13 @@ if ($errors.Count -gt 0) { Say "$Wrapper does not parse: $($errors[0].Message)";
 $want = 'Remove-CryoDownloadDir', 'Get-CryoSourceKind', 'Test-CryoUrl', 'Get-CryoSha256FromText', 'Get-CryoSubjectValues',
         'Test-CryoSignature', 'Set-CryoTls', 'Test-CryoRedirectTarget', 'Save-CryoUrl', 'New-CryoRestrictedDir', 'Test-CryoDirTrust', 'New-CryoDownloadDir',
         'Resolve-CryoMsi', 'Invoke-Com', 'Get-CryoMsiVersion', 'Get-CryoMsiAction', 'Done', 'Say'
+$funcs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
 foreach ($name in $want) {
-    $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
-    if (-not $fn) { Say "$name is not defined in $Wrapper"; exit 2 }
-    if ($name -in 'Done', 'Say') { Set-Variable -Name "text_$name" -Value $fn.Extent.Text; continue }   # Done exits: run only in a child
-    . ([scriptblock]::Create($fn.Extent.Text))
+    if (-not ($funcs | Where-Object { $_.Name -eq $name })) { Say "$name is not defined in $Wrapper"; exit 2 }
+}
+foreach ($fn in $funcs) {
+    if ($fn.Name -in 'Done', 'Say') { Set-Variable -Name "text_$($fn.Name)" -Value $fn.Extent.Text; continue }   # Done exits: run only in a child
+    if ($fn.Name -like '*-Cryo*' -or $fn.Name -eq 'Invoke-Com') { . ([scriptblock]::Create($fn.Extent.Text)) }
 }
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ("cryo-test-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -351,6 +354,134 @@ try {
     Check ($good -and (Test-Path -LiteralPath $good)) 'New-CryoDownloadDir uses a trusted existing directory'
     $r = Resolve-CryoMsi "${prefix}good/cryobackup-agent.msi" '' '' '1' $users $me
     Check ($r.Error -match 'cannot use the download directory' -and $r.Error -match 'not trusted' -and -not $r.Dir) 'Resolve-CryoMsi: an untrusted existing directory is an Error (exit 2), nothing downloaded'
+
+    # ---- publisher parsing from DER: newline injection, multi-valued RDN, BMPString, malformed (re-verifier MEDIUM) ----
+    function Tlv($tag, [byte[]]$v) {
+        $l = $v.Length
+        if ($l -lt 128) { [byte[]]$h = @($tag, $l) } elseif ($l -lt 256) { [byte[]]$h = @($tag, 0x81, $l) } else { [byte[]]$h = @($tag, 0x82, [byte]($l -shr 8), [byte]($l -band 255)) }
+        ,([byte[]]($h + $v))
+    }
+    $oidCN = [byte[]]@(0x55, 4, 3); $oidO = [byte[]]@(0x55, 4, 10); $oidOU = [byte[]]@(0x55, 4, 11)
+    function Atv($oid, [byte[]]$val, $strTag) { ,(Tlv 0x30 ([byte[]]((Tlv 6 $oid) + (Tlv $strTag $val)))) }
+    function Utf8($t) { ,([Text.Encoding]::UTF8.GetBytes($t)) }
+    function Bmp($t) { ,((New-Object Text.UnicodeEncoding($true, $false)).GetBytes($t)) }
+    function Rdn($atvs) { $b = [byte[]]@(); foreach ($a in $atvs) { $b += $a }; ,(Tlv 0x31 $b) }
+    function NameBytes($rdns) { $b = [byte[]]@(); foreach ($r in $rdns) { $b += $r }; ,(Tlv 0x30 $b) }
+    # a real X500DistinguishedName where Windows accepts the bytes, else a stand-in with only RawData
+    function Dn($raw) {
+        try { New-Object Security.Cryptography.X509Certificates.X500DistinguishedName(,[byte[]]$raw) }
+        catch { New-Object psobject -Property @{ RawData = [byte[]]$raw } }
+    }
+    function FakeSig($raw) {
+        New-Object psobject -Property @{ Status = 'Valid'; SignerCertificate = (New-Object psobject -Property @{ SubjectName = (Dn $raw); Subject = 'unused' }) }
+    }
+    # a function that throws instead of refusing counts as "accepted" / "THREW": the case then fails
+    function Accepts($raw, $publisher) { try { $x = Test-CryoSignature (FakeSig $raw) $publisher ''; -not $x.Error } catch { $true } }
+    function Vals($raw, $attr) { try { (@(Get-CryoSubjectValues (Dn $raw) $attr)) -join '|' } catch { 'THREW' } }
+
+    $mal = Rdn @(Atv $oidCN (Utf8 'Mallory Ltd') 0x0C)
+    $nlCrLf = NameBytes @($mal, (Rdn @(Atv $oidO (Utf8 "Mallory`r`nCN=Example Corp") 0x0C)))
+    $nlLf   = NameBytes @($mal, (Rdn @(Atv $oidO (Utf8 "Mallory`nCN=Example Corp") 0x0C)))
+    Check (-not (Accepts $nlCrLf 'Example Corp')) 'DER: CRLF inside O cannot fake a CN: publisher "Example Corp" refused'
+    Check (-not (Accepts $nlLf 'Example Corp')) 'DER: bare LF inside O cannot fake a CN: publisher "Example Corp" refused'
+    Check ((Vals $nlCrLf 'CN') -eq 'Mallory Ltd' -and (Vals $nlCrLf 'O') -eq '') 'DER: the CRLF O value is dropped, the real CN stays'
+    Check (Accepts $nlCrLf 'Mallory Ltd') 'DER: the real CN still matches next to a bad O'
+    Check (-not (Accepts (NameBytes @((Rdn @(Atv $oidCN (Utf8 "Example Corp`0") 0x0C)))) 'Example Corp')) 'DER: a NUL in the CN never matches'
+    Check ((Vals (NameBytes @((Rdn @(Atv $oidCN (Utf8 "Example$([char]0x2028)Corp") 0x0C)))) 'CN') -eq '') 'DER: U+2028 in a CN is a control character: dropped'
+    Check ((Vals (NameBytes @((Rdn @(Atv $oidO (Utf8 "Tab`there") 0x0C)))) 'O') -eq '') 'DER: a TAB in an O is dropped'
+    $multi = NameBytes @((Rdn @((Atv $oidCN (Utf8 'Mallory Ltd') 0x0C), (Atv $oidO (Utf8 'Example Corp') 0x0C))))
+    Check ((Vals $multi 'CN') -eq 'Mallory Ltd' -and (Vals $multi 'O') -eq 'Example Corp') 'DER: a multi-valued RDN (CN+O in one SET) yields both attributes'
+    Check ((Accepts $multi 'Example Corp') -and (Accepts $multi 'Mallory Ltd')) 'DER: multi-valued RDN: each real attribute matches'
+    $ou = NameBytes @((Rdn @(Atv $oidOU (Utf8 'Example Corp') 0x0C)), $mal)
+    Check (-not (Accepts $ou 'Example Corp')) 'DER: an OU of "Example Corp" is not a CN or O'
+    $bmp = NameBytes @((Rdn @(Atv $oidCN (Bmp 'Example Corp') 0x1E)))
+    Check ((Vals $bmp 'CN') -eq 'Example Corp' -and (Accepts $bmp 'example corp')) 'DER: a BMPString CN decodes and matches case-insensitively'
+    $prt = NameBytes @((Rdn @(Atv $oidCN ([Text.Encoding]::ASCII.GetBytes('Example Corp')) 0x13)))
+    $ia5 = NameBytes @((Rdn @(Atv $oidO ([Text.Encoding]::ASCII.GetBytes('Example Corp')) 0x16)))
+    Check ((Accepts $prt 'Example Corp') -and (Accepts $ia5 'Example Corp')) 'DER: PrintableString and IA5String values decode'
+    $utf = NameBytes @((Rdn @(Atv $oidCN (Utf8 ("Caf" + [char]0xE9 + " Corp")) 0x0C)))
+    Check ((Vals $utf 'CN') -eq ("Caf" + [char]0xE9 + " Corp")) 'DER: UTF8String with a non-ASCII letter decodes'
+    Check (-not (Accepts (NameBytes @((Rdn @(Atv $oidCN (Utf8 'Example Corp ') 0x0C)))) 'Example Corp')) 'DER: a trailing space in the CN is not "Example Corp" (exact match)'
+    $long = NameBytes @((Rdn @(Atv $oidCN (Utf8 ('A' * 300)) 0x0C)))     # a 0x82 two-byte length
+    Check ((Vals $long 'CN') -eq ('A' * 300)) 'DER: a two-byte length is read'
+
+    # malformed DER: no values, so no publisher matches and the wrapper exits 2
+    $good = [byte[]](NameBytes @((Rdn @(Atv $oidCN (Utf8 'Example Corp') 0x0C))))
+    Check ((Vals $good 'CN') -eq 'Example Corp') 'DER: the well-formed baseline decodes'
+    $inner = [byte[]]$good[2..($good.Length - 1)]
+    $bad = [ordered]@{
+        'truncated by one byte'           = [byte[]]($good[0..($good.Length - 2)])
+        'trailing garbage after the Name' = [byte[]]($good + [byte[]]@(0))
+        'indefinite length'               = [byte[]](@(0x30, 0x80) + $inner + @(0, 0))
+        'three-byte length form'          = [byte[]](@(0x30, 0x83, 0, 0, $inner.Length) + $inner)
+        'non-minimal length'              = [byte[]](@(0x30, 0x81, $inner.Length) + $inner)
+        'high tag number'                 = [byte[]](@(0x1F) + $good[1..($good.Length - 1)])
+        'RDN is not a SET'                = [byte[]](Tlv 0x30 ([byte[]](Tlv 0x30 ([byte[]](Atv $oidCN (Utf8 'Example Corp') 0x0C)))))
+        'empty input'                     = [byte[]]@()
+        'length beyond the data'          = [byte[]]@(0x30, 0x20, 0x31, 0x02, 0x30, 0x00)
+        'odd-length BMPString'            = [byte[]](NameBytes @((Rdn @(Atv $oidCN ([byte[]]@(0, 69, 0)) 0x1E))))
+        'invalid UTF-8 in a UTF8String'   = [byte[]](NameBytes @((Rdn @(Atv $oidCN ([byte[]]@(0xC3, 0x28)) 0x0C))))
+        'non-ASCII in a PrintableString'  = [byte[]](NameBytes @((Rdn @(Atv $oidCN ([byte[]]@(0xC3, 0xA9)) 0x13))))
+        'NumericString CN (unsupported)'  = [byte[]](NameBytes @((Rdn @(Atv $oidCN ([Text.Encoding]::ASCII.GetBytes('Example Corp')) 0x12))))
+    }
+    foreach ($k in $bad.Keys) {
+        $raw = [byte[]]$bad[$k]
+        Check ((Vals $raw 'CN') -eq '' -and (Vals $raw 'O') -eq '' -and -not (Accepts $raw 'Example Corp')) "DER malformed ($k): no values, publisher refused"
+    }
+    # one malformed attribute poisons the whole name (fail closed), even next to a good CN
+    $poison = NameBytes @((Rdn @(Atv $oidCN (Utf8 'Example Corp') 0x0C)), (Rdn @(Atv $oidO ([byte[]]@(0xC3, 0x28)) 0x0C)))
+    Check (-not (Accepts $poison 'Example Corp')) 'DER: a CN next to an undecodable O is refused (fail closed)'
+    # the string form goes through Windows parsing, then the same DER walk
+    Check ((@(Get-CryoSubjectValues 'CN=Mallory Ltd, O="Mallory, CN=Example Corp, Ltd", C=US' 'CN')) -join '|' -eq 'Mallory Ltd') 'DER: the quoted-comma subject, string form: one CN'
+    # a real certificate object with a CRLF in O (CertificateRequest needs .NET 4.7.2+)
+    if ('System.Security.Cryptography.X509Certificates.CertificateRequest' -as [type]) {
+        $rsa = [Security.Cryptography.RSA]::Create(1024)
+        $dnR = New-Object Security.Cryptography.X509Certificates.X500DistinguishedName(,[byte[]]$nlCrLf)
+        $req = New-Object Security.Cryptography.X509Certificates.CertificateRequest($dnR, $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $cert = $req.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
+        $rs = New-Object psobject -Property @{ Status = 'Valid'; SignerCertificate = $cert }
+        Check ((Test-CryoSignature $rs 'Example Corp' '').Error -match 'not the required publisher') 'DER: a real X509Certificate2 with a CRLF in O: "Example Corp" refused'
+        Check (-not (Test-CryoSignature $rs 'Mallory Ltd' '').Error) 'DER: the same real certificate: its real CN matches'
+        $cert.Dispose(); $rsa.Dispose()
+    } else { Say 'skip: CertificateRequest is not available here' }
+
+    # ---- a folder that appears between Test-Path and CreateDirectory (re-verifier LOW) ----
+    $origNew = ${function:New-CryoRestrictedDir}
+    $script:raceFor = $null; $script:raceAcl = $false
+    function New-CryoRestrictedDir($path, $extraSid) {
+        if ($script:raceFor -and $path -eq $script:raceFor) {                        # a non-admin wins the race
+            New-Item -ItemType Directory -Path $path | Out-Null
+            if ($script:raceAcl) { & icacls.exe $path /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null }
+        }
+        & $origNew $path $extraSid
+    }
+    $script:raceFor = Join-Path $root 'race1'                      # the state directory itself
+    $threw = $null
+    try { [void](New-CryoDownloadDir (Join-Path $root 'race1\download') $null) } catch { $threw = $_.Exception.Message }
+    Check ($threw -match 'not trusted') "race: a state directory created by someone else in the gap is refused ($threw)"
+    Check (-not (Test-Path -LiteralPath (Join-Path $root 'race1\download'))) 'race: nothing was created below the untrusted directory'
+    $rb2 = Join-Path $root 'race2'
+    & $origNew $rb2 $me                                            # a trusted state directory (the test SID is blessed)
+    $script:raceFor = Join-Path $rb2 'download'                    # the download directory is pre-created, Users may write
+    $script:raceAcl = $true
+    $threw = $null
+    try { [void](New-CryoDownloadDir (Join-Path $rb2 'download') $me) } catch { $threw = $_.Exception.Message }
+    Check ($threw -match 'not trusted' -and $threw -match 'S-1-5-32-545') "race: a download directory created by someone else in the gap is refused ($threw)"
+    $script:raceFor = $null; $script:raceAcl = $false
+    Set-Item -Path function:New-CryoRestrictedDir -Value $origNew   # the real function again
+
+    # ---- a failed delete says where the MSI was left; no exit-code change (re-verifier INFO) ----
+    $ld = Join-Path $base 'locked'
+    New-Item -ItemType Directory -Path $ld -Force | Out-Null
+    $lf = Join-Path $ld 'cryobackup-agent.msi'
+    $hold = [IO.File]::Open($lf, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    $script:said = @()
+    try { Remove-CryoDownloadDir $ld } finally { $hold.Dispose() }
+    Check ((Test-Path -LiteralPath $lf) -and ($script:said -join ' ') -match 'warning: the downloaded MSI could not be deleted and was left in' -and ($script:said -join ' ').Contains($ld)) 'a delete that fails prints a warning naming the directory that was left'
+    $script:said = @()
+    Remove-CryoDownloadDir $ld
+    Check (-not (Test-Path -LiteralPath $ld) -and -not (($script:said -join ' ') -match 'warning')) 'a delete that succeeds prints no warning'
+    New-Item -ItemType Directory -Path $base -Force | Out-Null
 
     # ---- restricted ACL (the production DACL, no extra SID) -----------------------
     $acl = Join-Path $root 'acltest'

@@ -34,7 +34,13 @@
 #     An existing %ProgramData%\CryoBackup or download directory is used only if it
 #     is owned by SYSTEM or Administrators, is not a link and grants write access
 #     to nobody else (the agent's own state-directory rule); otherwise exit 2. The
-#     script never re-ACLs a directory the agent owns.
+#     script never re-ACLs a directory the agent owns. A folder a non-admin
+#     pre-created there is refused the same way (exit 2, loudly) rather than
+#     downloaded into: remove it, or fix its owner and ACL, as an administrator.
+#     The directory is checked again after it is created or found, and so is the
+#     fresh per-run directory. If the delete at exit fails (an antivirus scanner
+#     holding the file), a warning names the directory that was left; the exit
+#     code does not change.
 #   - Hash. MsiSha256, when set, is the expected SHA-256 of the MSI (for a path
 #     or a URL). When it is empty and MsiPath is a URL, the script fetches the
 #     sidecar <url>.sha256 (first whitespace-separated token: 64 hex digits, so
@@ -47,7 +53,10 @@
 #     Valid, else exit 2; only InsecureLab '1' accepts an unsigned or untrusted
 #     lab build, and the output says so. MsiPublisher, when set, is the signer
 #     certificate's subject CN or O that must match exactly (case-insensitive),
-#     else exit 2; with MsiPublisher set an MSI without a signer certificate is
+#     else exit 2. The name is read from the certificate's DER encoding, not from
+#     a text rendering: only values of the CN and O attributes count, a value with
+#     a control character (CR, LF, NUL ...) never matches, and a name that is not
+#     plain DER matches nothing; with MsiPublisher set an MSI without a signer certificate is
 #     refused even in a lab. Set it: a signature from any trusted CA is Valid.
 #     (Checking the signature may need the machine to reach the certificate
 #     revocation servers.)
@@ -93,7 +102,14 @@ function Say($m) { Write-Output "cryobackup: $m" }
 $DownloadDir = $null
 function Remove-CryoDownloadDir($dir) {
     if (-not $dir) { return }
-    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable rmErr
+    if (Test-Path -LiteralPath $dir) {
+        # no exit-code change: say where the MSI was left (our own path, under ProgramData)
+        $why = ''
+        if ($rmErr) { $why = " ($(@($rmErr)[0].Exception.Message))" }
+        Say "warning: the downloaded MSI could not be deleted and was left in $dir$why; delete that directory as an administrator"
+        return
+    }
     # the "download" parent too when it is now empty (never the state directory)
     $parent = Split-Path -Parent $dir
     if ($parent -and (Test-Path -LiteralPath $parent) -and -not (Get-ChildItem -LiteralPath $parent -Force -ErrorAction SilentlyContinue)) {
@@ -146,21 +162,95 @@ function Get-CryoSha256FromText($text) {
     return $null
 }
 
-# Values of one attribute (CN, O) of an X.500 subject. $dn is an
-# X500DistinguishedName (a certificate's SubjectName) or its string form. The
-# name is decoded by Windows, one RDN per line and without quoting, and only the
-# attribute name before the first "=" of each line counts: a comma or an
-# "CN=..." inside another attribute's value (O="Evil, CN=Example Corp, Ltd") is
-# that value's text, never a CN.
+# One DER header at $pos inside $b[0..$end): @{ Tag; Start; Len; Next }. Throws on
+# anything but plain DER: a high tag number, an indefinite or non-minimal length,
+# a length of more than two bytes (a name is never 64 KB), or a value that runs
+# past $end.
+function Read-CryoDerHeader($b, $pos, $end) {
+    if ($pos + 2 -gt $end) { throw 'DER: truncated header' }
+    $tag = [int]$b[$pos]
+    if (($tag -band 0x1F) -eq 0x1F) { throw 'DER: high tag number' }
+    $len = [int]$b[$pos + 1]
+    $p = $pos + 2
+    if ($len -ge 0x80) {
+        $n = $len -band 0x7F
+        if ($n -eq 0 -or $n -gt 2) { throw 'DER: unsupported length form' }
+        if ($p + $n -gt $end) { throw 'DER: truncated length' }
+        $len = 0
+        for ($i = 0; $i -lt $n; $i++) { $len = ($len -shl 8) -bor [int]$b[$p + $i] }
+        $p += $n
+        if ($len -lt 0x80 -or ($n -eq 2 -and $len -lt 0x100)) { throw 'DER: non-minimal length' }
+    }
+    if ($p + $len -gt $end) { throw 'DER: value runs past its container' }
+    return @{ Tag = $tag; Start = $p; Len = $len; Next = $p + $len }
+}
+
+# The text of a DER string value, by its tag; strict, so bytes that do not belong
+# to the type throw. Any other tag throws too.
+function ConvertFrom-CryoDerString($b, $h) {
+    $v = New-Object byte[] $h.Len
+    [Array]::Copy($b, $h.Start, $v, 0, $h.Len)
+    $thr = New-Object Text.EncoderExceptionFallback
+    $dec = New-Object Text.DecoderExceptionFallback
+    switch ($h.Tag) {
+        0x0C { return (New-Object Text.UTF8Encoding($false, $true)).GetString($v) }                  # UTF8String
+        0x13 { return [Text.Encoding]::GetEncoding('us-ascii', $thr, $dec).GetString($v) }            # PrintableString
+        0x16 { return [Text.Encoding]::GetEncoding('us-ascii', $thr, $dec).GetString($v) }            # IA5String
+        0x14 { return [Text.Encoding]::GetEncoding(28591, $thr, $dec).GetString($v) }                 # T61String, as Latin-1
+        0x1E {                                                                                        # BMPString
+            if ($v.Length % 2 -ne 0) { throw 'DER: odd BMPString length' }
+            return (New-Object Text.UnicodeEncoding($true, $false, $true)).GetString($v)
+        }
+    }
+    throw "DER: unsupported string type $($h.Tag)"
+}
+
+# Values of one attribute ('CN' or 'O') of an X.500 subject, from the DER of the
+# name itself (RawData of an X500DistinguishedName, or of a string that Windows
+# parses into one), never from a text rendering of it. The name is walked as
+# SEQUENCE OF RDN (SET OF SEQUENCE { OID, string }); only a value whose OID is
+# 2.5.4.3 (CN) or 2.5.4.10 (O) is returned, decoded by its string tag. Fails
+# closed: a name that is not plain DER, or has a CN or O of an unsupported string
+# type, yields no values at all; a single value containing a control character
+# (CR, LF, NUL, U+2028 ...) is left out. The caller compares what is returned.
 function Get-CryoSubjectValues($dn, $attr) {
-    if ($dn -is [string]) { $dn = New-Object Security.Cryptography.X509Certificates.X500DistinguishedName($dn) }
-    $flags = [Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines -bor
-             [Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::DoNotUseQuotes -bor
-             [Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::DoNotUsePlusSign
+    if ($attr -ne 'CN' -and $attr -ne 'O') { return @() }
     $vals = @()
-    foreach ($line in ($dn.Decode($flags) -split '\r?\n')) {
-        $i = $line.IndexOf('=')
-        if ($i -gt 0 -and $line.Substring(0, $i).Trim() -ieq $attr) { $vals += $line.Substring($i + 1).Trim() }
+    try {
+        if ($dn -is [string]) { $dn = New-Object Security.Cryptography.X509Certificates.X500DistinguishedName($dn) }
+        $b = [byte[]]$dn.RawData
+        $top = Read-CryoDerHeader $b 0 $b.Length
+        if ($top.Tag -ne 0x30 -or $top.Next -ne $b.Length) { throw 'DER: not a Name' }
+        $p = $top.Start
+        while ($p -lt $top.Next) {
+            $rdn = Read-CryoDerHeader $b $p $top.Next
+            if ($rdn.Tag -ne 0x31 -or $rdn.Len -eq 0) { throw 'DER: not an RDN' }
+            $q = $rdn.Start
+            while ($q -lt $rdn.Next) {
+                $atv = Read-CryoDerHeader $b $q $rdn.Next
+                if ($atv.Tag -ne 0x30) { throw 'DER: not an AttributeTypeAndValue' }
+                $oid = Read-CryoDerHeader $b $atv.Start $atv.Next
+                if ($oid.Tag -ne 0x06) { throw 'DER: no attribute type' }
+                $val = Read-CryoDerHeader $b $oid.Next $atv.Next
+                if ($val.Next -ne $atv.Next) { throw 'DER: trailing bytes in an attribute' }
+                # Every CN and O value is decoded, whichever one is asked for, so that
+                # an undecodable one anywhere in the name fails the whole name.
+                $kind = $null
+                if ($oid.Len -eq 3 -and $b[$oid.Start] -eq 0x55 -and $b[$oid.Start + 1] -eq 0x04) {
+                    if ($b[$oid.Start + 2] -eq 0x03) { $kind = 'CN' } elseif ($b[$oid.Start + 2] -eq 0x0A) { $kind = 'O' }
+                }
+                if ($kind) {
+                    $text = ConvertFrom-CryoDerString $b $val
+                    $clean = $true
+                    foreach ($ch in $text.ToCharArray()) { if ([char]::IsControl($ch) -or [int]$ch -eq 0x2028 -or [int]$ch -eq 0x2029) { $clean = $false } }
+                    if ($clean -and $kind -eq $attr) { $vals += $text }
+                }
+                $q = $atv.Next
+            }
+            $p = $rdn.Next
+        }
+    } catch {
+        return @()
     }
     return $vals
 }
@@ -339,21 +429,32 @@ function Test-CryoDirTrust($path, $extraSid) {
 # the state directory, when this runs before the first install, is already
 # SYSTEM + Administrators only when the MSI finds it.
 function New-CryoDownloadDir($base, $extraSid) {
-    # An existing state directory or download directory is used only when it is
-    # trusted; it is never silently re-ACLed (the agent owns it).
-    foreach ($existing in @($base, (Split-Path -Parent $base))) {
-        if ($existing -and (Test-Path -LiteralPath $existing)) {
-            $e = Test-CryoDirTrust $existing $extraSid
-            if ($e) { throw "the existing directory is not trusted: $e. Fix its owner and ACL (SYSTEM and Administrators only) or remove it, then run this again" }
-        }
-    }
-    $missing = @()
+    $parent = Split-Path -Parent $base
+    $levels = @()                    # missing directories, top-down
     $d = $base
-    while ($d -and -not (Test-Path -LiteralPath $d)) { $missing = @($d) + $missing; $d = Split-Path -Parent $d }
-    foreach ($m in $missing) { New-CryoRestrictedDir $m $extraSid }
+    while ($d -and -not (Test-Path -LiteralPath $d)) { $levels = @($d) + $levels; $d = Split-Path -Parent $d }
+    # The state directory and the download directory are used only when trusted,
+    # and never silently re-ACLed (the agent owns them). Each is checked after it
+    # is found or created: CreateDirectory succeeds without changing anything when
+    # someone created the folder between the Test-Path above and this call, so a
+    # non-admin who pre-creates it gets exit 2 here, not a download into it.
+    foreach ($c in @($parent, $base)) {
+        if ($c -and ($levels -notcontains $c)) { Assert-CryoDirTrusted $c $extraSid }
+    }
+    foreach ($m in $levels) {
+        New-CryoRestrictedDir $m $extraSid
+        if ($m -eq $parent -or $m -eq $base) { Assert-CryoDirTrusted $m $extraSid }
+    }
     $dir = Join-Path $base ([Guid]::NewGuid().ToString('N'))
+    if (Test-Path -LiteralPath $dir) { throw "the download directory $dir already exists" }
     New-CryoRestrictedDir $dir $extraSid
+    Assert-CryoDirTrusted $dir $extraSid
     return $dir
+}
+
+function Assert-CryoDirTrusted($path, $extraSid) {
+    $e = Test-CryoDirTrust $path $extraSid
+    if ($e) { throw "the directory is not trusted: $e. Remove it, or fix its owner and ACL (SYSTEM and Administrators only), as an administrator, then run this again" }
 }
 
 # Resolve MsiPath to a verified local file. Returns an object: Error (text or
