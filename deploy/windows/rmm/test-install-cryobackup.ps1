@@ -483,6 +483,81 @@ try {
     Check (-not (Test-Path -LiteralPath $ld) -and -not (($script:said -join ' ') -match 'warning')) 'a delete that succeeds prints no warning'
     New-Item -ItemType Directory -Path $base -Force | Out-Null
 
+    # ---- exact publisher comparison: ordinal, no invisible characters (round 4 MEDIUM / LOW) ----
+    function CnName($t) { NameBytes @((Rdn @(Atv $oidCN (Utf8 $t) 0x0C))) }
+    $ss = "Stra" + [char]0xDF + "e GmbH"
+    Check (-not (Accepts (CnName $ss) 'Strasse GmbH')) 'ordinal: CN "Stra<sharp s>e GmbH" does not match "Strasse GmbH"'
+    Check (Accepts (CnName $ss) $ss) 'ordinal: the same CN matches itself'
+    Check (Accepts (CnName 'Example Corp') 'EXAMPLE CORP') 'ordinal ignore-case: still case-insensitive'
+    foreach ($inv in @(@('soft hyphen', [char]0x00AD), @('RLO', [char]0x202E), @('ZWJ', [char]0x200D), @('BOM', [char]0xFEFF), @('ZWSP', [char]0x200B), @('LRM', [char]0x200E))) {
+        $mid = CnName ("Exam" + $inv[1] + "ple Corp"); $lead = CnName ([string]$inv[1] + "Example Corp")
+        Check (-not (Accepts $mid 'Example Corp') -and -not (Accepts $lead 'Example Corp')) "invisible $($inv[0]) in a CN never matches the visible name"
+        Check ((Vals $mid 'CN') -eq '' -and -not (Accepts $mid ("Exam" + $inv[1] + "ple Corp"))) "invisible $($inv[0]): the value is dropped, even a publisher with the same character does not match"
+    }
+    Check ((Vals (NameBytes @((Rdn @(Atv $oidO (Utf8 "Example$([char]0x2029)Corp") 0x0C)))) 'O') -eq '') 'a paragraph separator (Zp) in an O is dropped'
+    Check ((Vals (CnName ("Example" + [char]0xFFFD + "Corp")) 'CN') -eq '') 'U+FFFD in a CN is dropped'
+    Check ((Vals (CnName ("Smile " + [char]::ConvertFromUtf32(0x1F600))) 'CN') -ne '') 'a valid surrogate pair (astral character) is kept'
+    if (-not (Get-Command Test-CryoPlainText -ErrorAction SilentlyContinue)) { Check $false 'Test-CryoPlainText exists' }
+    else {
+        Check (-not (Test-CryoPlainText ("a" + [char]0xD800))) 'plain text: a lone high surrogate is refused'
+        Check (-not (Test-CryoPlainText ([char]0xDC00 + "a"))) 'plain text: a lone low surrogate is refused'
+        Check ((Test-CryoPlainText 'Example Corp, Inc. (Test) ' + [char]0xE9) -and (Test-CryoPlainText '')) 'plain text: ordinary text and the empty string are fine'
+    }
+
+    # ---- ownership and DACL of what the wrapper creates (round 4 item 3) ----
+    $gocfg = Join-Path $PSScriptRoot '..\..\..\internal\agent\config\config.go'
+    if (-not (Get-Command Get-CryoDirSddl -ErrorAction SilentlyContinue)) { Check $false 'Get-CryoDirSddl exists' }
+    else {
+        function AgentAccepts($sddl) {      # a port of config.CheckStateSDDL: owner SY or BA, protected DACL, exactly the two full-control ACEs
+            if ($sddl -notmatch '^O:([^GD]+?)(G:[^D]*?)?D:(.*)$') { return 'unparsable' }
+            if ($Matches[1] -notin 'SY', 'BA') { return "owner $($Matches[1])" }
+            $dacl = $Matches[3]; $i = $dacl.IndexOf('(')
+            if ($i -lt 0) { return 'empty DACL' }
+            if (-not $dacl.Substring(0, $i).Contains('P')) { return 'not protected' }
+            $aces = $dacl.Substring($i)
+            if ($aces -ne '(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' -and $aces -ne '(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)') { return "DACL $aces" }
+            return $null
+        }
+        $prod = Get-CryoDirSddl $null $null
+        Check ($prod -eq 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') "the wrapper's descriptor is O:BA + the protected SY/BA DACL ($prod)"
+        Check ($null -eq (AgentAccepts $prod)) "the agent's rule (ported) accepts the wrapper's descriptor as is"
+        Check ($null -eq (AgentAccepts 'O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') -and (AgentAccepts 'O:S-1-5-21-1-2-3-1001D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') -match 'owner') 'the ported rule accepts the agent SDDL and refuses a user owner (so it can fail)'
+        if (Test-Path -LiteralPath $gocfg) {
+            $go = [IO.File]::ReadAllText($gocfg)
+            if ($go -match 'SDDLStateDir\s*=\s*"([^"]+)"') {
+                $goDacl = $Matches[1].Substring($Matches[1].IndexOf('D:'))
+                Check ($prod.Substring($prod.IndexOf('D:')) -eq $goDacl) "the wrapper's DACL equals the agent's SDDLStateDir DACL read from config.go ($goDacl)"
+                Check ($null -eq (AgentAccepts $Matches[1])) 'the ported rule accepts config.go SDDLStateDir (sanity)'
+            } else { Check $false 'SDDLStateDir found in config.go' }
+        } else { Say 'skip: internal/agent/config/config.go not found next to the wrapper' }
+        Check ((AgentAccepts (Get-CryoDirSddl $me $null)) -match 'owner|DACL') 'the tests-only extra ACE would be refused by the agent (it is never used by the wrapper)'
+        # what Windows stores for a directory created with this descriptor (owner = the test user: the only owner an unelevated user may assign)
+        $rt = Join-Path $root 'sddl-roundtrip'
+        $secRt = New-Object Security.AccessControl.DirectorySecurity
+        $secRt.SetSecurityDescriptorSddlForm((Get-CryoDirSddl $null $me))
+        [void][IO.Directory]::CreateDirectory($rt, $secRt)
+        $stored = (Get-Acl -LiteralPath $rt).Sddl
+        $storedDacl = $stored.Substring($stored.IndexOf('D:'))
+        Check ($storedDacl -eq 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') "Windows stores exactly the agent's DACL ($storedDacl)"
+        Check ((AgentAccepts ("O:BA" + $storedDacl)) -eq $null -and (AgentAccepts $stored) -match 'owner') 'stored DACL passes the agent rule; the user owner is the only difference'
+        # the owner in the descriptor is honoured at creation (not the process default)
+        $own = Join-Path $root 'own-honoured'
+        New-CryoRestrictedDir $own $null $me
+        Check ((Get-Acl -LiteralPath $own).GetOwner([Security.Principal.SecurityIdentifier]).Value -eq $me) 'New-CryoRestrictedDir applies the descriptor owner at creation'
+        # the real thing: the wrapper creates its state root with owner BA
+        $elev = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        $own2 = Join-Path $root 'own2\download'
+        $threw = $null; $dir2 = $null
+        try { $dir2 = New-CryoDownloadDir $own2 $null } catch { $threw = $_.Exception.Message }
+        if ($elev) {
+            $ow = (Get-Acl -LiteralPath (Split-Path -Parent $own2)).GetOwner([Security.Principal.SecurityIdentifier]).Value
+            Check ($dir2 -and $ow -eq 'S-1-5-32-544') "elevated: the state root is owned by BUILTIN\Administrators ($ow) and the re-check passes"
+        } else {
+            Check ($threw -match 'not trusted' -and $threw -match 'owned by') "unelevated: Windows will not assign BA as owner, so the wrapper refuses loudly instead of leaving a user-owned root ($threw)"
+            Say 'NOT RUN (needs an elevated token): creating the state root with owner BUILTIN\Administrators and reading it back; the SetOwner fallback; the owner policy "object creator"'
+        }
+    }
+
     # ---- restricted ACL (the production DACL, no extra SID) -----------------------
     $acl = Join-Path $root 'acltest'
     New-CryoRestrictedDir $acl $null
@@ -519,6 +594,7 @@ finally {
     try { (New-Object Net.WebClient).DownloadString("${prefix}__stop") | Out-Null } catch { }
     Start-Sleep -Milliseconds 300
     $srv.Dispose()
+    & icacls.exe $root /grant "*${me}:(OI)(CI)F" /T /C /Q 2>&1 | Out-Null     # restricted test directories shut their owner out
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
 

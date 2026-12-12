@@ -34,7 +34,12 @@
 #     An existing %ProgramData%\CryoBackup or download directory is used only if it
 #     is owned by SYSTEM or Administrators, is not a link and grants write access
 #     to nobody else (the agent's own state-directory rule); otherwise exit 2. The
-#     script never re-ACLs a directory the agent owns. A folder a non-admin
+#     script never re-ACLs a directory the agent owns. What it creates is owned
+#     by BUILTIN\Administrators (set explicitly: an administrator's new objects can
+#     otherwise be owned by that user's own SID, which the agent refuses) and has
+#     exactly the DACL of the agent's state-directory rule (protected, SYSTEM and
+#     Administrators full control, nothing else), so a state root created here
+#     before the first install is accepted by the MSI and the agent. A folder a non-admin
 #     pre-created there is refused the same way (exit 2, loudly) rather than
 #     downloaded into: remove it, or fix its owner and ACL, as an administrator.
 #     The directory is checked again after it is created or found, and so is the
@@ -55,8 +60,11 @@
 #     certificate's subject CN or O that must match exactly (case-insensitive),
 #     else exit 2. The name is read from the certificate's DER encoding, not from
 #     a text rendering: only values of the CN and O attributes count, a value with
-#     a control character (CR, LF, NUL ...) never matches, and a name that is not
-#     plain DER matches nothing; with MsiPublisher set an MSI without a signer certificate is
+#     a control, format (soft hyphen, zero-width joiner, right-to-left override,
+#     BOM ...), line or paragraph separator character, an unpaired surrogate or
+#     U+FFFD never matches, and a name that is not plain DER matches nothing. The
+#     comparison is ordinal and case-insensitive (no culture rules: "Strasse" is
+#     not the sharp-s spelling); with MsiPublisher set an MSI without a signer certificate is
 #     refused even in a lab. Set it: a signature from any trusted CA is Valid.
 #     (Checking the signature may need the machine to reach the certificate
 #     revocation servers.)
@@ -205,14 +213,35 @@ function ConvertFrom-CryoDerString($b, $h) {
     throw "DER: unsupported string type $($h.Tag)"
 }
 
+# $true when $text has none of: Cc, Cf, Zl, Zp, an unpaired surrogate, U+FFFD.
+function Test-CryoPlainText($text) {
+    $i = 0
+    while ($i -lt $text.Length) {
+        $c = $text[$i]
+        if ([char]::IsHighSurrogate($c)) {
+            if ($i + 1 -ge $text.Length -or -not [char]::IsLowSurrogate($text[$i + 1])) { return $false }
+            $i += 2; continue
+        }
+        if ([char]::IsLowSurrogate($c) -or [int]$c -eq 0xFFFD) { return $false }
+        $cat = [Globalization.CharUnicodeInfo]::GetUnicodeCategory($c)
+        if ($cat -in 'Control', 'Format', 'LineSeparator', 'ParagraphSeparator') { return $false }
+        $i++
+    }
+    return $true
+}
+
 # Values of one attribute ('CN' or 'O') of an X.500 subject, from the DER of the
 # name itself (RawData of an X500DistinguishedName, or of a string that Windows
 # parses into one), never from a text rendering of it. The name is walked as
 # SEQUENCE OF RDN (SET OF SEQUENCE { OID, string }); only a value whose OID is
 # 2.5.4.3 (CN) or 2.5.4.10 (O) is returned, decoded by its string tag. Fails
 # closed: a name that is not plain DER, or has a CN or O of an unsupported string
-# type, yields no values at all; a single value containing a control character
-# (CR, LF, NUL, U+2028 ...) is left out. The caller compares what is returned.
+# type, yields no values at all. A single value is left out when it contains a
+# control character (Unicode Cc: CR, LF, NUL, TAB ...), a format character (Cf:
+# soft hyphen, zero-width joiner, right-to-left override, BOM ...), a line or
+# paragraph separator (Zl, Zp), an unpaired surrogate or U+FFFD. Other
+# characters are returned as they are and the caller compares them exactly
+# (ordinal, case-insensitive; see Test-CryoSignature).
 function Get-CryoSubjectValues($dn, $attr) {
     if ($attr -ne 'CN' -and $attr -ne 'O') { return @() }
     $vals = @()
@@ -241,9 +270,7 @@ function Get-CryoSubjectValues($dn, $attr) {
                 }
                 if ($kind) {
                     $text = ConvertFrom-CryoDerString $b $val
-                    $clean = $true
-                    foreach ($ch in $text.ToCharArray()) { if ([char]::IsControl($ch) -or [int]$ch -eq 0x2028 -or [int]$ch -eq 0x2029) { $clean = $false } }
-                    if ($clean -and $kind -eq $attr) { $vals += $text }
+                    if ((Test-CryoPlainText $text) -and $kind -eq $attr) { $vals += $text }
                 }
                 $q = $atv.Next
             }
@@ -280,7 +307,7 @@ function Test-CryoSignature($sig, $publisher, $lab) {
         }
         $names = @(Get-CryoSubjectValues $dn 'CN') + @(Get-CryoSubjectValues $dn 'O')
         $hit = $false
-        foreach ($n in $names) { if ($n -ieq $want) { $hit = $true } }
+        foreach ($n in $names) { if ([string]::Equals($n, $want, [StringComparison]::OrdinalIgnoreCase)) { $hit = $true } }   # ordinal: -ieq is culture-aware (ss = U+00DF, soft hyphens ignored)
         if (-not $hit) {
             $r.Error = "the MSI is signed by '$cn', which is not the required publisher (MsiPublisher / CRYO_MSI_PUBLISHER): refusing it"
             return $r
@@ -383,16 +410,44 @@ function Save-CryoUrl($url, $dest, $lab, $maxBytes) {
     return $null
 }
 
-# Create $path (which must not exist) with a protected DACL: SYSTEM and
-# Administrators full control, no inheritance from the parent (the same DACL the
-# agent's state directory has). $extraSid is for the tests only: an extra SID
-# that is also granted access so that an unelevated test can use the directory.
-function New-CryoRestrictedDir($path, $extraSid) {
-    $sddl = 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+# The descriptor of every directory this script creates, as SDDL: owner
+# BUILTIN\Administrators, a protected DACL with SYSTEM and Administrators full
+# control, inherited by children. The DACL is exactly the one the agent's own
+# state-directory rule accepts (internal/agent/config SDDLStateDir and
+# CheckStateSDDL: owner SYSTEM or BA, protected, those two ACEs and nothing
+# else), so a state root created here before the first install is accepted by
+# the MSI and the agent, which then set SYSTEM as owner. The owner is explicit
+# because an administrator's new objects can be owned by that user's own SID
+# (the "default owner" policy), which the agent refuses. $extraSid and
+# $ownerSid are for the tests only (an extra ACE; another owner).
+function Get-CryoDirSddl($extraSid, $ownerSid) {
+    $owner = 'BA'
+    if ($ownerSid) { $owner = $ownerSid } elseif ($extraSid) { $owner = $extraSid }
+    $sddl = 'O:' + $owner + 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
     if ($extraSid) { $sddl += '(A;OICI;FA;;;' + $extraSid + ')' }
+    return $sddl
+}
+
+# Create $path (which must not exist) with that descriptor. Windows applies the
+# owner only when the caller may assign it (an elevated administrator may assign
+# BUILTIN\Administrators; otherwise: "This security ID may not be assigned as
+# the owner"). In that case the directory is created with the DACL alone and the
+# owner is set afterwards, best effort; Test-CryoDirTrust then judges the
+# result, so an owner that could not be set is a loud refusal, never a silent
+# one.
+function New-CryoRestrictedDir($path, $extraSid, $ownerSid) {
     $sec = New-Object Security.AccessControl.DirectorySecurity
-    $sec.SetSecurityDescriptorSddlForm($sddl)
-    [void][IO.Directory]::CreateDirectory($path, $sec)
+    $sec.SetSecurityDescriptorSddlForm((Get-CryoDirSddl $extraSid $ownerSid))
+    try { [void][IO.Directory]::CreateDirectory($path, $sec) }
+    catch {
+        $full = Get-CryoDirSddl $extraSid $ownerSid
+        $sec2 = New-Object Security.AccessControl.DirectorySecurity
+        $sec2.SetSecurityDescriptorSddlForm($full.Substring($full.IndexOf('D:')))
+        [void][IO.Directory]::CreateDirectory($path, $sec2)
+        $o = New-Object Security.AccessControl.DirectorySecurity
+        $o.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')))
+        try { [IO.Directory]::SetAccessControl($path, $o) } catch { }
+    }
 }
 
 # $null when the existing directory $path may hold the download, else why not.
