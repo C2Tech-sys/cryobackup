@@ -230,7 +230,7 @@ try {
     $env:CRYO_MSI_LOG = Join-Path $Logs '06-wrapper-enroll.log'
     $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $Wrapper 2>&1
     $code = $LASTEXITCODE
-    $env:CRYO_ENROLL_TOKEN = $null; $env:CRYO_SERVER = $null; $env:CRYO_INSECURE_LAB = $null
+    $env:CRYO_ENROLL_TOKEN = $null; $env:CRYO_SERVER = $null   # CRYO_INSECURE_LAB stays set for the re-run below: the CI MSI is unsigned
     $out | ForEach-Object { Say "wrapper: $_" }
     Set-Content -LiteralPath (Join-Path $Logs '06-wrapper.out') -Value $out
     Check ($code -eq 0) "RMM wrapper installs and enrolls (exit $code)"
@@ -245,7 +245,7 @@ try {
     $code = $LASTEXITCODE
     $out | ForEach-Object { Say "wrapper: $_" }
     Check ($code -eq 0 -and ($out -join ' ') -match 'nothing to do') "RMM wrapper is idempotent (exit $code)"
-    $env:CRYO_MSI_PATH = $null; $env:CRYO_MSI_LOG = $null
+    $env:CRYO_MSI_PATH = $null; $env:CRYO_MSI_LOG = $null; $env:CRYO_INSECURE_LAB = $null
 
     # ---- 7: upgrade in place: service restarted, identity and state kept -----------
     $r = Invoke-Msi '07-upgrade' "/i `"$Msi2`""

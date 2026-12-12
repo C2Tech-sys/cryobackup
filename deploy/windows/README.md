@@ -12,9 +12,10 @@ The agent ships as one MSI, `cryobackup-agent.msi` (ADR 0006), built with WiX To
 | `restic.pin` | The restic version and its two SHA-256 values. This is the only place they are written. |
 | `fetch-restic.ps1` | Downloads the pinned restic and checks it. |
 | `eventlog/messages.mc`, `eventlog/build-messages.ps1` | The Event Log message table compiled into `cryo-agent.exe` (see **Event Log**). |
-| `rmm/install-cryobackup.ps1` | The RMM wrapper: install, upgrade or enroll, idempotent. |
+| `rmm/install-cryobackup.ps1` | The RMM wrapper: install, upgrade or enroll, idempotent; takes the MSI from a path or an https URL. |
 | `ci/smoke.ps1`, `ci/fakeconsole/` | The CI test that installs for real: install, upgrade, downgrade, uninstall, rollback. |
 | `ci/wrapper-version.ps1` | Unit check of the wrapper's version rule (smoke.ps1 runs it). |
+| `rmm/test-install-cryobackup.ps1` | Unit and localhost checks of the wrapper's MSI source rules (URL, hash sidecar, signature, publisher); needs no elevation. |
 
 ## Build
 
@@ -133,9 +134,17 @@ The install's configure action runs inside the Windows Installer service, which 
 The token on an `msiexec` command line can be read by administrators while msiexec runs. The RMM wrapper avoids that: it calls the Windows Installer API in-process, so the token is on no command line at all. For a device that is already installed but not enrolled, the wrapper writes the token to the stdin of `cryo-agent.exe msi-configure`, the same channel the MSI uses; the wrapper never puts it in an environment variable or a file. If the RMM hands the token to the script in `CRYO_ENROLL_TOKEN` (instead of a script variable), that environment variable is the RMM's; the wrapper reads it once and clears it before it starts any child process.
 
 ```powershell
-# RMM: set MsiPath, MsiSha256, ServerUrl, EnrollToken (secret) as script variables, or the CRYO_* environment variables
+# RMM: set MsiPath, MsiSha256, MsiPublisher, ServerUrl, EnrollToken (secret) as script variables, or the CRYO_* environment variables
 powershell -NoProfile -ExecutionPolicy Bypass -File install-cryobackup.ps1
 ```
+
+**Where the MSI comes from.** `MsiPath` (`CRYO_MSI_PATH`) is a local or UNC path, or an `https://` URL such as `https://<console-host>/agent/cryobackup-agent.msi`, a stable name that always serves the latest signed installer. Point every RMM run at that one URL and a re-run upgrades the agent to whatever it serves, with no change to the script variables. The agent does not update itself: run the script on a schedule from the RMM to keep agents current. It downloads on every run (about 14 MB, no cache) and then applies the version rule below, so an already-current agent exits 0 without reinstalling.
+
+- A URL must be `https://`; plain `http://` only with `CRYO_INSECURE_LAB=1` (the same rule as `ServerUrl`). It must carry no credentials, query or fragment, and a redirect may not lead to plain http.
+- The download goes to a fresh directory under `%ProgramData%\CryoBackup\download\` that only SYSTEM and Administrators can access, over TLS 1.2 or newer, and is deleted on every exit path. The enrollment token is not involved in the download.
+- **Hash.** `MsiSha256` (`CRYO_MSI_SHA256`), when set, is the expected SHA-256 for a path or a URL. When it is empty and the source is a URL, the wrapper fetches the sidecar `<url>.sha256` (the first whitespace-separated token must be 64 hex digits, so `sha256sum` output works) and requires the download to match. A missing, unreadable or malformed sidecar is exit 2, never a silent skip. A hash fetched from the same server proves only that the transfer was intact, which is why the signature check exists; set `MsiSha256` in the RMM when you want a hash the server cannot change.
+- **Signature, for URL and path alike.** The MSI's Authenticode signature must be `Valid`, else exit 2. This also applies to local and UNC paths, which were not checked before: an unsigned or untrusted MSI now needs `CRYO_INSECURE_LAB=1` (lab builds only; the output says so). `MsiPublisher` (`CRYO_MSI_PUBLISHER`), when set, is the signer certificate's subject CN or O, which must match exactly (case-insensitive), else exit 2; with it set, an MSI without a signer certificate is refused even in a lab. Set it: a signature from any trusted CA is `Valid`.
+- A download that fails is exit 2, like any other bad input.
 
 The wrapper installs when the agent is missing, upgrades when the package is newer, and enrolls an installed but unenrolled device. Otherwise it reports and exits 0.
 
@@ -147,7 +156,7 @@ Wrapper exit codes:
 |---|---|
 | 0 | done |
 | 1 | not elevated, or not 64-bit Windows |
-| 2 | bad input |
+| 2 | bad input: a missing MSI path, a refused URL, a failed download or sidecar, a hash mismatch, or a refused signature or publisher |
 | 3 | the MSI failed |
 | 4 | the result did not verify |
 | 5 | enrollment failed |
