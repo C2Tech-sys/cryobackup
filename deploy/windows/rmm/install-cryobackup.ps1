@@ -24,12 +24,17 @@
 # agents current.
 #   - A URL must be https://. Plain http:// is refused unless InsecureLab is '1'
 #     (the same rule as ServerUrl). It must carry no credentials, query or
-#     fragment, and a redirect may not lead to plain http.
+#     fragment. Redirects are followed one hop at a time (at most 4) and every
+#     hop must be https too, so an https -> http -> https chain is refused.
 #   - The download goes to a fresh directory under %ProgramData%\CryoBackup\download\
 #     whose ACL is SYSTEM and Administrators only (never a %TEMP% another user
 #     can write), over TLS 1.2 or newer (forced for Windows PowerShell 5.1). It
 #     is deleted on every exit path. No enrollment token is involved in the
 #     download: the token is neither sent to the URL nor written there.
+#     An existing %ProgramData%\CryoBackup or download directory is used only if it
+#     is owned by SYSTEM or Administrators, is not a link and grants write access
+#     to nobody else (the agent's own state-directory rule); otherwise exit 2. The
+#     script never re-ACLs a directory the agent owns.
 #   - Hash. MsiSha256, when set, is the expected SHA-256 of the MSI (for a path
 #     or a URL). When it is empty and MsiPath is a URL, the script fetches the
 #     sidecar <url>.sha256 (first whitespace-separated token: 64 hex digits, so
@@ -141,13 +146,21 @@ function Get-CryoSha256FromText($text) {
     return $null
 }
 
-# Values of one attribute (CN, O) of an X.500 subject string, quotes removed.
-function Get-CryoSubjectValues($subject, $attr) {
+# Values of one attribute (CN, O) of an X.500 subject. $dn is an
+# X500DistinguishedName (a certificate's SubjectName) or its string form. The
+# name is decoded by Windows, one RDN per line and without quoting, and only the
+# attribute name before the first "=" of each line counts: a comma or an
+# "CN=..." inside another attribute's value (O="Evil, CN=Example Corp, Ltd") is
+# that value's text, never a CN.
+function Get-CryoSubjectValues($dn, $attr) {
+    if ($dn -is [string]) { $dn = New-Object Security.Cryptography.X509Certificates.X500DistinguishedName($dn) }
+    $flags = [Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines -bor
+             [Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::DoNotUseQuotes -bor
+             [Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::DoNotUsePlusSign
     $vals = @()
-    foreach ($m in [regex]::Matches("$subject", '(?:^|,)\s*' + $attr + '=("(?:[^"]|"")*"|[^,]*)')) {
-        $v = $m.Groups[1].Value.Trim()
-        if ($v.Length -ge 2 -and $v.StartsWith('"') -and $v.EndsWith('"')) { $v = $v.Substring(1, $v.Length - 2).Replace('""', '"') }
-        $vals += $v
+    foreach ($line in ($dn.Decode($flags) -split '\r?\n')) {
+        $i = $line.IndexOf('=')
+        if ($i -gt 0 -and $line.Substring(0, $i).Trim() -ieq $attr) { $vals += $line.Substring($i + 1).Trim() }
     }
     return $vals
 }
@@ -159,7 +172,9 @@ function Test-CryoSignature($sig, $publisher, $lab) {
     $status = "$($sig.Status)"
     $cert = $sig.SignerCertificate
     $cn = ''
-    if ($cert) { $cn = (@(Get-CryoSubjectValues $cert.Subject 'CN') + @('(no CN)'))[0] }
+    $dn = $null
+    if ($cert) { $dn = $cert.SubjectName; if (-not $dn) { $dn = "$($cert.Subject)" } }
+    if ($cert) { $cn = (@(Get-CryoSubjectValues $dn 'CN') + @('(no CN)'))[0] }
     if ($status -ne 'Valid') {
         if ($lab -ne '1') {
             $r.Error = "the MSI's Authenticode signature is $status, not Valid: refusing it (CRYO_INSECURE_LAB=1 accepts an unsigned lab build, lab only)"
@@ -173,7 +188,7 @@ function Test-CryoSignature($sig, $publisher, $lab) {
             $r.Error = "MsiPublisher (CRYO_MSI_PUBLISHER) is set but the MSI has no signer certificate: refusing it"
             return $r
         }
-        $names = @(Get-CryoSubjectValues $cert.Subject 'CN') + @(Get-CryoSubjectValues $cert.Subject 'O')
+        $names = @(Get-CryoSubjectValues $dn 'CN') + @(Get-CryoSubjectValues $dn 'O')
         $hit = $false
         foreach ($n in $names) { if ($n -ieq $want) { $hit = $true } }
         if (-not $hit) {
@@ -186,6 +201,35 @@ function Test-CryoSignature($sig, $publisher, $lab) {
     return $r
 }
 
+function Invoke-Com($obj, $name, $kind, $argv) { return $obj.GetType().InvokeMember($name, $kind, $null, $obj, $argv) }
+
+# The ProductVersion of an MSI as a [version], or $null when it cannot be read
+# (not a Windows Installer package, no such file, no version). The path goes to
+# COM as a plain [string]: a PSObject-wrapped string (what Join-Path and a
+# property of a result object can hand over) is DISP_E_TYPEMISMATCH. Every COM
+# object is released before this returns, so the caller may delete the file.
+function Get-CryoMsiVersion($path) {
+    $installer = $null; $db = $null; $view = $null; $rec = $null
+    try {
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        $db = Invoke-Com $installer 'OpenDatabase' 'InvokeMethod' @([string]$path, 0)
+        $view = Invoke-Com $db 'OpenView' 'InvokeMethod' @("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
+        Invoke-Com $view 'Execute' 'InvokeMethod' $null | Out-Null
+        $rec = Invoke-Com $view 'Fetch' 'InvokeMethod' $null
+        if (-not $rec) { return $null }
+        $text = [string](Invoke-Com $rec 'StringData' 'GetProperty' @(1))
+        Invoke-Com $view 'Close' 'InvokeMethod' $null | Out-Null
+        return [version]$text
+    } catch {
+        return $null
+    } finally {
+        foreach ($o in @($rec, $view, $db, $installer)) {
+            if ($o) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($o) }
+        }
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    }
+}
+
 # TLS 1.2 (and 1.3 where this .NET has it) only, for Windows PowerShell 5.1,
 # whose default may still be TLS 1.0/1.1.
 function Set-CryoTls {
@@ -193,39 +237,59 @@ function Set-CryoTls {
     catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]3072 }
 }
 
+# A redirect target must be https (http only in a lab) and carry no credentials.
+function Test-CryoRedirectTarget($uri, $lab) {
+    if ($uri.Scheme -ne 'https' -and -not ($uri.Scheme -eq 'http' -and $lab -eq '1')) { return "the server redirected to a non-https URL ($($uri.Scheme)://$($uri.Host)): refusing it" }
+    if ($uri.UserInfo) { return 'the server redirected to a URL with credentials: refusing it' }
+    return $null
+}
+
 # GET $url into the new file $dest. Returns $null, or an error text. At most
-# $maxBytes, within 10 minutes; a redirect (at most 3) must stay on https.
+# $maxBytes, within 10 minutes. Redirects are followed here, one hop at a time
+# (at most 4), and every hop must pass Test-CryoRedirectTarget, so an
+# https -> http -> https chain is refused at the http hop.
 function Save-CryoUrl($url, $dest, $lab, $maxBytes) {
+    $resp = $null
     try {
-        $req = [Net.HttpWebRequest]::Create($url)
-        $req.Method = 'GET'
-        $req.Timeout = 60000
-        $req.ReadWriteTimeout = 60000
-        $req.UserAgent = 'CryoBackup-rmm-wrapper'
-        $req.AllowAutoRedirect = $true
-        $req.MaximumAutomaticRedirections = 3
-        $resp = $req.GetResponse()
+        $cur = $url
+        for ($hop = 0; $hop -le 4; $hop++) {
+            $req = [Net.HttpWebRequest]::Create($cur)
+            $req.Method = 'GET'
+            $req.Timeout = 60000
+            $req.ReadWriteTimeout = 60000
+            $req.UserAgent = 'CryoBackup-rmm-wrapper'
+            $req.AllowAutoRedirect = $false
+            $resp = $req.GetResponse()
+            $code = [int]$resp.StatusCode
+            if ($code -notin 301, 302, 303, 307, 308) { break }
+            $loc = $resp.Headers['Location']
+            $resp.Close(); $resp = $null
+            if (-not $loc) { return 'the server sent a redirect without a Location' }
+            $next = $null
+            if (-not [Uri]::TryCreate([Uri]$cur, [string]$loc, [ref]$next)) { return 'the server sent an invalid redirect' }
+            $e = Test-CryoRedirectTarget $next $lab
+            if ($e) { return $e }
+            $cur = $next.AbsoluteUri
+        }
+        if (-not $resp) { return 'too many redirects (more than 4)' }
+        if ($code -ne 200) { return "the server answered $code" }
+        $in = $resp.GetResponseStream()
+        $out = [IO.File]::Open($dest, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
         try {
-            $final = $resp.ResponseUri
-            if ($final.Scheme -ne 'https' -and -not ($final.Scheme -eq 'http' -and $lab -eq '1')) { return "the server redirected to a non-https URL ($($final.Scheme)://$($final.Host)): refusing it" }
-            $in = $resp.GetResponseStream()
-            $out = [IO.File]::Open($dest, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-            try {
-                $buf = New-Object byte[] 81920
-                $total = [long]0
-                $deadline = (Get-Date).AddMinutes(10)
-                while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
-                    $total += $n
-                    if ($total -gt $maxBytes) { return "the download is larger than $maxBytes bytes: refusing it" }
-                    if ((Get-Date) -gt $deadline) { return 'the download took longer than 10 minutes' }
-                    $out.Write($buf, 0, $n)
-                }
-                if ($total -eq 0) { return 'the server returned an empty file' }
-            } finally { $out.Dispose(); $in.Dispose() }
-        } finally { $resp.Close() }
+            $buf = New-Object byte[] 81920
+            $total = [long]0
+            $deadline = (Get-Date).AddMinutes(10)
+            while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+                $total += $n
+                if ($total -gt $maxBytes) { return "the download is larger than $maxBytes bytes: refusing it" }
+                if ((Get-Date) -gt $deadline) { return 'the download took longer than 10 minutes' }
+                $out.Write($buf, 0, $n)
+            }
+            if ($total -eq 0) { return 'the server returned an empty file' }
+        } finally { $out.Dispose(); $in.Dispose() }
     } catch {
         return "download failed: $($_.Exception.Message)"
-    }
+    } finally { if ($resp) { $resp.Close() } }
     return $null
 }
 
@@ -241,11 +305,48 @@ function New-CryoRestrictedDir($path, $extraSid) {
     [void][IO.Directory]::CreateDirectory($path, $sec)
 }
 
+# $null when the existing directory $path may hold the download, else why not.
+# Mirrors the agent's state-directory rule (internal/agent/config: owner SYSTEM
+# or BUILTIN\Administrators, no reparse point, nobody else with write rights),
+# but only reads: a directory that fails is reported, never re-ACLed. $extraSid
+# is for the tests only (see New-CryoRestrictedDir).
+function Test-CryoDirTrust($path, $extraSid) {
+    $ok = @('S-1-5-18', 'S-1-5-32-544', 'S-1-3-0')            # SYSTEM, Administrators, CREATOR OWNER
+    if ($extraSid) { $ok += $extraSid }
+    try {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if (-not $item.PSIsContainer) { return "$path is not a directory" }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$path is a reparse point (link or junction)" }
+        $acl = Get-Acl -LiteralPath $path -ErrorAction Stop
+        $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+        if ($owner -notin @('S-1-5-18', 'S-1-5-32-544') -and $owner -ne $extraSid) { return "$path is owned by $owner, not SYSTEM or Administrators" }
+        # write, append, extended attributes, attributes, delete child, delete, change permissions, take ownership, generic write and all
+        $write = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x40000000 -bor 0x10000000
+        foreach ($ace in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+            if ($ace.AccessControlType -ne 'Allow') { continue }
+            $sid = $ace.IdentityReference.Value
+            if ($sid -in $ok -or $sid.StartsWith('S-1-5-80-')) { continue }   # S-1-5-80-: NT SERVICE\*, TrustedInstaller
+            if ([int]$ace.FileSystemRights -band $write) { return "$path grants write access to $sid" }
+        }
+    } catch {
+        return "$path cannot be checked: $($_.Exception.Message)"
+    }
+    return $null
+}
+
 # A fresh restricted directory under $base (default %ProgramData%\CryoBackup\download);
 # any missing ancestor up to the first existing one is created restricted too, so
 # the state directory, when this runs before the first install, is already
 # SYSTEM + Administrators only when the MSI finds it.
 function New-CryoDownloadDir($base, $extraSid) {
+    # An existing state directory or download directory is used only when it is
+    # trusted; it is never silently re-ACLed (the agent owns it).
+    foreach ($existing in @($base, (Split-Path -Parent $base))) {
+        if ($existing -and (Test-Path -LiteralPath $existing)) {
+            $e = Test-CryoDirTrust $existing $extraSid
+            if ($e) { throw "the existing directory is not trusted: $e. Fix its owner and ACL (SYSTEM and Administrators only) or remove it, then run this again" }
+        }
+    }
     $missing = @()
     $d = $base
     while ($d -and -not (Test-Path -LiteralPath $d)) { $missing = @($d) + $missing; $d = Split-Path -Parent $d }
@@ -270,7 +371,7 @@ function Resolve-CryoMsi($src, $sha256, $publisher, $lab, $base, $extraSid) {
             Set-CryoTls
             if (-not $base) { $base = Join-Path $env:ProgramData 'CryoBackup\download' }
             try { $r.Dir = New-CryoDownloadDir $base $extraSid }
-            catch { $r.Error = "cannot create the download directory under ${base}: $($_.Exception.Message)"; return $r }
+            catch { $r.Error = "cannot use the download directory under ${base}: $($_.Exception.Message)"; return $r }
             $file = Join-Path $r.Dir 'cryobackup-agent.msi'
             $e = Save-CryoUrl $src $file $lab 1073741824
             if ($e) { $r.Error = "the MSI at the MsiPath URL: $e"; return $r }
@@ -284,10 +385,10 @@ function Resolve-CryoMsi($src, $sha256, $publisher, $lab, $base, $extraSid) {
                 if (-not $expected) { $r.Error = "the sidecar $side does not start with a 64-digit hex SHA-256: refusing it"; return $r }
                 $r.Notes += 'using the .sha256 sidecar (it proves the transfer, not the server; the signature check below is what proves the publisher)'
             }
-            $r.Path = $file
+            $r.Path = [string]$file
         } else {
             if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { $r.Error = 'MsiPath (CRYO_MSI_PATH) does not name the MSI'; return $r }
-            $r.Path = (Resolve-Path -LiteralPath $src).Path
+            $r.Path = [string](Resolve-Path -LiteralPath $src).Path
         }
         if ($expected) {
             $h = (Get-FileHash -LiteralPath $r.Path -Algorithm SHA256).Hash
@@ -313,7 +414,7 @@ $src = Resolve-CryoMsi $MsiPath $MsiSha256 $MsiPublisher $InsecureLab $null $nul
 $script:DownloadDir = $src.Dir
 foreach ($n in $src.Notes) { Say $n }
 if ($src.Error) { Done 2 $src.Error }
-$MsiPath = $src.Path
+$MsiPath = [string]$src.Path
 if ($EnrollToken -and -not $ServerUrl) { Done 2 'a token was given without ServerUrl (CRYO_SERVER)' }
 if ($ServerUrl -and -not $EnrollToken) { Done 2 'ServerUrl was given without a token (CRYO_ENROLL_TOKEN)' }
 if ($ServerUrl -and -not $ServerUrl.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase) -and $InsecureLab -ne '1') {
@@ -323,14 +424,11 @@ foreach ($v in @($ServerUrl, $EnrollToken)) {
     if ($v -and $v.Contains('"')) { Done 2 'ServerUrl and the token must not contain a double quote' }
 }
 
+# A package whose version cannot be read must never be classified: it would
+# look like a downgrade and exit 0 with nothing done.
+$pkgVersion = Get-CryoMsiVersion $MsiPath
+if (-not $pkgVersion) { Done 2 'cannot read the ProductVersion of the MSI: it is not a readable Windows Installer package' }
 $installer = New-Object -ComObject WindowsInstaller.Installer
-function Invoke-Com($obj, $name, $kind, $argv) { return $obj.GetType().InvokeMember($name, $kind, $null, $obj, $argv) }
-$db = Invoke-Com $installer 'OpenDatabase' 'InvokeMethod' @($MsiPath, 0)
-$view = Invoke-Com $db 'OpenView' 'InvokeMethod' @("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
-Invoke-Com $view 'Execute' 'InvokeMethod' $null | Out-Null
-$rec = Invoke-Com $view 'Fetch' 'InvokeMethod' $null
-$pkgVersion = [version](Invoke-Com $rec 'StringData' 'GetProperty' @(1))
-Invoke-Com $view 'Close' 'InvokeMethod' $null | Out-Null
 
 $installed = $null
 foreach ($pc in (Invoke-Com $installer 'RelatedProducts' 'GetProperty' @($UpgradeCode))) {
@@ -355,6 +453,7 @@ Say "package $pkgVersion; installed $(if ($installed) { $installed } else { 'non
 # which is why this wrapper refuses it). Higher: upgrade. Lower: no downgrade.
 # Equal: current. deploy/windows/ci/wrapper-version.ps1 tests this function.
 function Get-CryoMsiAction($pkg, $inst) {
+    if (-not $pkg) { return 'unreadable' }
     if (-not $inst) { return 'install' }
     $p = [version]"$($pkg.Major).$($pkg.Minor).$([Math]::Max($pkg.Build, 0)).$([Math]::Max($pkg.Revision, 0))"
     $i = [version]"$($inst.Major).$($inst.Minor).$([Math]::Max($inst.Build, 0)).$([Math]::Max($inst.Revision, 0))"
@@ -363,6 +462,7 @@ function Get-CryoMsiAction($pkg, $inst) {
     return 'current'
 }
 $action = Get-CryoMsiAction $pkgVersion $installed
+if ($action -eq 'unreadable') { Done 2 'cannot read the ProductVersion of the MSI' }
 $needMsi = $action -eq 'install' -or $action -eq 'upgrade'
 if ($installed -and -not $needMsi -and -not $svc) {
     Done 4 "CryoBackup $installed is registered but its service is missing: uninstall it (msiexec /x {product code} or Apps and Features) and run this again; the device state in ProgramData is kept"
@@ -390,7 +490,7 @@ public static class CryoMsi {
     [CryoMsi]::MsiSetInternalUI(2, [IntPtr]::Zero) | Out-Null          # INSTALLUILEVEL_NONE
     [CryoMsi]::MsiEnableLog(0x1FFF, $LogPath, 0) | Out-Null            # verbose; TOKEN is a hidden property
     Say "running the MSI (log: $LogPath)"
-    $rc = [CryoMsi]::MsiInstallProduct($MsiPath, $props)
+    $rc = [CryoMsi]::MsiInstallProduct([string]$MsiPath, $props)
     $props = $null
     if ($rc -eq 3010) { Say 'the MSI asks for a reboot (suppressed)' }
     elseif ($rc -ne 0) { Done 3 "the MSI failed with $rc; the reason is in $LogPath (search for 'CryoBackup:' and 'Return value 3')" }

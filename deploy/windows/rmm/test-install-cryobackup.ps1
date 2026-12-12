@@ -32,7 +32,8 @@ $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $Wrapper).Path, [ref]$tokens, [ref]$errors)
 if ($errors.Count -gt 0) { Say "$Wrapper does not parse: $($errors[0].Message)"; exit 2 }
 $want = 'Remove-CryoDownloadDir', 'Get-CryoSourceKind', 'Test-CryoUrl', 'Get-CryoSha256FromText', 'Get-CryoSubjectValues',
-        'Test-CryoSignature', 'Set-CryoTls', 'Save-CryoUrl', 'New-CryoRestrictedDir', 'New-CryoDownloadDir', 'Resolve-CryoMsi', 'Done', 'Say'
+        'Test-CryoSignature', 'Set-CryoTls', 'Test-CryoRedirectTarget', 'Save-CryoUrl', 'New-CryoRestrictedDir', 'Test-CryoDirTrust', 'New-CryoDownloadDir',
+        'Resolve-CryoMsi', 'Invoke-Com', 'Get-CryoMsiVersion', 'Get-CryoMsiAction', 'Done', 'Say'
 foreach ($name in $want) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $fn) { Say "$name is not defined in $Wrapper"; exit 2 }
@@ -60,6 +61,9 @@ $srv = [powershell]::Create()
         $p = $c.Request.Url.AbsolutePath
         if ($p -eq '/__stop') { $c.Response.Close(); break }
         if ($p -eq '/redir') { $c.Response.StatusCode = 302; $c.Response.RedirectLocation = $prefix + 'good/cryobackup-agent.msi'; $c.Response.Close(); continue }
+        if ($p -eq '/redir-rel') { $c.Response.StatusCode = 302; $c.Response.RedirectLocation = 'good/cryobackup-agent.msi'; $c.Response.Close(); continue }
+        if ($p -eq '/redir-ftp') { $c.Response.StatusCode = 302; $c.Response.RedirectLocation = 'ftp://example.invalid/a.msi'; $c.Response.Close(); continue }
+        if ($p -eq '/loop') { $c.Response.StatusCode = 302; $c.Response.RedirectLocation = $prefix + 'loop'; $c.Response.Close(); continue }
         $f = Join-Path $www ($p.TrimStart('/').Replace('/', '\'))
         if (-not $p.Contains('..') -and (Test-Path -LiteralPath $f -PathType Leaf)) {
             $b = [IO.File]::ReadAllBytes($f)
@@ -226,6 +230,128 @@ try {
         Remove-CryoDownloadDir $r.Dir; New-Item -ItemType Directory -Path $base -Force | Out-Null
     } else { Say 'skip: no Valid-signed system binary to read a real signer from' }
 
+    # ---- redirects, hop by hop -----------------------------------------------------
+    $r = Resolve "${prefix}redir-rel" '' '' '1'
+    Check ($r.Notes -match 'downloaded') 'a relative redirect is followed'
+    Remove-CryoDownloadDir $r.Dir; New-Item -ItemType Directory -Path $base -Force | Out-Null
+    $r = Resolve "${prefix}redir-ftp" '' '' '1'
+    Check ($r.Error -match 'non-https') 'a redirect hop to ftp:// is refused'
+    Remove-CryoDownloadDir $r.Dir; New-Item -ItemType Directory -Path $base -Force | Out-Null
+    $r = Resolve "${prefix}loop" '' '' '1'
+    Check ($r.Error -match 'too many redirects') 'a redirect loop stops after 4 hops'
+    Remove-CryoDownloadDir $r.Dir; New-Item -ItemType Directory -Path $base -Force | Out-Null
+    Check ((Test-CryoRedirectTarget ([Uri]'http://example.invalid/x') '') -match 'non-https') 'redirect hop: http refused without InsecureLab (so https -> http -> https fails at the http hop)'
+    Check ($null -eq (Test-CryoRedirectTarget ([Uri]'https://example.invalid/x?sig=1') '')) 'redirect hop: https with a query is fine (signed CDN URLs)'
+    Check ($null -eq (Test-CryoRedirectTarget ([Uri]'http://example.invalid/x') '1')) 'redirect hop: http allowed with InsecureLab=1'
+    Check ((Test-CryoRedirectTarget ([Uri]'https://u:p@example.invalid/x') '') -match 'credentials') 'redirect hop: credentials refused'
+
+    # ---- publisher parsing: only real CN and O attributes count (verifier MEDIUM-2) --
+    $evil = 'CN=Mallory Ltd, O="Mallory, CN=Example Corp, Ltd", C=US'
+    $evilSig = New-Object psobject -Property @{ Status = 'Valid'; SignerCertificate = (New-Object psobject -Property @{ Subject = $evil }) }
+    Check ((@(Get-CryoSubjectValues $evil 'CN') -join '|') -eq 'Mallory Ltd') 'subject parsing: the only CN is "Mallory Ltd", not the CN inside O'
+    Check ((@(Get-CryoSubjectValues $evil 'O') -join '|') -eq 'Mallory, CN=Example Corp, Ltd') 'subject parsing: O keeps its comma and the text after it'
+    Check ((Test-CryoSignature $evilSig 'Example Corp' '').Error -match 'not the required publisher') 'MsiPublisher "Example Corp" does not match a CN written inside another value'
+    Check (-not (Test-CryoSignature $evilSig 'Mallory Ltd' '').Error) 'MsiPublisher matches the real CN'
+    Check (-not (Test-CryoSignature $evilSig 'mallory, cn=example corp, ltd' '').Error) 'MsiPublisher matches the whole O value, case-insensitive'
+    Check ((Test-CryoSignature $evilSig 'Mallory' '').Error) 'MsiPublisher is not a prefix match'
+
+    # ---- package version: a real MSI through the real COM path (verifier CRITICAL-1) ---
+    function New-TestMsi($path, $ver) {
+        $inst = New-Object -ComObject WindowsInstaller.Installer
+        $db = Invoke-Com $inst 'OpenDatabase' 'InvokeMethod' @([string]$path, 3)      # msiOpenDatabaseModeCreate (a Join-Path result must be cast: DISP_E_TYPEMISMATCH)
+        foreach ($q in @('CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` LONGCHAR NOT NULL PRIMARY KEY `Property`)',
+                         "INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('ProductVersion', '$ver')")) {
+            $v = Invoke-Com $db 'OpenView' 'InvokeMethod' @($q)
+            Invoke-Com $v 'Execute' 'InvokeMethod' $null | Out-Null
+            Invoke-Com $v 'Close' 'InvokeMethod' $null | Out-Null
+            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($v)
+        }
+        Invoke-Com $db 'Commit' 'InvokeMethod' $null | Out-Null
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($inst)
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    }
+    $msiFile = Join-Path $root 'test.msi'
+    New-TestMsi $msiFile '1.2.3.4'
+    Check ((Get-CryoMsiVersion $msiFile) -eq [version]'1.2.3.4') 'Get-CryoMsiVersion reads ProductVersion 1.2.3.4 from a real MSI database (local path)'
+    $msiBytes = [IO.File]::ReadAllBytes($msiFile)
+    $msiSha = Sha $msiBytes
+    Publish 'msi' $msiBytes "$msiSha  cryobackup-agent.msi`n"
+    $r = Resolve "${prefix}msi/cryobackup-agent.msi" '' '' '1'
+    Check (-not $r.Error -and $r.Path) 'URL source: the MSI downloads and verifies (sidecar, lab signature rule)'
+    Check ((Get-CryoMsiVersion $r.Path) -eq [version]'1.2.3.4') 'URL source: the downloaded file opens with WindowsInstaller COM and reads ProductVersion 1.2.3.4'
+    # the exact call the wrapper makes, on the value Resolve-CryoMsi handed over
+    $p = [string]$r.Path
+    $inst = New-Object -ComObject WindowsInstaller.Installer
+    $db = $null
+    try { $db = Invoke-Com $inst 'OpenDatabase' 'InvokeMethod' @($p, 0) } catch { }
+    Check ($null -ne $db) 'URL source: OpenDatabase on the resolved path does not throw (no DISP_E_TYPEMISMATCH)'
+    if ($db) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db) }
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($inst); [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    $v = Get-CryoMsiVersion $r.Path
+    Check ((Get-CryoMsiAction $v $null) -eq 'install' -and (Get-CryoMsiAction $v ([version]'1.2.3.3')) -eq 'upgrade' -and (Get-CryoMsiAction $v ([version]'1.2.3.4')) -eq 'current') 'URL source: the version drives install / upgrade / current'
+    # cleanup after COM opened the file: Done's directory removal must succeed
+    Remove-CryoDownloadDir $r.Dir
+    Check (-not (Test-Path -LiteralPath $r.Dir)) 'cleanup succeeds after OpenDatabase opened the downloaded MSI (COM objects released)'
+    New-Item -ItemType Directory -Path $base -Force | Out-Null
+
+    $junk = Join-Path $root 'junk.msi'
+    [IO.File]::WriteAllBytes($junk, $unsigned)
+    Check ($null -eq (Get-CryoMsiVersion $junk)) 'an unreadable package (not an MSI) gives a null version'
+    Check ($null -eq (Get-CryoMsiVersion (Join-Path $root 'nope.msi'))) 'a missing file gives a null version'
+    Check ($null -eq (Get-CryoMsiVersion $null)) 'a null path gives a null version'
+    Check ((Get-CryoMsiAction $null $null) -eq 'unreadable' -and (Get-CryoMsiAction $null ([version]'0.4.0')) -eq 'unreadable') 'a null package version is "unreadable", never "downgrade"'
+
+    # the whole wrapper, unelevated (elevation check cut out of a copy), on an unreadable MSI: exit 2
+    $wtext = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Wrapper).Path)
+    $cut = "if (-not `$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Done 1 'must run as SYSTEM or an elevated administrator' }"
+    if (-not $wtext.Contains($cut)) { Check $false 'test setup: the elevation line was not found in the wrapper' }
+    else {
+        $copy = Join-Path $root 'wrapper-copy.ps1'
+        [IO.File]::WriteAllText($copy, $wtext.Replace($cut, ''))
+        $env:CRYO_MSI_PATH = $junk; $env:CRYO_INSECURE_LAB = '1'
+        $o = & powershell -NoProfile -ExecutionPolicy Bypass -File $copy 2>&1
+        $code = $LASTEXITCODE
+        $env:CRYO_MSI_PATH = $null; $env:CRYO_INSECURE_LAB = $null
+        Check ($code -eq 2 -and ($o -join ' ') -match 'cannot read the ProductVersion') "wrapper on an unreadable MSI: exit 2, loud message (exit $code)"
+        Check (($o -join ' ') -notmatch 'nothing to do|not applied') 'wrapper on an unreadable MSI: no "downgrade" or "nothing to do" text'
+    }
+
+    # ---- an existing state directory is checked, never re-ACLed (verifier LOW-4) ---------
+    $ex = Join-Path $root 'existing'
+    New-CryoRestrictedDir $ex $me
+    Check ($null -eq (Test-CryoDirTrust $ex $me)) 'trust: a directory with the wrapper ACL (plus the test SID) is trusted'
+    Check ((Test-CryoDirTrust $ex $null) -match 'owned by|grants write') 'trust: the same directory is refused when the extra SID is not blessed (owner / write by a non-admin)'
+    $users = Join-Path $root 'usersw'
+    New-CryoRestrictedDir $users $me
+    & icacls.exe $users /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+    $t = Test-CryoDirTrust $users $me
+    Check ($t -match 'S-1-5-32-545') "trust: a directory writable by Users is refused ($t)"
+    $everyone = Join-Path $root 'everyonew'
+    New-CryoRestrictedDir $everyone $me
+    & icacls.exe $everyone /grant '*S-1-1-0:(OI)(CI)W' | Out-Null
+    Check ((Test-CryoDirTrust $everyone $me) -match 'S-1-1-0') 'trust: a directory writable by Everyone is refused'
+    $ro = Join-Path $root 'usersr'
+    New-CryoRestrictedDir $ro $me
+    & icacls.exe $ro /grant '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+    Check ($null -eq (Test-CryoDirTrust $ro $me)) 'trust: read and execute for Users is fine'
+    $plain = Join-Path $root 'plain'
+    New-Item -ItemType Directory -Path $plain | Out-Null
+    Check ((Test-CryoDirTrust $plain $null) -match 'owned by|grants write') 'trust: an ordinary user-owned directory is refused'
+    $lnk = Join-Path $root 'junction'
+    & cmd.exe /c mklink /J "$lnk" "$ex" | Out-Null
+    Check ((Test-CryoDirTrust $lnk $me) -match 'reparse point') 'trust: a junction is refused'
+    Check ((Test-CryoDirTrust (Join-Path $root 'absent') $me) -match 'cannot be checked') 'trust: a directory that cannot be read is refused'
+    # New-CryoDownloadDir: refuses an untrusted existing base, leaves its ACL alone, and uses a trusted one
+    $before = (Get-Acl -LiteralPath $users).Sddl
+    $threw = $null
+    try { [void](New-CryoDownloadDir $users $me) } catch { $threw = $_.Exception.Message }
+    Check ($threw -match 'not trusted' -and $threw -match 'S-1-5-32-545') 'New-CryoDownloadDir refuses an untrusted existing download directory'
+    Check ((Get-Acl -LiteralPath $users).Sddl -eq $before -and @(Get-ChildItem -LiteralPath $users -Force).Count -eq 0) 'New-CryoDownloadDir leaves the untrusted directory unchanged (no re-ACL, nothing created in it)'
+    $good = New-CryoDownloadDir $ex $me
+    Check ($good -and (Test-Path -LiteralPath $good)) 'New-CryoDownloadDir uses a trusted existing directory'
+    $r = Resolve-CryoMsi "${prefix}good/cryobackup-agent.msi" '' '' '1' $users $me
+    Check ($r.Error -match 'cannot use the download directory' -and $r.Error -match 'not trusted' -and -not $r.Dir) 'Resolve-CryoMsi: an untrusted existing directory is an Error (exit 2), nothing downloaded'
+
     # ---- restricted ACL (the production DACL, no extra SID) -----------------------
     $acl = Join-Path $root 'acltest'
     New-CryoRestrictedDir $acl $null
@@ -257,6 +383,7 @@ Done 2 'bad input'
     Check (($out -join ' ') -notmatch 'secret|must-be-cleared') 'Done prints no token'
     $env:CRYO_ENROLL_TOKEN = $null
 }
+catch { Check $false "the test run aborted: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)" }
 finally {
     try { (New-Object Net.WebClient).DownloadString("${prefix}__stop") | Out-Null } catch { }
     Start-Sleep -Milliseconds 300
