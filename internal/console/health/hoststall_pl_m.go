@@ -39,7 +39,8 @@ import (
 //
 // What the operator sees: one WARN log line per event (constant message, fields length_ms, clock, start_utc);
 // the banner "host_stalled" on every page and in the daily digest while any stall is inside the last 24 h
-// (a warning; critical from the third, HostStallEscalateAt). No mail is sent at the moment of a stall: the
+// (a warning; critical from the third, HostStallEscalateAt); and the "host" row of the System health
+// check (PL-N), which reads the same Status through Line and counts in overall. No mail is sent at the moment of a stall: the
 // console's own condition banners reach the operator through the page and the digest, as C06 and C11 do.
 //
 // History is in memory: two bounded rings, one for stalls (hostRingSize) and one for clock steps
