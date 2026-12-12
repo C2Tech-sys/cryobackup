@@ -20,7 +20,9 @@ import (
 // 0.19.1 (CRYO_RESTIC) against a local repository in service mode: a backup
 // that holds its lock is stopped. Asked with CTRL_BREAK, restic exits 130 and
 // leaves locks/ empty. Killed (a grace too short to finish), it leaves its
-// lock, and "restic unlock" (no --remove-all) removes it and says so.
+// lock, and a "restic unlock" (no --remove-all) run straight after Run
+// returns removes it and says so: Run has waited until the killed process is
+// gone, so restic sees the lock as stale (PL-F fix 1).
 func TestLiveServiceModeStopRemovesTheLock(t *testing.T) {
 	bin := os.Getenv("CRYO_RESTIC")
 	if bin == "" {
@@ -94,8 +96,10 @@ func TestLiveServiceModeStopRemovesTheLock(t *testing.T) {
 	})
 
 	t.Run("killed: the lock stays until restic unlock removes it", func(t *testing.T) {
+		// No interrupt at all: restic cannot clean up before the kill.
+		testHookNoInterrupt.Store(true)
+		defer testHookNoInterrupt.Store(false)
 		s := spec(hold, restic.KindBackup)
-		s.CancelGrace = time.Millisecond
 		ctx, cancel := stopWhenLocked(&s)
 		defer cancel(nil)
 		res, err := sup.Run(ctx, s)
@@ -103,8 +107,8 @@ func TestLiveServiceModeStopRemovesTheLock(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Logf("exit %d mode %s killed %v, locks left %d", res.ExitCode, res.CancelMode, res.Killed, locks())
-		if !res.Killed {
-			t.Skip("restic finished its clean-up within 1 ms; nothing was killed")
+		if !res.Killed || res.PID == 0 {
+			t.Fatalf("killed %v pid %d: restic was terminated without an interrupt", res.Killed, res.PID)
 		}
 		if n := locks(); n != 1 {
 			t.Fatalf("locks/ holds %d object(s) after a kill, want the killed restic's one", n)

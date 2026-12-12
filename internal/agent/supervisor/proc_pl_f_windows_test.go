@@ -139,3 +139,49 @@ func TestServiceModeWithoutAnyConsoleIsGraceful(t *testing.T) {
 		t.Fatalf("helper report %+v: a service-mode stop in a process without a console must be graceful", rep)
 	}
 }
+
+// PL-F fix 1, F2: a killed child's process object outlives it while another
+// process holds a handle to it (measured: the console host it was attached
+// to), and restic keeps a lock whose PID still opens. Run returns only once
+// the PID no longer opens. Here the test itself holds the handle for a second
+// after the kill.
+func TestKilledChildIsGoneWhenRunReturns(t *testing.T) {
+	spec := fakeSpec(t, "hang_graceful", restic.KindBackup)
+	testHookNoInterrupt.Store(true)
+	defer testHookNoInterrupt.Store(false)
+	held := make(chan windows.Handle, 1)
+	testHookChildStarted = func(pid int) {
+		h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+		if err != nil {
+			t.Errorf("open child: %v", err)
+			return
+		}
+		held <- h
+		go func() {
+			_, _ = windows.WaitForSingleObject(h, windows.INFINITE)
+			time.Sleep(time.Second) // the holder lets go a second after the child died
+			_ = windows.CloseHandle(h)
+		}()
+	}
+	defer func() { testHookChildStarted = nil }()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	cancelWhenReady(&spec, cancel, ErrServiceStop)
+	res, err := verified(t, spec).Run(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Killed {
+		t.Fatal("the child was not killed")
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(res.PID))
+	if err == nil {
+		var code uint32
+		_ = windows.GetExitCodeProcess(h, &code)
+		_ = windows.CloseHandle(h)
+		if code != stillActive {
+			t.Fatalf("the killed child's PID still opens (exit code %#x) when Run returns: an unlock now would keep its lock", code)
+		}
+	}
+	<-held
+}

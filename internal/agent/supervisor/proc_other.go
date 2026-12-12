@@ -5,6 +5,8 @@ package supervisor
 import (
 	"os"
 	"os/exec"
+	"syscall"
+	"time"
 )
 
 // control manages one child's lifetime off Windows (CI and development): there
@@ -25,6 +27,19 @@ func (c *control) interrupt() error { return c.proc.Signal(os.Interrupt) }
 func (c *control) terminate() error { return c.proc.Kill() }
 
 func (c *control) terminateMemory() error { return c.proc.Kill() }
+
+// killedBy reports whether the Kill ended the child (it died of SIGKILL); a
+// child that had already exited has its own status.
+func (c *control) killedBy(ps *os.ProcessState) bool {
+	if ps == nil {
+		return false
+	}
+	ws, ok := ps.Sys().(syscall.WaitStatus)
+	return ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL
+}
+
+// waitGone has nothing to wait for off Windows: a reaped child's PID is gone.
+func (c *control) waitGone(time.Duration) bool { return true }
 
 // memoryLimit never fires: there is no cap to hit.
 func (c *control) memoryLimit() <-chan struct{} { return nil }

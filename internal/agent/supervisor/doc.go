@@ -68,8 +68,13 @@
 // does the child get CREATE_NO_WINDOW and a stop terminate it. A child that
 // ignores the interrupt is terminated after the grace period. Result.CancelMode
 // records which way it went ("graceful" or "terminated"), and Result.Killed
-// says the child was ended by force (a cancel's terminate or the memory cap):
+// says the child was ended by force (a cancel's terminate or the memory cap)
+// while it was still running: the termination carries its own exit code, so a
+// child that had already exited on its own keeps its exit and is not killed.
 // restic could not remove its lock, and the agent records the run for its next
-// "restic unlock". Off Windows the interrupt is SIGINT and the hard stop is
+// "restic unlock". On the same host restic treats a lock as stale once its PID
+// no longer opens, and a killed process's object can outlive it while another
+// process (measured: the console host) holds a handle; Run therefore returns
+// only once the PID no longer opens, waiting at most processGoneWait (5 s). Off Windows the interrupt is SIGINT and the hard stop is
 // Kill.
 package supervisor

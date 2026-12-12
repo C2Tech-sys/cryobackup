@@ -93,3 +93,50 @@ func TestKilledOnlyWhenTerminated(t *testing.T) {
 		}
 	})
 }
+
+// PL-F fix 1, F1(a): the grace runs out, but by the time the termination is
+// sent the child has already exited on its own after honouring the interrupt.
+// It was not killed: Killed is false, the stop was graceful, and its own exit
+// (130) is reported.
+func TestTerminationAfterTheChildExitedIsNotAKill(t *testing.T) {
+	spec := fakeSpec(t, "hang_graceful", restic.KindBackup)
+	spec.CancelGrace = time.Millisecond
+	testHookBeforeTerminate = func() { time.Sleep(1500 * time.Millisecond) } // the child exits 130 meanwhile
+	defer func() { testHookBeforeTerminate = nil }()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	cancelWhenReady(&spec, cancel, ErrServiceStop)
+	res, err := verified(t, spec).Run(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Killed || res.CancelMode != CancelGraceful || res.ExitCode != 130 || res.Restic.Outcome != restic.OutcomeInterrupted {
+		t.Fatalf("killed %v mode %q exit %d outcome %s: a child that had exited before the termination was not killed",
+			res.Killed, res.CancelMode, res.ExitCode, res.Restic.Outcome)
+	}
+}
+
+// The termination ends a child that is still running: killed, and the stop
+// still maps to 130.
+func TestTerminationOfARunningChildIsAKill(t *testing.T) {
+	spec := fakeSpec(t, "hang_graceful", restic.KindBackup)
+	testHookNoInterrupt.Store(true)
+	defer testHookNoInterrupt.Store(false)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	cancelWhenReady(&spec, cancel, ErrServiceStop)
+	sup := verified(t, spec)
+	res, err := sup.Run(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Killed || res.CancelMode != CancelTerminated || res.ExitCode != 130 || res.Restic.Outcome != restic.OutcomeInterrupted {
+		t.Fatalf("killed %v mode %q exit %d outcome %s, want killed/terminated/130/interrupted", res.Killed, res.CancelMode, res.ExitCode, res.Restic.Outcome)
+	}
+	if res.PID == 0 {
+		t.Error("Result.PID is not set")
+	}
+	if len(sup.RunningPIDs()) != 0 {
+		t.Errorf("RunningPIDs = %v after the run ended", sup.RunningPIDs())
+	}
+}

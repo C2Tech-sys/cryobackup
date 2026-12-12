@@ -4,6 +4,7 @@ package supervisor
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,15 @@ const (
 // statusNoMemory (STATUS_NO_MEMORY) is the exit code a child gets when the
 // supervisor ends it after it hit the memory cap.
 const statusNoMemory = 0xC0000017
+
+// terminatedExitCode is the exit code a child gets when the supervisor ends it
+// after a cancel: an NTSTATUS-shaped customer code (bit 29) that neither
+// restic nor Windows uses, so that killedBy can tell a child the termination
+// ended from one that had already exited (Run maps it to 130).
+const terminatedExitCode = 0xE0C20130
+
+// stillActive is STILL_ACTIVE, the exit code of a running process.
+const stillActive = 259
 
 // jobAssociateCompletionPort is JOBOBJECT_ASSOCIATE_COMPLETION_PORT.
 type jobAssociateCompletionPort struct {
@@ -299,9 +309,44 @@ func (c *control) interrupt() error {
 	return windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, c.pid)
 }
 
-// terminate ends the child through the job object (exit code 130), or through
-// the process handle when there is no job.
-func (c *control) terminate() error { return c.kill(130) }
+// terminate ends the child through the job object (exit code
+// terminatedExitCode), or through the process handle when there is no job.
+func (c *control) terminate() error { return c.kill(terminatedExitCode) }
+
+// killedBy reports, after the child has exited, whether terminate or
+// terminateMemory ended it: its exit code is theirs. A child that exited on
+// its own before the termination arrived has its own code.
+func (c *control) killedBy(ps *os.ProcessState) bool {
+	if ps == nil {
+		return false
+	}
+	code := uint32(ps.ExitCode())
+	return code == terminatedExitCode || code == statusNoMemory
+}
+
+// waitGone waits, up to bound, until the child's process id no longer opens:
+// its process object is gone, as restic's own lock check (same host: does the
+// PID open?) needs it to be. A PID that opens as a running process again has
+// been reused by a new one; there is nothing to wait for then.
+func (c *control) waitGone(bound time.Duration) bool {
+	deadline := time.Now().Add(bound)
+	for {
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, c.pid)
+		if err != nil {
+			return true
+		}
+		var code uint32
+		qerr := windows.GetExitCodeProcess(h, &code)
+		_ = windows.CloseHandle(h)
+		if qerr == nil && code == stillActive {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
 
 // terminateMemory ends a child that hit the memory cap (exit STATUS_NO_MEMORY).
 func (c *control) terminateMemory() error { return c.kill(statusNoMemory) }
