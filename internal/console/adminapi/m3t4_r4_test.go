@@ -249,6 +249,7 @@ func TestR4EveryBannerIsPinnedToItsRow(t *testing.T) { // r4 low 4 (A20)
 		"C13": "clock", "C16": "release_manifest", "C16b": "release_manifest", "C17": "gateway", "C17b": "gateway",
 		"C19": "jobs", "C19b": "jobs", "C20": "digest", "C21": "smtp",
 		"C22": "escrow", "C22b": "escrow", // P22-H: retired devices whose escrow verification fails (ADR 0030)
+		"host_stalled": "host", // PL-N: the host-stall detector's banner, a named id
 	}
 	got := map[string]string{}
 	for row, ids := range healthRowBanners {
