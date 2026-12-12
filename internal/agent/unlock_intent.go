@@ -2,6 +2,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -20,9 +23,14 @@ import (
 // fails after the stale runs were closed, does not lose it: the next start
 // reads it and runs "restic unlock" (startUnlock). An id leaves the set only
 // when an unlock started after it was added has succeeded; a failed unlock
-// keeps it. "restic unlock" (never --remove-all) removes stale locks only: a
-// lock whose process is gone on this host, or one older than restic's
-// staleness bound.
+// keeps it, and so does an unlock that succeeded while a lock that run left is
+// still in the repository (verifyUnlock). "restic unlock" (never --remove-all)
+// removes stale locks only: a lock whose process is gone on this host, or one
+// older than restic's staleness bound.
+//
+// An entry is "<run id>" (a run the start closed: the previous process's
+// restic, whose process id is not known) or "<run id>:<pid>" (a restic this
+// process killed; restic writes its pid into the lock).
 
 // unlockResult is what one "restic unlock" reported.
 type unlockResult struct {
@@ -32,6 +40,10 @@ type unlockResult struct {
 	// said nothing (restic 0.19.1 prints "successfully removed <n> locks"
 	// only when it removed at least one).
 	removed int
+	// kept are the intent entries the unlock was run for whose lock is still
+	// in the repository after it, or all of them when that could not be
+	// read (verifyUnlock). They stay in the intent.
+	kept []string
 }
 
 // unlockRemovedRE is restic's own report of a successful unlock that removed
@@ -71,10 +83,129 @@ func (a *Agent) runRestic(ctx context.Context, id string, spec supervisor.Spec) 
 	if err == nil && res.Killed && id != "" {
 		a.log.Warn("restic was ended by force and may have left its repository lock; the next agent start runs restic unlock",
 			"run", id, "kind", string(spec.Command.Kind), "cancel_mode", res.CancelMode)
-		a.addUnlockIntent(context.WithoutCancel(ctx), id)
+		entry := id
+		if res.PID > 0 {
+			entry += ":" + strconv.Itoa(res.PID)
+		}
+		a.addUnlockIntent(context.WithoutCancel(ctx), entry)
 	}
 	return res, err
 }
+
+// entryPID is the process id of an intent entry, 0 when it has none.
+func entryPID(entry string) int {
+	i := strings.LastIndexByte(entry, ':')
+	if i < 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(entry[i+1:])
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// without returns ids minus drop.
+func without(ids, drop []string) []string {
+	d := make(map[string]bool, len(drop))
+	for _, id := range drop {
+		d[id] = true
+	}
+	var out []string
+	for _, id := range ids {
+		if !d[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// maxLocksChecked bounds the locks verifyUnlock reads one by one.
+const maxLocksChecked = 64
+
+var lockIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// verifyUnlock reads the locks left in the repository after an unlock that
+// succeeded ("restic list locks", then "restic cat lock" for each, both
+// --no-lock) and returns the entries of ids whose lock is still there. An
+// unlock can succeed and keep a lock: restic treats a lock of this host as
+// stale only once its process is gone, and a killed process can linger for a
+// moment (supervisor.Result.Killed). A lock counts as left by an entry when it
+// is this host's and its pid is the entry's; an entry without a pid (the
+// previous process's restic) is kept while any lock of this host remains whose
+// pid is not a restic this agent is running now. When the locks cannot be read
+// nothing is proven, and every entry is kept. Only the lock's host name and
+// pid are read; nothing of a lock is logged.
+func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return ids
+	}
+	list, err := a.resticDocument(ctx, []string{"list", "locks", "--no-lock"})
+	if err != nil {
+		return ids
+	}
+	live := a.sup.RunningPIDs()
+	left := map[int]bool{}
+	stranger := false
+	checked := 0
+	for _, line := range strings.Split(string(list), "\n") {
+		id := strings.TrimSpace(line)
+		if id == "" {
+			continue
+		}
+		if !lockIDRE.MatchString(id) || checked == maxLocksChecked {
+			return ids
+		}
+		checked++
+		b, err := a.resticDocument(ctx, []string{"cat", "lock", id, "--no-lock"})
+		if err != nil {
+			return ids
+		}
+		var l struct {
+			Hostname string `json:"hostname"`
+			PID      int    `json:"pid"`
+		}
+		if err := json.Unmarshal(b, &l); err != nil {
+			return ids
+		}
+		if !strings.EqualFold(l.Hostname, host) || live[l.PID] {
+			continue // another host's lock, or a restic of this agent's that is running
+		}
+		left[l.PID] = true
+		stranger = true
+	}
+	var kept []string
+	for _, e := range ids {
+		if pid := entryPID(e); pid > 0 && left[pid] || pid == 0 && stranger {
+			kept = append(kept, e)
+		}
+	}
+	return kept
+}
+
+// resticDocument runs one read-only restic command of the unlock check and
+// returns its stdout; a run that does not exit 0 is an error. It runs as kind
+// unlock, a step of the unlock (the supervisor captures an unlock's stdout).
+func (a *Agent) resticDocument(ctx context.Context, args []string) ([]byte, error) {
+	spec, err := a.baseSpec(restic.Command{Kind: restic.KindUnlock, Args: args})
+	if err != nil {
+		return nil, err
+	}
+	res, err := a.sup.Run(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	if res.ExitCode != 0 {
+		return nil, errUnlockCheck
+	}
+	return res.Stdout, nil
+}
+
+var errUnlockCheck = errors.New("agent: the repository's locks could not be read")
 
 // unlockIntent returns the ids in the unlock intent.
 func (a *Agent) unlockIntent(ctx context.Context) ([]string, error) {

@@ -113,7 +113,7 @@ func plbOptions(t *testing.T, calls *atomic.Int32, fails int32) (Options, *plbEv
 	sink := &plbEventSink{}
 	o.eventHook = sink.hook
 	o.startUnlockDelays = []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, 10 * time.Millisecond, 10 * time.Millisecond}
-	o.startUnlockRun = func(ctx context.Context) (unlockResult, error) {
+	o.startUnlockRun = func(ctx context.Context, _ []string) (unlockResult, error) {
 		if n := calls.Add(1); n <= fails {
 			return unlockResult{exit: 1, class: restic.ClassNetwork, removed: -1}, nil
 		}
@@ -280,7 +280,7 @@ func (c *plbCapture) WithGroup(string) slog.Handler      { return c }
 // attempt.
 func TestStartUnlockStopsWithTheAgentAndGivesUp(t *testing.T) {
 	cap := &plbCapture{}
-	fail := func(context.Context) (unlockResult, error) {
+	fail := func(context.Context, []string) (unlockResult, error) {
 		return unlockResult{exit: 1, class: restic.ClassNetwork, removed: -1}, nil
 	}
 
@@ -299,7 +299,7 @@ func TestStartUnlockStopsWithTheAgentAndGivesUp(t *testing.T) {
 
 	// A context cancelled before the first attempt: no attempt at all.
 	var calls atomic.Int32
-	a2 := &Agent{o: Options{startUnlockRun: func(context.Context) (unlockResult, error) { calls.Add(1); return unlockResult{}, nil },
+	a2 := &Agent{o: Options{startUnlockRun: func(context.Context, []string) (unlockResult, error) { calls.Add(1); return unlockResult{}, nil },
 		startUnlockDelays: []time.Duration{time.Hour}}, log: slog.New(cap)}
 	cctx, ccancel := context.WithCancel(context.Background())
 	ccancel()
@@ -310,7 +310,7 @@ func TestStartUnlockStopsWithTheAgentAndGivesUp(t *testing.T) {
 
 	// Every attempt fails: it tries len(delays)+1 times and says so.
 	var n atomic.Int32
-	a3 := &Agent{o: Options{startUnlockRun: func(context.Context) (unlockResult, error) {
+	a3 := &Agent{o: Options{startUnlockRun: func(context.Context, []string) (unlockResult, error) {
 		n.Add(1)
 		return unlockResult{exit: 1, class: restic.ClassNetwork, removed: -1}, nil
 	}, startUnlockDelays: []time.Duration{time.Millisecond, time.Millisecond}}, log: slog.New(cap)}

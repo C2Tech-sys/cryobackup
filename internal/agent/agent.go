@@ -137,8 +137,8 @@ type Options struct {
 	restoreFetchFor         time.Duration                       // 0 = restoreFetchFor
 	restoreBeforeSideRemove func(top string)                    // tests: runs just before a failed side restore's folder is removed
 	// Unlock after a start that closed stale runs (restore_run.go, startUnlock). Production leaves both unset.
-	startUnlockRun    func(ctx context.Context) (unlockResult, error) // nil = run "restic unlock"
-	startUnlockDelays []time.Duration                                 // nil = startUnlockBackoff
+	startUnlockRun    func(ctx context.Context, ids []string) (unlockResult, error) // nil = run "restic unlock" and check the locks left
+	startUnlockDelays []time.Duration                                               // nil = startUnlockBackoff
 	// restoreFinishRun replaces the journal's FinishRun of a restore (tests:
 	// a close that fails). nil = a.jr.FinishRun.
 	restoreFinishRun func(ctx context.Context, rec api.RunRecord) error

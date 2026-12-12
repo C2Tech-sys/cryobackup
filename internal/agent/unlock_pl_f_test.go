@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -77,7 +79,7 @@ func TestHeartbeatProgressSurvivesUnlockAndSnapshotUpload(t *testing.T) {
 	progress := func() *api.Progress { return a.buildHeartbeat(context.Background()).Progress }
 	waitFor(t, "the backup's progress", 20*time.Second, func() bool { return progress() != nil })
 
-	if r, err := a.runStartUnlock(context.Background()); err != nil || r.exit != 0 {
+	if r, err := a.runStartUnlock(context.Background(), nil); err != nil || r.exit != 0 {
 		t.Fatalf("unlock: %+v %v", r, err)
 	}
 	if p := progress(); p == nil || p.RunID != plfRunID || p.FilesDone != 1 {
@@ -188,6 +190,8 @@ func TestStartUnlockSuccessIsWordedFromResticsReport(t *testing.T) {
 		"the unlock intent could not be read from the journal; no restic unlock at this start",
 		"the record of restore events already written could not be read; writing the event",
 		"the journal cannot record the Event Log entry of the restore either; the next agent start writes it",
+		"restic unlock after the stopped restore ran but a lock of a stopped run remains; the next agent start tries again",
+		"restic unlock at start ran but a lock of a stopped run remains; will try again",
 	} {
 		if !logx.FreeTextKept(m) {
 			t.Errorf("log message %q would be redacted by logx", m)
@@ -239,7 +243,10 @@ func TestFailedUnlockKeepsTheIntent(t *testing.T) {
 		t.Fatalf("unlock intent after a failed unlock = %q, want %q", v, plbRestoreID)
 	}
 	calls.Store(0)
-	o.startUnlockRun = func(context.Context) (unlockResult, error) { calls.Add(1); return unlockResult{removed: 1}, nil }
+	o.startUnlockRun = func(context.Context, []string) (unlockResult, error) {
+		calls.Add(1)
+		return unlockResult{removed: 1}, nil
+	}
 	run = start(t, o)
 	waitFor(t, "the retry on the next start", 20*time.Second, func() bool { return calls.Load() >= 1 })
 	time.Sleep(200 * time.Millisecond)
@@ -369,8 +376,9 @@ func TestKilledResticJoinsTheUnlockIntent(t *testing.T) {
 	if !res.Killed {
 		t.Fatalf("result %+v: the fake ignored the interrupt and must have been killed", res.CancelMode)
 	}
-	if v := plfKV(t, dir, journal.KVUnlockIntent); v != plfRunID {
-		t.Errorf("unlock intent = %q, want %q", v, plfRunID)
+	want := plfRunID + ":" + strconv.Itoa(res.PID) // the pid restic wrote into its lock
+	if v := plfKV(t, dir, journal.KVUnlockIntent); res.PID == 0 || v != want {
+		t.Errorf("unlock intent = %q, want %q", v, want)
 	}
 }
 
@@ -384,4 +392,111 @@ func TestGracefulStopLeavesNoUnlockIntent(t *testing.T) {
 	if v := plfKV(t, dir, journal.KVUnlockIntent); v != "" {
 		t.Errorf("unlock intent = %q after a graceful stop, want none", v)
 	}
+}
+
+// ---- fix round 1, F2: an unlock that succeeds but leaves a run's lock ----------
+
+const plfLockID = "3ef74e74c7f82a0dac74ef86cb30c6bf1a15422c62628d8062d8711b12beef2e"
+
+func plfSetKV(t *testing.T, dir, key, value string) {
+	t.Helper()
+	jr, err := journal.Open(context.Background(), journal.Options{Path: config.Layout{Root: dir}.JournalFile()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer jr.Close()
+	if err := jr.KVSet(context.Background(), key, value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func plfHost(t *testing.T) string {
+	t.Helper()
+	h, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// verifyUnlock attributes the locks left after an unlock to intent entries.
+func TestVerifyUnlockAttributesLeftLocks(t *testing.T) {
+	fc := newFakeConsole(t)
+	dir := enroll(t, fc)
+	fakerestic.Use(t, "backup_ok")
+	o := fakeOptions(t, dir)
+	o.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	a, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	host := plfHost(t)
+	killed, closed := plfRunID+":4242", plbBackupID
+	for _, c := range []struct {
+		name  string
+		locks string
+		want  []string
+	}{
+		{"no lock left", "", nil},
+		{"this host, the killed run's pid", plfLockID + "=" + host + "=4242", []string{killed, closed}},
+		{"this host, another pid", plfLockID + "=" + host + "=777", []string{closed}},
+		{"another host, same pid", plfLockID + "=other-host=4242", nil},
+		{"locks that cannot be read", "not-a-lock-id=" + host + "=4242", []string{killed, closed}},
+	} {
+		t.Setenv(fakerestic.Locks, c.locks)
+		got := a.verifyUnlock(context.Background(), []string{killed, closed})
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("%s: kept = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// restic unlock exits 0 but the killed run's lock is still in the repository
+// (restic did not see it as stale): the intent is kept, every attempt is
+// made, and the next start tries again.
+func TestUnlockSucceededButLockRemainsKeepsTheIntent(t *testing.T) {
+	fc := newFakeConsole(t)
+	dir := enroll(t, fc)
+	fakerestic.Use(t, "backup_ok")
+	t.Setenv(fakerestic.Locks, plfLockID+"="+plfHost(t)+"=4242")
+	cap := &plbCapture{}
+	o := fakeOptions(t, dir)
+	o.Logger = slog.New(cap)
+	o.startUnlockDelays = []time.Duration{10 * time.Millisecond, 10 * time.Millisecond}
+	entry := plfRunID + ":4242"
+	plfSetKV(t, dir, journal.KVUnlockIntent, entry)
+
+	run := start(t, o)
+	gaveUp := func() bool {
+		cap.mu.Lock()
+		defer cap.mu.Unlock()
+		for _, m := range cap.msgs {
+			if strings.HasPrefix(m, "restic unlock at start gave up") {
+				return true
+			}
+		}
+		return false
+	}
+	waitFor(t, "the unlock to give up", 30*time.Second, gaveUp)
+	run.stop()
+	if v := plfKV(t, dir, journal.KVUnlockIntent); v != entry {
+		t.Fatalf("unlock intent = %q after an unlock that left the run's lock, want %q kept", v, entry)
+	}
+	cap.mu.Lock()
+	for _, m := range cap.msgs {
+		if strings.HasPrefix(m, "restic unlock at start removed") || strings.HasPrefix(m, "restic unlock at start ran and succeeded") {
+			t.Errorf("success logged although the lock remains: %q", m)
+		}
+	}
+	cap.mu.Unlock()
+
+	// The lock is gone by the next start: the intent clears.
+	t.Setenv(fakerestic.Locks, "")
+	run = start(t, o)
+	waitFor(t, "the intent to clear", 30*time.Second, func() bool {
+		v, _, _ := run.a.jr.KVGet(context.Background(), journal.KVUnlockIntent)
+		return v == ""
+	})
+	run.stop()
 }

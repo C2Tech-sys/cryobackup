@@ -226,12 +226,17 @@ func (a *Agent) restoreUnlock(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	ids, _ := a.unlockIntent(ctx)
-	r, err := a.runUnlock(ctx)
+	r, err := a.runUnlock(ctx, ids)
 	if err != nil || r.exit != 0 {
 		a.log.Warn("restic unlock after the stopped restore did not succeed", "restore", id, "exit", r.exit)
 		return
 	}
-	a.clearUnlockIntent(ctx, ids)
+	a.clearUnlockIntent(ctx, without(ids, r.kept))
+	if len(r.kept) > 0 {
+		a.log.Warn("restic unlock after the stopped restore ran but a lock of a stopped run remains; the next agent start tries again",
+			"restore", id, "runs_left", len(r.kept))
+		return
+	}
 	a.unlockSucceeded("restic unlock after the stopped restore removed stale repository locks",
 		"restic unlock after the stopped restore ran and succeeded", r, "restore", id)
 }
@@ -310,12 +315,23 @@ func (a *Agent) startUnlock(ctx context.Context, ids []string) {
 			return
 		}
 		var err error
-		r, err = run(ctx)
-		if err == nil && r.exit == 0 {
+		r, err = run(ctx, ids)
+		if err == nil && r.exit == 0 && len(r.kept) == 0 {
 			a.clearUnlockIntent(context.WithoutCancel(ctx), ids)
 			a.unlockSucceeded("restic unlock at start removed stale repository locks", "restic unlock at start ran and succeeded",
 				r, "attempt", i+1, "runs", len(ids))
 			return
+		}
+		if err == nil && r.exit == 0 {
+			// restic succeeded but a lock of a run it was meant for is still
+			// there: those runs stay in the intent and are tried again.
+			a.clearUnlockIntent(context.WithoutCancel(ctx), without(ids, r.kept))
+			ids = r.kept
+			r.class = restic.ClassLock
+			if i+1 < attempts {
+				a.log.Warn("restic unlock at start ran but a lock of a stopped run remains; will try again", "attempt", i+1, "runs_left", len(ids))
+			}
+			continue
 		}
 		if ctx.Err() != nil {
 			a.log.Info("restic unlock at start stopped with the agent", "attempt", i+1)
@@ -332,20 +348,22 @@ func (a *Agent) startUnlock(ctx context.Context, ids []string) {
 		"exit", r.exit, "class", string(r.class))
 }
 
-// runStartUnlock is one start-time "restic unlock", bounded by
-// startUnlockTimeout and by ctx.
-func (a *Agent) runStartUnlock(ctx context.Context) (unlockResult, error) {
+// runStartUnlock is one start-time "restic unlock" for the intent entries ids,
+// bounded by startUnlockTimeout and by ctx.
+func (a *Agent) runStartUnlock(ctx context.Context, ids []string) (unlockResult, error) {
 	actx, cancel := context.WithTimeout(ctx, startUnlockTimeout)
 	defer cancel()
-	return a.runUnlock(actx)
+	return a.runUnlock(actx, ids)
 }
 
 // runUnlock is one "restic unlock" (never --remove-all) against the device
 // repository. It reports the exit code, restic's dominant stderr class and the
 // number of locks restic said it removed; err is set when restic could not be
-// run at all (the binary guard, a missing binary). "restic unlock" takes no
-// lock of its own, so it is run without a run id (runRestic).
-func (a *Agent) runUnlock(ctx context.Context) (unlockResult, error) {
+// run at all (the binary guard, a missing binary). After an exit 0 it checks
+// which of the intent entries ids still have a lock in the repository
+// (verifyUnlock, unlockResult.kept). "restic unlock" takes no lock of its own,
+// so it is run without a run id (runRestic).
+func (a *Agent) runUnlock(ctx context.Context, ids []string) (unlockResult, error) {
 	cmd, err := restic.Unlock(false, restic.Common{})
 	if err != nil {
 		return unlockResult{exit: -1, class: restic.ClassInternal, removed: -1}, err
@@ -358,7 +376,11 @@ func (a *Agent) runUnlock(ctx context.Context) (unlockResult, error) {
 	if err != nil {
 		return unlockResult{exit: -1, class: restic.ClassInternal, removed: -1}, err
 	}
-	return unlockResult{exit: res.ExitCode, class: restic.StderrClass(res.ExitError, res.Counts), removed: unlockRemoved(res.Stdout)}, nil
+	r := unlockResult{exit: res.ExitCode, class: restic.StderrClass(res.ExitError, res.Counts), removed: unlockRemoved(res.Stdout)}
+	if r.exit == 0 {
+		r.kept = a.verifyUnlock(ctx, ids)
+	}
+	return r, nil
 }
 
 // ---- places on the device ---------------------------------------------------
