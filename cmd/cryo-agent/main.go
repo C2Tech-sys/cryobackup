@@ -231,6 +231,23 @@ func signalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 }
 
+// swallowConsoleInterrupts makes the service ignore console interrupts
+// (CTRL_C_EVENT, CTRL_BREAK_EVENT). In service mode the supervisor gives the
+// process a windowless console that restic shares, so that a stop can reach
+// restic with CTRL_BREAK (PL-F). Go's default handling of an interrupt the
+// program does not watch is to exit, so an event sent to the whole console
+// (process group 0) would end the service. The SCM's Stop stays the only way
+// to stop it. The supervisor addresses restic's own process group, never the
+// agent's.
+func swallowConsoleInterrupts() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt)
+	go func() {
+		for range c {
+		}
+	}()
+}
+
 func cmdRun(args []string, stderr io.Writer) int {
 	fs := newFlagSet("run", stderr)
 	var cf commonFlags
@@ -250,6 +267,7 @@ func cmdRun(args []string, stderr io.Writer) int {
 	}
 	if isSvc {
 		opts.ServiceMode = true
+		swallowConsoleInterrupts()
 		if el, err := openEventLog(); err == nil {
 			opts.EventLog = el
 			defer el.Close()

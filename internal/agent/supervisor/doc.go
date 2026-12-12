@@ -10,8 +10,9 @@
 //     against PinnedVersion (ErrVersionMismatch). A refused binary is never run.
 //  2. Build the child's environment with restic.Env.Environ, the only way a
 //     secret reaches it (DH3).
-//  3. Start the child (CREATE_NEW_PROCESS_GROUP; CREATE_NO_WINDOW in service
-//     mode) and, on Windows, assign it to a job object with
+//  3. Start the child (CREATE_NEW_PROCESS_GROUP; in service mode it shares the
+//     agent's windowless console, CREATE_NO_WINDOW only when none can be had)
+//     and, on Windows, assign it to a job object with
 //     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE and an optional process memory cap, so
 //     a crashed agent cannot leave restic running. With a cap, the job's
 //     completion port reports JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT; a child
@@ -49,20 +50,31 @@
 //     written to the run log as a "cryo_supervisor_note" line and kept in
 //     Result.Cancel.
 //
-// Document commands (snapshots, version, cat config, stats, find) have their
-// stdout captured into Result.Stdout (64 MiB cap) instead of decoded as a
-// stream.
+// Document commands (snapshots, version, cat config, stats, find), and unlock
+// (whose only stdout is its removed-locks count), have their stdout captured
+// into Result.Stdout (64 MiB cap) instead of decoded as a stream.
 //
-// # Cancellation (L-CANCEL-1, still an open lab test)
+// # Cancellation (L-CANCEL-1)
 //
-// The intended graceful stop is CTRL_BREAK_EVENT to the child's process group
-// so restic exits 130 and removes its lock (§6.6). It reaches the child only
-// when agent and child share a console, which is the case in console mode
-// ("cryo-agent run") and not in service mode, where the child is started with
-// CREATE_NO_WINDOW and the call fails. A failed interrupt goes straight to
-// TerminateJobObject; an interrupt that is ignored goes there after the grace
-// period. The leftover lock goes stale after 30 minutes and is harmless
-// (engine §2.1). Result.CancelMode records which way it went ("graceful" or
-// "terminated") so the lab test can read it from the logs. Off Windows the
-// interrupt is SIGINT and the hard stop is Kill.
+// The graceful stop is CTRL_BREAK_EVENT to the child's process group, so
+// restic exits 130 and removes its lock (§6.6). The event reaches only
+// processes attached to the caller's console. In console mode ("cryo-agent
+// run") the child shares the agent's console. A service has no console, so
+// the first service-mode start gives the agent one without a window
+// (shareConsole: AllocConsoleWithOptions with no window, or AllocConsole with
+// its window hidden where that call does not exist) and the child shares it
+// (PL-F; before, a service-mode child had a console of its own, the interrupt
+// never reached it and every stop was a kill). Only if no console can be had
+// does the child get CREATE_NO_WINDOW and a stop terminate it. A child that
+// ignores the interrupt is terminated after the grace period. Result.CancelMode
+// records which way it went ("graceful" or "terminated"), and Result.Killed
+// says the child was ended by force (a cancel's terminate or the memory cap)
+// while it was still running: the termination carries its own exit code, so a
+// child that had already exited on its own keeps its exit and is not killed.
+// restic could not remove its lock, and the agent records the run for its next
+// "restic unlock". On the same host restic treats a lock as stale once its PID
+// no longer opens, and a killed process's object can outlive it while another
+// process (measured: the console host) holds a handle; Run therefore returns
+// only once the PID no longer opens, waiting at most processGoneWait (5 s). Off Windows the interrupt is SIGINT and the hard stop is
+// Kill.
 package supervisor

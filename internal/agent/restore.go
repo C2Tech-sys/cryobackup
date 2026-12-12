@@ -164,8 +164,13 @@ func (a *Agent) runRestore(ctx context.Context, rec api.RunRecord) {
 		a.eventLog("error", eventRestoreFailed, "a restore record did not validate and was closed as failed/other (agent bug)")
 		closed.Outcome, closed.Stats = restic.OutcomeFailed, api.RunStats{RestoreResult: api.RestoreResultOther}
 	}
-	if err := a.jr.FinishRun(jctx, closed); err != nil {
-		a.log.Error("restore run could not be closed in the journal", "restore", rec.ID, "err", err.Error())
+	finish := a.jr.FinishRun
+	if a.o.restoreFinishRun != nil {
+		finish = a.o.restoreFinishRun
+	}
+	finishErr := finish(jctx, closed)
+	if finishErr != nil {
+		a.log.Error("restore run could not be closed in the journal", "restore", rec.ID, "err", finishErr.Error())
 	}
 	// One source for the numbers (ADR 0035, Decision 7): the line is built from
 	// the closed record exactly as it is journaled and sent, after a removed
@@ -175,8 +180,26 @@ func (a *Agent) runRestore(ctx context.Context, rec api.RunRecord) {
 	case restic.OutcomeSuccess, restic.OutcomePartial:
 		a.eventLog("info", eventRestoreDone, "restore finished: "+string(closed.Outcome))
 	default:
+		if finishErr != nil && !a.restoreEventSentOpen(jctx, rec.ID) {
+			return
+		}
 		a.eventLog("error", eventRestoreFailed, restoreFailedMessage(closed))
 	}
+}
+
+// restoreEventSentOpen is asked before the Event Log 1021 of a restore whose
+// run could not be closed in the journal: that run is still open, and the next
+// start closes it and writes 1021 itself (noteClosedAtStart). So that the run
+// gets exactly one, the 1021 is written now only if the journal records that
+// it was (journal.KVRestoreEventSent; the start then writes none); if the
+// journal cannot record even that, the start's is the one, and the device log
+// says so now.
+func (a *Agent) restoreEventSentOpen(ctx context.Context, id string) bool {
+	if err := a.kvSetAdd(ctx, journal.KVRestoreEventSent, id); err != nil {
+		a.log.Error("the journal cannot record the Event Log entry of the restore either; the next agent start writes it", "restore", id, "err", err.Error())
+		return false
+	}
+	return true
 }
 
 // restoreFinishedAttrs are the attributes of the "restore finished" device-log

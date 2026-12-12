@@ -4,6 +4,7 @@ package supervisor
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,15 @@ const (
 // statusNoMemory (STATUS_NO_MEMORY) is the exit code a child gets when the
 // supervisor ends it after it hit the memory cap.
 const statusNoMemory = 0xC0000017
+
+// terminatedExitCode is the exit code a child gets when the supervisor ends it
+// after a cancel: an NTSTATUS-shaped customer code (bit 29) that neither
+// restic nor Windows uses, so that killedBy can tell a child the termination
+// ended from one that had already exited (Run maps it to 130).
+const terminatedExitCode = 0xE0C20130
+
+// stillActive is STILL_ACTIVE, the exit code of a running process.
+const stillActive = 259
 
 // jobAssociateCompletionPort is JOBOBJECT_ASSOCIATE_COMPLETION_PORT.
 type jobAssociateCompletionPort struct {
@@ -50,14 +60,84 @@ type control struct {
 	portDone chan struct{}
 }
 
-// prepare sets the creation flags: a new process group (so CTRL_BREAK_EVENT can
-// address the child alone) and, in service mode, no console window.
+// prepare sets the creation flags: a new process group, so CTRL_BREAK_EVENT
+// can address the child alone. In service mode (spec.NoWindow) the child
+// shares this process's console, which shareConsole provides without a window,
+// because CTRL_BREAK_EVENT reaches only processes attached to the caller's own
+// console: a child with a console of its own (CREATE_NO_WINDOW) could only be
+// killed, and a killed restic leaves its repository lock behind (PL-F).
+// CREATE_NO_WINDOW remains the fallback when no console can be had.
 func prepare(cmd *exec.Cmd, spec Spec) {
 	flags := uint32(windows.CREATE_NEW_PROCESS_GROUP)
-	if spec.NoWindow {
+	if spec.NoWindow && !shareConsole() {
 		flags |= windows.CREATE_NO_WINDOW
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
+}
+
+// Console allocation. x/sys/windows has no wrapper for these calls.
+var (
+	procAllocConsoleWithOptions = windows.NewLazySystemDLL("kernel32.dll").NewProc("AllocConsoleWithOptions")
+	procAllocConsole            = windows.NewLazySystemDLL("kernel32.dll").NewProc("AllocConsole")
+	procGetConsoleWindow        = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow")
+	procShowWindow              = windows.NewLazySystemDLL("user32.dll").NewProc("ShowWindow")
+)
+
+// ALLOC_CONSOLE_OPTIONS and its values (consoleapi.h).
+type allocConsoleOptions struct {
+	mode          uint32 // ALLOC_CONSOLE_MODE
+	useShowWindow int32  // BOOL
+	showWindow    uint16 // WORD
+}
+
+const (
+	allocConsoleModeNoWindow    = 2 // ALLOC_CONSOLE_MODE_NO_WINDOW
+	allocConsoleResultNoConsole = 0 // ALLOC_CONSOLE_RESULT_NO_CONSOLE
+	swHide                      = 0 // SW_HIDE
+)
+
+var (
+	consoleOnce   sync.Once
+	consoleShared bool
+)
+
+// shareConsole makes sure this process is attached to a console its children
+// can share, once per process, and reports whether it is. A process started
+// from a console (console mode, tests) already has one. A service has none: it
+// gets a console without a window (AllocConsoleWithOptions with
+// ALLOC_CONSOLE_MODE_NO_WINDOW, Windows 11 24H2 and Windows Server 2025 on) or,
+// where that call does not exist, AllocConsole with its window hidden at once
+// (a service runs in session 0, whose desktop nobody sees). The console is
+// never read from or written to: the agent's children have their standard
+// handles set by the supervisor (pipes, or the null device).
+func shareConsole() bool {
+	consoleOnce.Do(func() { consoleShared = attachConsole() })
+	return consoleShared
+}
+
+func attachConsole() bool {
+	if procAllocConsoleWithOptions.Find() == nil {
+		opts := allocConsoleOptions{mode: allocConsoleModeNoWindow}
+		result := uint32(allocConsoleResultNoConsole)
+		hr, _, _ := procAllocConsoleWithOptions.Call(uintptr(unsafe.Pointer(&opts)), uintptr(unsafe.Pointer(&result)))
+		if int32(hr) >= 0 && result != allocConsoleResultNoConsole {
+			return true // a new console without a window, or the one already attached
+		}
+	}
+	if procAllocConsole.Find() != nil {
+		return false
+	}
+	r, _, err := procAllocConsole.Call()
+	if r == 0 {
+		// ERROR_ACCESS_DENIED: the process is attached to a console already.
+		return errors.Is(err, windows.ERROR_ACCESS_DENIED)
+	}
+	if procGetConsoleWindow.Find() == nil && procShowWindow.Find() == nil {
+		if hwnd, _, _ := procGetConsoleWindow.Call(); hwnd != 0 {
+			_, _, _ = procShowWindow.Call(hwnd, swHide)
+		}
+	}
+	return true
 }
 
 // newControl assigns the started child to a new job object. It always returns
@@ -219,17 +299,54 @@ func (c *control) memoryLimitHit() bool {
 	return c.memHit.Load()
 }
 
-// interrupt sends CTRL_BREAK_EVENT to the child's process group. UNCERTAIN
-// (L-CANCEL-1): it reaches the child only when agent and child share a console
-// (console mode); a service has none and the call fails, so the caller falls
-// back to terminate.
+// interrupt sends CTRL_BREAK_EVENT to the child's process group. It reaches
+// the child only when agent and child share a console: in console mode they
+// share the agent's, and in service mode the one shareConsole gave the agent.
+// Where no console could be had the child has its own, the event does not
+// reach it, and the caller terminates it after the grace (or at once when the
+// call fails).
 func (c *control) interrupt() error {
 	return windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, c.pid)
 }
 
-// terminate ends the child through the job object (exit code 130), or through
-// the process handle when there is no job.
-func (c *control) terminate() error { return c.kill(130) }
+// terminate ends the child through the job object (exit code
+// terminatedExitCode), or through the process handle when there is no job.
+func (c *control) terminate() error { return c.kill(terminatedExitCode) }
+
+// killedBy reports, after the child has exited, whether terminate or
+// terminateMemory ended it: its exit code is theirs. A child that exited on
+// its own before the termination arrived has its own code.
+func (c *control) killedBy(ps *os.ProcessState) bool {
+	if ps == nil {
+		return false
+	}
+	code := uint32(ps.ExitCode())
+	return code == terminatedExitCode || code == statusNoMemory
+}
+
+// waitGone waits, up to bound, until the child's process id no longer opens:
+// its process object is gone, as restic's own lock check (same host: does the
+// PID open?) needs it to be. A PID that opens as a running process again has
+// been reused by a new one; there is nothing to wait for then.
+func (c *control) waitGone(bound time.Duration) bool {
+	deadline := time.Now().Add(bound)
+	for {
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, c.pid)
+		if err != nil {
+			return true
+		}
+		var code uint32
+		qerr := windows.GetExitCodeProcess(h, &code)
+		_ = windows.CloseHandle(h)
+		if qerr == nil && code == stillActive {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
 
 // terminateMemory ends a child that hit the memory cap (exit STATUS_NO_MEMORY).
 func (c *control) terminateMemory() error { return c.kill(statusNoMemory) }

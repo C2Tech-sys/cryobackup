@@ -30,6 +30,16 @@ const (
 	// Tree is a directory whose file names the "pathy" scenario puts into its
 	// error lines.
 	Tree = "CRYO_FAKE_TREE"
+	// UnlockRemoved, when set to a number, makes "unlock" print restic
+	// 0.19.1's report of the locks it removed ("successfully removed <n>
+	// locks"); unset, "unlock" prints nothing, as restic does when it
+	// removed none.
+	UnlockRemoved = "CRYO_FAKE_UNLOCK_REMOVED"
+	// Locks lists the locks "list locks" and "cat lock" report, as
+	// "<64-hex id>=<hostname>=<pid>" separated by commas; unset, there are
+	// none. "unlock" does not remove them (a lock restic did not see as
+	// stale).
+	Locks = "CRYO_FAKE_LOCKS"
 )
 
 // Dir is the fixture directory of restic 0.19.1.
@@ -94,10 +104,45 @@ func MaybeRun() {
 		os.Exit(backup(scenario))
 	case "restore":
 		os.Exit(restore(scenario, args))
+	case "list":
+		if len(args) > 1 && args[1] == "locks" {
+			for _, l := range fakeLocks() {
+				fmt.Println(l[0])
+			}
+			os.Exit(0)
+		}
+		os.Exit(2)
+	case "cat":
+		if len(args) > 2 && args[1] == "lock" {
+			for _, l := range fakeLocks() {
+				if l[0] == args[2] {
+					fmt.Printf("{\n  \"time\": \"2026-12-11T10:00:00Z\",\n  \"exclusive\": false,\n  \"hostname\": %q,\n  \"username\": \"x\",\n  \"pid\": %s\n}\n", l[1], l[2])
+					os.Exit(0)
+				}
+			}
+			fmt.Fprintln(os.Stderr, "Fatal: no matching ID found")
+			os.Exit(1)
+		}
+		os.Exit(2)
 	case "unlock":
+		if n := os.Getenv(UnlockRemoved); n != "" {
+			fmt.Println("successfully removed " + n + " locks")
+		}
 		os.Exit(0)
 	}
 	os.Exit(2)
+}
+
+// fakeLocks parses Locks into [id, hostname, pid] triples.
+func fakeLocks() [][3]string {
+	var out [][3]string
+	for _, l := range strings.Split(os.Getenv(Locks), ",") {
+		f := strings.Split(l, "=")
+		if len(f) == 3 {
+			out = append(out, [3]string{f[0], f[1], f[2]})
+		}
+	}
+	return out
 }
 
 // backupFuncs are backup scenarios written as code in the scenarios_*.go

@@ -85,8 +85,10 @@ type Spec struct {
 	RunLogPath string
 	// MaxRuntime cancels the run when exceeded (Result.LongRun); zero = none.
 	MaxRuntime time.Duration
-	// NoWindow starts the child with CREATE_NO_WINDOW (service mode). In console
-	// mode the child shares the console so CTRL_BREAK can reach it.
+	// NoWindow is service mode: the agent has no console of its own, and the
+	// child shares the windowless one the supervisor gives the agent (or, if
+	// none can be had, gets CREATE_NO_WINDOW). In console mode the child shares
+	// the agent's console. Either way CTRL_BREAK can reach it.
 	NoWindow bool
 	// MemoryLimitMiB caps the child's memory through the job object; zero = none.
 	MemoryLimitMiB int
@@ -133,7 +135,8 @@ type Result struct {
 	Cancel     restic.CancelCause
 	CancelMode string
 	Progress   Progress
-	// Stdout is the captured output of a document command (snapshots, version).
+	// Stdout is the captured output of a document command (snapshots, version)
+	// and of unlock (its removed-locks count).
 	Stdout []byte
 	// VSSFallbacks counts restic's "failed to create snapshot for [<volume>]"
 	// errors: volumes read live because their VSS snapshot failed
@@ -153,6 +156,19 @@ type Result struct {
 	// Spec.MemoryLimitMiB (JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT). A child that
 	// then died on its own is classified failed/memory.
 	MemoryLimitHit bool
+	// Killed is true when the supervisor ended the child by force
+	// (TerminateJobObject, TerminateProcess or Kill) while it was still
+	// running: after a cancel whose interrupt failed or was not honoured
+	// within the grace, or after the memory cap. A child that had already
+	// exited when the termination was sent is not killed and keeps its own
+	// exit code (control.killedBy reads how it ended). restic had no chance
+	// to remove its repository lock, so the caller records the run for the
+	// next "restic unlock" (agent PL-F). Run returns only once the killed
+	// process is gone (processGoneWait), so that unlock can see its lock as
+	// stale.
+	Killed bool
+	// PID is the child's process id (restic writes it into its lock).
+	PID int
 }
 
 // Supervisor runs restic children and remembers which binary it has verified.
@@ -162,7 +178,15 @@ type Supervisor struct {
 
 	progMu   sync.Mutex
 	progress Progress
-	active   atomic.Bool
+	// children are the process ids of the restic children running now
+	// (RunningPIDs).
+	childMu  sync.Mutex
+	children map[int]bool
+	// active counts the backup and restore children in progress, the runs
+	// whose progress the heartbeat reports (tracksProgress). A side run of the
+	// same supervisor (unlock, snapshots, a version query) never touches it,
+	// so its end cannot hide the progress of a backup still running (PL-F).
+	active atomic.Int32
 }
 
 type verifiedBinary struct {
@@ -176,9 +200,37 @@ type verifiedBinary struct {
 // New returns a Supervisor.
 func New() *Supervisor { return &Supervisor{verified: map[string]verifiedBinary{}} }
 
-// Progress returns the latest published sample of the run in progress.
+// RunningPIDs returns the process ids of the restic children this supervisor
+// runs at this moment: the locks they hold are live, not left behind.
+func (s *Supervisor) RunningPIDs() map[int]bool {
+	s.childMu.Lock()
+	defer s.childMu.Unlock()
+	out := make(map[int]bool, len(s.children))
+	for pid := range s.children {
+		out[pid] = true
+	}
+	return out
+}
+
+func (s *Supervisor) addChild(pid int) {
+	s.childMu.Lock()
+	defer s.childMu.Unlock()
+	if s.children == nil {
+		s.children = map[int]bool{}
+	}
+	s.children[pid] = true
+}
+
+func (s *Supervisor) dropChild(pid int) {
+	s.childMu.Lock()
+	defer s.childMu.Unlock()
+	delete(s.children, pid)
+}
+
+// Progress returns the latest published sample of the backup or restore in
+// progress; false when none is running.
 func (s *Supervisor) Progress() (Progress, bool) {
-	if !s.active.Load() {
+	if s.active.Load() == 0 {
 		return Progress{}, false
 	}
 	s.progMu.Lock()
@@ -436,10 +488,18 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 	// be set up degrades the child to interrupt and kill supervision only.
 	ctrl, _ := newControl(cmd, spec)
 	defer ctrl.close()
+	pid := cmd.Process.Pid
+	s.addChild(pid)
+	defer s.dropChild(pid)
+	if h := testHookChildStarted; h != nil {
+		h(pid)
+	}
 
 	st := &runState{kind: spec.Command.Kind, counts: make(restic.ErrorCounts), plain: make(restic.ErrorCounts), lastMoved: started}
-	s.active.Store(true)
-	defer s.active.Store(false)
+	if tracksProgress(spec.Command.Kind) {
+		s.active.Add(1)
+		defer s.active.Add(-1)
+	}
 
 	interval := spec.ProgressInterval
 	if interval <= 0 {
@@ -558,8 +618,8 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 			grace = DefaultCancelGrace
 		}
 		interrupted.Store(true)
-		if ctrl.interrupt() != nil {
-			// No way to ask politely (no console in service mode): go
+		if testHookNoInterrupt.Load() || ctrl.interrupt() != nil {
+			// No way to ask politely (the event could not be sent): go
 			// straight to the hard stop.
 			terminated.Store(true)
 			_ = ctrl.terminate()
@@ -569,6 +629,9 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 		case <-exited:
 			return
 		case <-time.After(grace):
+		}
+		if h := testHookBeforeTerminate; h != nil {
+			h()
 		}
 		terminated.Store(true)
 		_ = ctrl.terminate()
@@ -588,6 +651,10 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 	} else if waitErr != nil {
 		exit = -1
 	}
+	// The child counts as killed only if the termination ended it: one that
+	// exited on its own just before (restic honouring the interrupt within a
+	// short grace) has its own exit code, and that is what is reported.
+	killed := (terminated.Load() || memKilled.Load()) && ctrl.killedBy(cmd.ProcessState)
 	cause := restic.CancelCause(cancelCause.Load())
 	switch {
 	case cause == restic.CancelNone:
@@ -600,7 +667,7 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 			runLog.write([]byte(fmt.Sprintf(`{"message_type":"cryo_supervisor_note","note":"cancel requested during the memory-cap grace; the child was terminated at once and the memory cap decides the outcome","cancel_cause":%q,"exit_code":%d}`+"\n",
 				cancelCauseName(cause), exit)))
 		}
-	case terminated.Load(), exit == 130, interrupted.Load() && (exit < 0 || exit > 255):
+	case killed, exit == 130, interrupted.Load() && (exit < 0 || exit > 255):
 		// The supervisor stopped it: terminated through the job object (or
 		// Kill), restic's own 130 after honouring the interrupt, or a death
 		// by the interrupt itself (an NTSTATUS such as STATUS_CONTROL_C_EXIT
@@ -619,6 +686,20 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 
 	memHit := ctrl.memoryLimitHit() || memKilled.Load()
 	memDeath := memHit && memoryDeath(exit)
+	if killed {
+		// A killed restic's lock is stale to restic only once its process is
+		// gone (on the same host restic asks whether the PID still opens).
+		// The process has exited, but its object lives on while another
+		// process holds a handle to it: measured (PL-F), the console host the
+		// child was attached to keeps one for a moment after the kill, and an
+		// unlock run in that moment keeps the lock. Wait, bounded, until the
+		// PID no longer opens; the job object is released first.
+		ctrl.close()
+		if !ctrl.waitGone(processGoneWait) && runLog != nil {
+			runLog.write([]byte(fmt.Sprintf(`{"message_type":"cryo_supervisor_note","note":"the killed child's process was still present after the wait; an unlock now may keep its lock","wait_s":%d}`+"\n",
+				int(processGoneWait/time.Second))))
+		}
+	}
 
 	st.mu.Lock()
 	// The run's counts: every JSON error event plus the plain-text lines that
@@ -642,6 +723,7 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 		FailedFiles: st.failedFiles, Unparsed: st.unparsed, Elapsed: finished.Sub(started),
 		LongRun: longRun.Load(), Cancel: cause, Progress: st.latest, Stdout: captured.Bytes(),
 		VSSFallbacks: st.vssFallbacks, MemoryLimitHit: memHit,
+		Killed: killed, PID: pid,
 	}
 	for v := range st.vssVolumes {
 		res.VSSFallbackVolumes = append(res.VSSFallbackVolumes, v)
@@ -651,7 +733,7 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 	switch {
 	case interrupted.Load():
 		res.CancelMode = CancelGraceful
-		if terminated.Load() {
+		if terminated.Load() && killed {
 			res.CancelMode = CancelTerminated
 		}
 	case memKilled.Load() && cause != restic.CancelNone:
@@ -670,6 +752,23 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 	}
 	return res, nil
 }
+
+// processGoneWait bounds the wait for a killed child's process to be gone
+// (Run, control.waitGone).
+const processGoneWait = 5 * time.Second
+
+// testHookNoInterrupt, when set by a test, makes a cancel skip the interrupt
+// and terminate the child at once, so a test can kill a child that would
+// otherwise honour the interrupt.
+var testHookNoInterrupt atomic.Bool
+
+// testHookChildStarted, when set by a test, is called with the child's pid
+// once it has started.
+var testHookChildStarted func(pid int)
+
+// testHookBeforeTerminate, when set by a test, is called when the grace has
+// run out, just before the termination is sent.
+var testHookBeforeTerminate func()
 
 // memoryKillGrace is how long a child that hit its memory cap gets to exit on
 // its own before the supervisor ends it.
@@ -771,8 +870,19 @@ func isDocumentKind(k restic.Kind) bool {
 	switch k {
 	case restic.KindSnapshots, restic.KindVersion, restic.KindCatConfig, restic.KindStats, restic.KindFind:
 		return true
+	case restic.KindUnlock:
+		// Not a document, but its only stdout is restic's plain-text count
+		// ("successfully removed <n> locks"), which the agent reads (PL-F).
+		return true
 	}
 	return false
+}
+
+// tracksProgress reports whether a run of kind k is one whose progress the
+// heartbeat reports (Supervisor.Progress): a backup or a restore. Every other
+// kind is a side run.
+func tracksProgress(k restic.Kind) bool {
+	return k == restic.KindBackup || k == restic.KindRestore
 }
 
 // consume reads a decoded stream to its end.
