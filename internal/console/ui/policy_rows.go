@@ -525,8 +525,13 @@ func buildRows(dev store.DeviceEffective, st *ovFormState, canEdit bool) ([]PolR
 		policyWords := valueWords(f, below)
 		if !canEdit {
 			r.Words = valueWords(f, eff)
-			r.Source = sourceLine(srcNow[f.Path], dev.PolicyName, token)
-			r.Saved = srcNow[f.Path] == store.SourceOverride
+			// Overridden is what the stored override holds, as the banner counts it: an override to null
+			// (Inherit) leaves nothing in the effective document to attribute, so the source is not read from it.
+			src := srcNow[f.Path]
+			if r.Saved {
+				src = store.SourceOverride
+			}
+			r.Source = sourceLine(src, dev.PolicyName, token)
 			if r.Saved {
 				r.PolicyText = "Policy: " + policyWords
 			}

@@ -282,3 +282,264 @@ func expire(t *testing.T, e *env, dev string) {
 		t.Fatal(err)
 	}
 }
+
+// ---- PL-Q fix round 1 ----
+
+// searchWord counts how many catalogue rows a word matches in the label, the help text and the path, each on its own:
+// the script's search must find a row by any of the three.
+func searchWord(w string) (label, help, path int) {
+	for _, s := range policySections {
+		for _, f := range s.Fields {
+			if strings.Contains(strings.ToLower(f.Label), w) {
+				label++
+			}
+			if strings.Contains(strings.ToLower(f.Help), w) {
+				help++
+			}
+			if strings.Contains(strings.ToLower(f.Path), w) {
+				path++
+			}
+		}
+	}
+	return
+}
+
+// Items 2, 7, 10, 12 and 15 of fix round 1, on the device that has an override.
+func TestPLQScriptFixRound1(t *testing.T) {
+	e := newEnv(t)
+	e.signInAs("ad", "admin", nil)
+	chromeOrSkip(t)
+	const (
+		wLabel = "wakes"   // only in the label of "Check when the device wakes or logs on"
+		wHelp  = "spreads" // only in the help of "Start jitter"
+		wPath  = "kibps"   // only in the paths of the two rate limits
+	)
+	for w, want := range map[string][3]bool{wLabel: {true, false, false}, wHelp: {false, true, false}, wPath: {false, false, true}} {
+		l, h, p := searchWord(w)
+		if got := [3]bool{l > 0, h > 0, p > 0}; got != want {
+			t.Fatalf("%q must be found in exactly one of label, help, path: %d %d %d", w, l, h, p)
+		}
+	}
+	got := e.layout(t, layoutOpts{Path: "/devices/" + e.dev["DR-OFFICE-PC"] + "/policy", CSS: e.appCSS(t), Scripts: []string{"policy.js"}, Probe: policyProbeHead + `
+	var q = $('pol-q');
+	// 15: "Change reason or expiry" opens the bar and puts the caret in Reason
+	R.barClosed = n(!shown(bar));
+	document.querySelector('[data-act="openbar"]').click();
+	R.openbarShowsBar = n(shown(bar) && document.activeElement === $('ov-reason'));
+	// search finds a row by its label alone, its help alone, its path alone
+	typeInto(q, '` + wLabel + `');
+	R.byLabel = n(visibleRows() === 1 && shown(row('schedule.run_on_wake')));
+	typeInto(q, '` + wHelp + `');
+	R.byHelp = n(visibleRows() === 1 && shown(row('schedule.jitter_minutes')));
+	typeInto(q, '` + wPath + `');
+	R.byPath = n(visibleRows() === 2 && shown(row('throttle.upload_kibps')) && shown(row('throttle.download_kibps')));
+	typeInto(q, '');
+	// 12: Open all sections follows sections opened or closed by hand (the browser's toggle event)
+	var tops = [].slice.call(root.querySelectorAll('.polsec > details'));
+	R.labelStarts = n($('pol-open').textContent === 'Open all sections');
+	tops.forEach(function (d) { d.open = true; d.dispatchEvent(new Event('toggle')); });
+	R.labelClose = n($('pol-open').textContent === 'Close all sections');
+	tops[2].open = false; tops[2].dispatchEvent(new Event('toggle'));
+	R.labelOpen = n($('pol-open').textContent === 'Open all sections');
+	// 2: the Overridden filter shows a row that is ticked or stored: unticked now, it is still listed; the count says ticked now
+	box('sla.max_run_hours').click();
+	$('pol-ov').click();
+	R.storedStillListed = n(visibleRows() === 1 && shown(row('sla.max_run_hours')));
+	R.countIsTickedNow = n($('pol-ov').textContent.indexOf('(0)') >= 0);
+	$('pol-all').click();
+	box('sla.max_run_hours').click();
+	// 7: after Clear all focus is on the bar's text, never on Save
+	$('ov-clear').querySelector('button').click();
+	R.focusOnWhat = n(document.activeElement === $('ov-what') && document.activeElement.type !== 'submit');
+	R.clearAllSet = n($('ov-clear-all').value === '1');
+	box('sla.stale_after_hours').click();
+	R.tickResetsClearAll = n($('ov-clear-all').value === '');
+	return R;`})
+	for k, v := range got {
+		if v != 1 && k != "lastSubmitPrevented" {
+			t.Errorf("%s = %v", k, v)
+		}
+	}
+	if len(got) < 14 {
+		t.Fatalf("the probe reported only %d facts: %v", len(got), got)
+	}
+}
+
+// Item 10: after a refused save a row that was never stored is no change once unticked.
+func TestPLQScriptUntickingARowThatWasNeverStoredIsNoChange(t *testing.T) {
+	e := newEnv(t)
+	e.signInAs("ad", "admin", nil)
+	chromeOrSkip(t)
+	dev := e.dev["FRONTDESK-01"]
+	_, page := e.post("/ui/devices/"+dev+"/override", url.Values{"o.sla.stale_after_hours": {"1"}, "f.sla.stale_after_hours": {"200"}, "reason": {"x"}}, false)
+	got := e.layout(t, layoutOpts{HTML: page, CSS: e.appCSS(t), Scripts: []string{"policy.js"}, Probe: policyProbeHead + `
+	R.listedWhileTicked = n($('ov-what').textContent.indexOf('Stale after') >= 0);
+	box('sla.stale_after_hours').click();
+	R.notListedAfter = n($('ov-what').textContent.indexOf('Stale after') < 0 && $('ov-what').textContent.indexOf('unsaved change') < 0);
+	R.noTag = n(!shown(row('sla.stale_after_hours').querySelector('.tag')));
+	box('sla.stale_after_hours').click();
+	R.listedAgain = n($('ov-what').textContent.indexOf('1 unsaved change') >= 0);
+	return R;`})
+	for k, v := range got {
+		if v != 1 {
+			t.Errorf("%s = %v", k, v)
+		}
+	}
+}
+
+// Item 1, in the page: with flags stored the reason is required even with nothing ticked, Clear all sets clear_all and a tick resets it;
+// with flags only there is no row to untick, so Clear all posts to /override/clear as it is.
+func TestPLQScriptFlagsKeepTheReasonRequiredAndClearAllIsExplicit(t *testing.T) {
+	e := newEnv(t)
+	e.signInAs("ad", "admin", nil)
+	chromeOrSkip(t)
+	dev, setFlags := e.flagsDevice(t)
+	setFlags(true)
+	got := e.layout(t, layoutOpts{Path: "/devices/" + dev + "/policy", CSS: e.appCSS(t), Scripts: []string{"policy.js"}, Probe: policyProbeHead + `
+	R.flagged = n(root.dataset.flags === '1');
+	box('sla.max_run_hours').click();
+	R.untickedFlagsKeepReason = n($('ov-reason').required && $('ov-clear-all').value === '');
+	R.barOpen = n(shown(bar));
+	box('sla.max_run_hours').click();
+	$('ov-clear').querySelector('button').click();
+	R.clearAllMarks = n(submits === 1 && R.lastSubmitPrevented === 1 && $('ov-clear-all').value === '1' && !$('ov-reason').required && !box('sla.max_run_hours').checked);
+	box('sla.max_run_hours').click();
+	R.tickReturnsReason = n($('ov-clear-all').value === '' && $('ov-reason').required);
+	return R;`})
+	for k, v := range got {
+		if v != 1 {
+			t.Errorf("%s = %v", k, v)
+		}
+	}
+	e2 := newEnv(t)
+	e2.signInAs("ad", "admin", nil)
+	dev2, set2 := e2.flagsDevice(t)
+	set2(false)
+	got = e2.layout(t, layoutOpts{Path: "/devices/" + dev2 + "/policy", CSS: e2.appCSS(t), Scripts: []string{"policy.js"}, Probe: policyProbeHead + `
+	$('ov-clear').querySelector('button').click();
+	R.postsAsItIs = n(submits === 1 && R.lastSubmitPrevented === 0 && $('ov-clear-all').value === '');
+	return R;`})
+	if got["postsAsItIs"] != 1 {
+		t.Errorf("flags only: Clear all must post the clear form untouched: %v", got)
+	}
+}
+
+// Fix 1, items 3 and 4: keyboard focus is never hidden behind the save bar or the top bar. Every tab stop of the page is focused in turn
+// (what a Tab press does, scrolling included) and measured: nothing of it may lie under the bar or under the top bar. Both sizes,
+// with the script (bar open because a row is ticked) and without (bar always there).
+const focusProbe = `
+var topbar = document.querySelector('.topbar');
+var sels = 'a[href], button:not([disabled]), input:not([type=hidden]), select, textarea, summary, [tabindex="0"]';
+[].forEach.call(root.querySelectorAll('.polsec > details'), function (d) { d.open = true; });
+[].forEach.call(root.querySelectorAll('details.adv2'), function (d) { d.open = true; });
+if (root.classList.contains('js')) { box('schedule.window').click(); }
+var stops = [].filter.call(document.querySelectorAll('#device-policy ' + sels.split(', ').join(', #device-policy ')), function (el) {
+  return !bar.contains(el) && !el.closest('[hidden]') && shown(el);
+});
+var barTop = bar.getBoundingClientRect().top, covered = 0, under = 0, topHidden = 0, tallest = 0;
+R.barVisible = n(shown(bar));
+R.barHeight = Math.round(bar.getBoundingClientRect().height);
+R.topbarHeight = Math.round(topbar.getBoundingClientRect().height);
+stops.forEach(function (el) {
+  el.focus();
+  var target = el.classList.contains('ovbox') ? el.closest('.prow').querySelector('.ac .btn') : el;
+  var r = target.getBoundingClientRect(), b = bar.getBoundingClientRect(), t = topbar.getBoundingClientRect();
+  if (r.bottom > b.top + 0.5 && r.top < b.bottom) { under++; }
+  if (r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5) { covered++; }
+  if (r.top < t.bottom - 0.5) { topHidden++; }
+  tallest = Math.max(tallest, Math.round(r.height));
+});
+R.stops = stops.length;
+R.coveredByBar = covered;
+R.overlapsBar = under;
+R.underTopBar = topHidden;
+return R;`
+
+func TestPLQFocusIsNeverHiddenBehindTheBars(t *testing.T) {
+	e := newEnv(t)
+	e.signInAs("ad", "admin", nil)
+	chromeOrSkip(t)
+	css := e.appCSS(t)
+	path := "/devices/" + e.dev["FRONTDESK-01"] + "/policy"
+	for _, c := range []struct {
+		name    string
+		w, h    int
+		scripts []string
+	}{{"1360 script", 1360, 900, []string{"policy.js"}}, {"1360 no script", 1360, 900, nil}, {"390 script", 390, 844, []string{"policy.js"}}, {"390 no script", 390, 844, nil}} {
+		got := e.layout(t, layoutOpts{Path: path, CSS: css, W: c.w, H: c.h, Scripts: c.scripts, Probe: policyProbeHead + focusProbe})
+		t.Logf("%s: %v tab stops, bar %vpx, top bar %vpx; covered by the bar %v, overlapping it %v, under the top bar %v", c.name, got["stops"], got["barHeight"], got["topbarHeight"], got["coveredByBar"], got["overlapsBar"], got["underTopBar"])
+		if got["barVisible"] != 1 || got["stops"] < 70 {
+			t.Fatalf("%s: bar visible %v, %v tab stops", c.name, got["barVisible"], got["stops"])
+		}
+		if got["overlapsBar"] != 0 || got["coveredByBar"] != 0 || got["underTopBar"] != 0 {
+			t.Errorf("%s: of %v tab stops %v are covered by the save bar (%v overlap it) and %v lie under the top bar", c.name, got["stops"], got["coveredByBar"], got["overlapsBar"], got["underTopBar"])
+		}
+	}
+}
+
+// Item 4: the targets of the error summary's links (what a jump to #row-... does is scrollIntoView, which honours scroll-margin
+// and scroll-padding) land clear of the top bar and of the save bar, and so does focus given to them.
+func TestPLQErrorSummaryLinksLandBelowTheTopBar(t *testing.T) {
+	e := newEnv(t)
+	e.signInAs("ad", "admin", nil)
+	chromeOrSkip(t)
+	dev := e.dev["FRONTDESK-01"]
+	_, rowErr := e.post("/ui/devices/"+dev+"/override", url.Values{"o.sla.stale_after_hours": {"1"}, "f.sla.stale_after_hours": {"200"}, "reason": {"x"}}, false)
+	_, formErr := e.post("/ui/devices/"+dev+"/override", url.Values{"o.sla.stale_after_hours": {"1"}, "f.sla.stale_after_hours": {"80"}, "reason": {""}, "expires_at": {"yesterday"}}, false)
+	for _, c := range []struct {
+		name, page string
+		w, h       int
+	}{{"row 1360", rowErr, 1360, 900}, {"row 390", rowErr, 390, 844}, {"reason and expiry 1360", formErr, 1360, 900}, {"reason and expiry 390", formErr, 390, 844}} {
+		got := e.layout(t, layoutOpts{HTML: c.page, CSS: e.appCSS(t), W: c.w, H: c.h, Scripts: []string{"policy.js"}, Probe: policyProbeHead + `
+		[].forEach.call(root.querySelectorAll('.polsec > details'), function (d) { d.open = true; }); // a long page, so the jump can really scroll
+		var topbar = document.querySelector('.topbar'), links = document.querySelectorAll('.errlist a'), bad = 0, how = ['scroll', 'focus'];
+		[].forEach.call(links, function (a) {
+		  how.forEach(function (h) {
+		    window.scrollTo(0, 0);
+		    var el = document.getElementById(a.getAttribute('href').slice(1));
+		    if (h === 'scroll') { el.scrollIntoView(); } else { el.focus(); }
+		    var r = el.getBoundingClientRect(), b = bar.getBoundingClientRect();
+		    if (r.top < topbar.getBoundingClientRect().bottom - 0.5) { bad++; }
+		    if (!bar.contains(el) && r.bottom > b.top + 0.5 && r.top < b.bottom) { bad++; }
+		  });
+		});
+		R.links = links.length; R.bad = bad;
+		return R;`})
+		t.Logf("%s: %v links, %v landings under a bar", c.name, got["links"], got["bad"])
+		if got["links"] < 1 || got["bad"] != 0 {
+			t.Errorf("%s: %v links, %v landings under the top bar or the save bar", c.name, got["links"], got["bad"])
+		}
+	}
+}
+
+// Fix 1, item 8: a checked choice in an open row (an exclusion preset) is text on the surface colour, not on the row's translucent tint
+// twice over: at least 4.5:1 in both themes, measured from the computed colours in the browser.
+func TestPLQCheckedChoiceHasAA(t *testing.T) {
+	e := newEnv(t)
+	e.signInAs("ad", "admin", nil)
+	chromeOrSkip(t)
+	got := e.layout(t, layoutOpts{Path: "/devices/" + e.dev["FRONTDESK-01"] + "/policy", CSS: e.appCSS(t), Probe: policyProbeHead + `
+	function rgba(s) { var m = s.match(/[\d.]+/g).map(Number); return {r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1}; }
+	function over(top, under) { var a = top.a; return {r: top.r * a + under.r * (1 - a), g: top.g * a + under.g * (1 - a), b: top.b * a + under.b * (1 - a), a: 1}; }
+	function bgOf(el) { var chain = []; for (var e = el; e; e = e.parentElement) { chain.push(rgba(getComputedStyle(e).backgroundColor)); }
+	  var c = {r: 255, g: 255, b: 255, a: 1}; for (var i = chain.length - 1; i >= 0; i--) { c = over(chain[i], c); } return c; }
+	function lum(c) { function f(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); } return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); }
+	function ratio(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+	open('selection');
+	box('selection.excludes').click();
+	var cb = row('selection.excludes').querySelector('.opt input[type=checkbox]'); cb.checked = true;
+	var label = cb.closest('label'), texts = [label.querySelector('span')];
+	['dark', 'light'].forEach(function (theme) {
+	  document.documentElement.setAttribute('data-theme', theme);
+	  var worst = 99, bg = bgOf(label);
+	  texts.forEach(function (t) { worst = Math.min(worst, ratio(rgba(getComputedStyle(t).color), bg)); });
+	  R[theme + 'x100'] = Math.round(worst * 100);
+	});
+	return R;`})
+	t.Logf("checked choice contrast: dark %.2f:1, light %.2f:1", got["darkx100"]/100, got["lightx100"]/100)
+	for _, th := range []string{"darkx100", "lightx100"} {
+		if got[th] < 450 {
+			t.Errorf("%s: %.2f:1, want at least 4.5:1", th, got[th]/100)
+		}
+	}
+}

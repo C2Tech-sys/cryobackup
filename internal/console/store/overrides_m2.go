@@ -349,8 +349,8 @@ type DeviceEffective struct {
 	EffectiveView
 	// Override is the uncleared override row (possibly expired), nil for none.
 	Override *DeviceOverride
-	// Beneath is the composed document without the override (default, then the customer's policy): what
-	// the device would run if the override were removed. The device page shows it as "Policy: <value>"
+	// Beneath is the composed document without the override (default, then the customer's policy, validated and
+	// clamped like the final one): what the device would run if the override were removed. The device page shows it as "Policy: <value>"
 	// and fills a row's editor from it. Without an unexpired override it equals the final document.
 	Beneath json.RawMessage
 	// BeneathSource says, for every leaf path of the document, which layer sets it once the override is
@@ -422,21 +422,30 @@ func (s *Store) GetDeviceEffective(ctx context.Context, scope Scope, deviceID st
 			return err
 		}
 		out.Policy = docs.Parsed
-		out.Beneath = docs.Policy
 		if out.ETag, err = policy.ETag(docs.Parsed); err != nil {
 			return err
 		}
 		if out.Fields, err = provenance(docs, sparsePatch, opatch); err != nil {
 			return err
 		}
-		below := out.Fields
+		// What the device would run without the override: the layers composed again without it, so it is
+		// validated and clamped like every other view (escrow_recheck_days floor), and every leaf the
+		// policy sets is attributed, also those the override removed from the final document.
+		below := docs
 		if opatch != nil {
-			if below, err = provenance(docs, sparsePatch, nil); err != nil {
-				return err
+			if below, err = composeLayers(def, sparse, ""); err != nil {
+				// An override can be what repairs a policy that does not compose by itself: the view must
+				// still work, so it shows the policy's raw document.
+				below = composedDocs{Default: docs.Default, Policy: docs.Policy, Final: docs.Policy}
 			}
 		}
-		out.BeneathSource = make(map[string]string, len(below))
-		for _, f := range below {
+		out.Beneath = below.Final
+		belowFields, err := provenance(below, sparsePatch, nil)
+		if err != nil {
+			return err
+		}
+		out.BeneathSource = make(map[string]string, len(belowFields))
+		for _, f := range belowFields {
 			out.BeneathSource[f.Path] = f.Source
 		}
 		return nil

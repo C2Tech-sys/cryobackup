@@ -13,6 +13,7 @@
   var bar = root.querySelector('.savebar');
   var what = document.getElementById('ov-what');
   var reason = document.getElementById('ov-reason');
+  var clearAll = document.getElementById('ov-clear-all');   // 1 when "Clear all overrides" marked everything for removal
   var expiry = document.getElementById('ov-exp');
   var q = document.getElementById('pol-q');
   var btnAll = document.getElementById('pol-all');
@@ -29,14 +30,16 @@
   // is overridden when the stored override holds it.
   function overridden(row) { var b = box(row); return b ? b.checked : row.dataset.saved === '1'; }
 
-  // A row differs from what is stored when the server says so (after a refused save), its box differs from the page as
-  // rendered, or it is ticked and a control in its editor differs from its DOM default. Compared with the DOM defaults and
-  // not with a snapshot taken at load: Back and Forward restore ticks and text the server never rendered.
+  // A row differs from what is stored when its tick differs from the stored override (data-saved), or it is ticked and the
+  // server says its value differs (after a refused save) or a control in its editor differs from its DOM default. Compared
+  // with the page and not with a snapshot taken at load: Back and Forward restore ticks and text the server never rendered,
+  // and after a refused save a row that was never stored is not a change when it is unticked.
   function changed(row) {
     var b = box(row);
     if (!b) { return false; }
-    if (row.dataset.changed === '1' || b.checked !== b.defaultChecked) { return true; }
+    if (b.checked !== (row.dataset.saved === '1')) { return true; }
     if (!b.checked) { return false; }
+    if (row.dataset.changed === '1') { return true; }
     return [].some.call(row.querySelectorAll('.pedit input, .pedit select, .pedit textarea'), function (c) {
       if (c.type === 'checkbox' || c.type === 'radio') { return c.checked !== c.defaultChecked; }
       if (c.tagName === 'SELECT') { return [].some.call(c.options, function (o) { return o.selected !== o.defaultSelected; }); }
@@ -91,13 +94,19 @@
     var textChanged = !!form && ((reason && reason.value !== reason.defaultValue) || (expiry && expiry.value !== expiry.defaultValue));
     var dirty = !!form && (list.length > 0 || textChanged || opened || form.hasAttribute('data-dirty'));
     root.classList.toggle('dirty', dirty);
-    if (reason) { reason.required = ticked > 0; }
+    // The reason is needed when a row is ticked, or when per-folder flags are stored and not being cleared: a save then keeps them.
+    if (reason) { reason.required = ticked > 0 || (!!form && form.dataset.flags === '1' && !(clearAll && clearAll.value === '1')); }
     if (what) {
       var b1 = what.querySelector('b'), s1 = what.querySelector('span');
-      if (list.length) { b1.textContent = plural(list.length); s1.textContent = list.join(', '); }
+      if (list.length) { b1.textContent = plural(list.length); s1.textContent = list.join(', '); s1.title = s1.textContent; }
       else { b1.textContent = 'Reason or expiry'; s1.textContent = 'Edit them and press Save.'; }
     }
     counts();
+  }
+
+  function tops() { return sections.map(function (s) { return s.querySelector('details'); }); }
+  function openLabel() {
+    if (btnOpen) { btnOpen.textContent = tops().every(function (d) { return d.open; }) ? 'Close all sections' : 'Open all sections'; }
   }
 
   // The toolbar button and the section chips count the rows that are overridden now, ticked or stored.
@@ -124,7 +133,8 @@
     sections.forEach(function (sec) {
       var vis = 0, advVis = 0;
       [].forEach.call(sec.querySelectorAll('.prow'), function (row) {
-        var ok = (!t || (row.dataset.search || '').indexOf(t) >= 0) && (!onlyOv || overridden(row));
+        // Overridden: ticked now or stored, so a row just unticked stays in the list it is about to leave.
+        var ok = (!t || (row.dataset.search || '').indexOf(t) >= 0) && (!onlyOv || overridden(row) || row.dataset.saved === '1');
         row.hidden = !ok;
         if (ok) { vis++; if (row.closest('.adv2')) { advVis++; } }
       });
@@ -147,6 +157,7 @@
       none.hidden = shown > 0 || !active;
       none.textContent = t ? 'No setting matches.' : 'This device has no overrides.';
     }
+    openLabel();
     if (btnAll) { btnAll.setAttribute('aria-pressed', String(!onlyOv)); }
     if (btnOv) { btnOv.setAttribute('aria-pressed', String(onlyOv)); }
   }
@@ -154,6 +165,7 @@
   root.addEventListener('input', refresh);
   root.addEventListener('change', function (e) {
     var b = e.target;
+    if (clearAll && b.classList.contains('ovbox') && b.checked) { clearAll.value = ''; }
     refresh();
     // Ticking puts the caret in the row's editor; unticking leaves focus on the box.
     if (b.classList.contains('ovbox') && b.checked) {
@@ -183,8 +195,10 @@
       if (!saved.length) { return; }
       e.preventDefault();
       rows.forEach(function (r) { var b = box(r); if (b && b.checked) { b.checked = false; } });
+      if (clearAll) { clearAll.value = '1'; }
       refresh(); // the unticked stored rows are changes, so the bar opens by itself
-      if (bar) { var s = bar.querySelector('button[type=submit]'); if (s) { s.focus(); } }
+      // Focus goes to what the bar says, not to Save: a second Enter must not save the removal unread.
+      if (what) { what.focus(); }
     });
   }
 
@@ -193,11 +207,12 @@
   if (btnOv) { btnOv.addEventListener('click', function () { onlyOv = true; filter(); }); }
   if (btnOpen) {
     btnOpen.addEventListener('click', function () {
-      var ds = sections.map(function (s) { return s.querySelector('details'); });
-      var all = ds.every(function (d) { return d.open; });
-      ds.forEach(function (d) { d.open = !all; });
-      btnOpen.textContent = all ? 'Open all sections' : 'Close all sections';
+      var all = tops().every(function (d) { return d.open; });
+      tops().forEach(function (d) { d.open = !all; });
+      openLabel();
     });
+    // The label follows sections opened or closed by hand or by the filter (toggle does not bubble: capture it).
+    root.addEventListener('toggle', function (e) { if (tops().indexOf(e.target) >= 0) { openLabel(); } }, true);
   }
 
   root.classList.add('js');

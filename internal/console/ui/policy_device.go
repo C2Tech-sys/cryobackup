@@ -42,6 +42,9 @@ type OvForm struct {
 	Zone       string
 	// Dirty is set after a refused save: the page shows what was typed, so the bar starts open.
 	Dirty bool
+	// Flags: the stored, unexpired override holds per-folder flags the page has no row to untick. Nothing ticked
+	// then saves them (with a reason) instead of clearing; the script reads it to require the reason.
+	Flags bool
 }
 
 // DevPolicyView is the Policy tab.
@@ -175,7 +178,7 @@ func (s *Service) devPolicyView(p *auth.Principal, dev store.DeviceEffective, c 
 	if !v.CanEdit {
 		return v, nil
 	}
-	form := &OvForm{Action: "/ui/devices/" + dev.DeviceID + "/override", DiscardTo: "/devices/" + dev.DeviceID + "/policy", Zone: c.Zone}
+	form := &OvForm{Action: "/ui/devices/" + dev.DeviceID + "/override", DiscardTo: "/devices/" + dev.DeviceID + "/policy", Zone: c.Zone, Flags: storedPathFlags(dev.Override) != nil}
 	if st != nil {
 		form.Reason, form.Expires, form.Dirty = st.reason, st.expiry, true
 		form.ReasonErr, form.ExpiresErr = st.errs["reason"], st.errs["expires_at"]
@@ -269,9 +272,13 @@ func (s *Service) deviceOverrideSet(w http.ResponseWriter, r *http.Request) {
 			s.devicePolicyPage(w, r, p, fleet, id, http.StatusBadRequest, st, "")
 			return
 		}
-		// Reason and expiry belong to an override that is being kept; for one that goes they are not read.
-		s.clearOverride(w, r, p, id)
-		return
+		// Nothing ticked removes the override, unless it holds per-folder flags the page has no row to untick:
+		// then it is a save like any other (reason required) and only clear_all=1, which "Clear all overrides"
+		// sets, removes them too. Reason and expiry belong to an override that is kept; for one that goes they are not read.
+		if storedPathFlags(cur) == nil || vals.Get("clear_all") == "1" {
+			s.clearOverride(w, r, p, id)
+			return
+		}
 	}
 	// Settings the page has no control for ride along: the per-folder flags of an override that still applies.
 	if flags := storedPathFlags(cur); flags != nil {

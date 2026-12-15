@@ -734,6 +734,8 @@ table.eff tr.src-override td:first-child { box-shadow: inset 3px 0 0 var(--accen
 .ovbox:checked + .prow-in .pv, .ovbox:checked + .prow-in .if-off { display: none; }
 .ovbox:checked + .prow-in .pedit, .ovbox:checked + .prow-in .help, .ovbox:checked + .prow-in .sr .if-on { display: block; }
 .ovbox:checked + .prow-in .ac .if-on { display: inline; }
+/* The box is a 1px stand-in at the row's top; the button people see hangs below it, so scrolling to the box keeps room for the button. */
+.prow .ovbox { scroll-margin-bottom: 52px; }
 .ovbox:focus-visible + .prow-in .ac .btn { outline: 2px solid var(--accent); outline-offset: 2px; }
 .prow.invalid > .prow-in { border-left-color: var(--danger); }
 .prow.wide > .ovbox:checked + .prow-in > .vl { grid-column: 1 / -1; grid-row: 2; padding: 4px 0; }
@@ -747,6 +749,8 @@ table.eff tr.src-override td:first-child { box-shadow: inset 3px 0 0 var(--accen
 .prow .field { margin: 0; }
 .prow textarea.input { height: auto; min-height: 76px; padding: 8px 10px; line-height: 1.4; resize: vertical; }
 .prow .opt label { background: var(--surface); }
+/* The checked tint is translucent and sits on the row's own tint: text on both is under 4.5:1 in the dark theme. The accent border still says it is checked. */
+.prow .opt label:has(input:checked) { background: var(--surface); }
 /* The grid is a picture of the text above it: on a phone it scrolls sideways instead of squeezing its day labels. */
 .prow .winres { overflow-x: auto; }
 .prow table.wg th { white-space: nowrap; }
@@ -759,6 +763,11 @@ details.adv2 > summary { cursor: pointer; padding: 11px 16px; font: 600 12px/1 v
 .savebar .what b { display: block; }
 .savebar .what span { color: var(--text-muted); }
 .savebar .btns { display: flex; gap: 8px; }
+/* One line of changes, cut with an ellipsis (the full list is the title and the live region): the bar keeps its height however many rows changed. */
+.polrows.js .savebar .what span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Keyboard focus and jumps to #row-... must not end under the top bar, nor under the save bar while it is showing (WCAG 2.2, 2.4.11). */
+html:has(#device-policy) { scroll-padding-top: 72px; }
+html:has(.polrows:not(.js) .savebar), html:has(.polrows.dirty .savebar) { scroll-padding-bottom: 112px; }
 .savebar .field { align-content: start; min-width: 0; }
 .savebar .input { min-width: 0; width: 100%; }
 @media (max-width: 720px) {
@@ -768,9 +777,13 @@ details.adv2 > summary { cursor: pointer; padding: 11px 16px; font: 600 12px/1 v
   .prow-in > .nm { grid-row: 1; }
   .prow.wide > .ovbox:checked + .prow-in > .vl { grid-row: auto; }
   .prow-in .btn.sm { height: 34px; }
-  .savebar { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-items: start; }
-  .savebar .what, .savebar .btns { grid-column: 1 / -1; }
-  .savebar .btns .btn { flex: 1; }
+  /* Shorter bar on a phone: what changed and the two buttons share the first line, Reason and Expires follow. */
+  .savebar { grid-template-columns: minmax(0, 1fr) auto; align-items: start; padding: 10px 12px; gap: 6px 10px; }
+  .savebar .what { grid-column: 1; grid-row: 1; }
+  .savebar .btns { grid-column: 2; grid-row: 1; }
+  .savebar .field { grid-column: 1 / -1; }
+  html:has(#device-policy) { scroll-padding-top: 104px; }
+  html:has(.polrows:not(.js) .savebar), html:has(.polrows.dirty .savebar) { scroll-padding-bottom: 232px; }
 }
 @media (max-width: 640px) { .pgrid { grid-template-columns: 1fr; } .polbar { justify-content: stretch; } }
 /* M2-W2C: device action menu, identity-conflict panel, Commands tab (components 7.1). */

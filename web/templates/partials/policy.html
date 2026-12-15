@@ -53,7 +53,7 @@
   <div class="retrules" role="group" aria-label="Custom keep rules">{{range .Rules}}<div class="field"><label for="{{.Name}}">{{.Label}}</label><input class="input mono" id="{{.Name}}" name="{{.Name}}" type="text" inputmode="numeric" autocomplete="off" value="{{.Value}}"></div>{{end}}</div>
   <p class="help">Rules combine with OR. 0 leaves a rule unused, -1 keeps every one. The newest successful snapshot is never removed.</p>
   <div class="frow"><div class="field"><label for="{{.KeepWithinName}}">Keep within <span class="muted">(required)</span></label>
-    <input class="input mono" id="{{.KeepWithinName}}" name="{{.KeepWithinName}}" type="text" autocomplete="off" value="{{.KeepWithin}}" placeholder="14d"{{if $.Err}} aria-invalid="true"{{end}} aria-describedby="{{$.ID}}-err"></div>
+    <input class="input mono" id="{{.KeepWithinName}}" name="{{.KeepWithinName}}" type="text" autocomplete="off" value="{{.KeepWithin}}" placeholder="14d"{{if $.Err}} aria-invalid="true" aria-describedby="{{$.ID}}-err"{{end}}></div>
   <div class="field"><label for="{{.KeepTagName}}">Always keep snapshots tagged <span class="muted">(one per line)</span></label>
     <textarea class="input mono" id="{{.KeepTagName}}" name="{{.KeepTagName}}" rows="2" spellcheck="false">{{.KeepTag}}</textarea></div></div>
 </fieldset>{{end}}{{end}}
@@ -183,11 +183,11 @@
 {{else}}<p class="meta-mono"><i class="g g-ok" aria-hidden="true"></i> No overrides: every value comes from the policy.</p>{{end}}
 {{template "pol_errsummary" .Summary}}
 <div class="ptools" hidden><input class="input" id="pol-q" type="search" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off"><div class="seg" role="group" aria-label="Show"><button type="button" id="pol-all" aria-pressed="true">All settings</button><button type="button" id="pol-ov" aria-pressed="false">Overridden (<span class="n">{{.Set}}</span>)</button></div><span class="sp"></span><button type="button" class="btn ghost sm" id="pol-open">Open all sections</button></div>
-{{if .Form}}{{with .Form}}<form class="polrows" id="ov-form" method="post" action="{{.Action}}" autocomplete="off"{{if .Dirty}} data-dirty="1"{{end}}><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+{{if .Form}}{{with .Form}}<form class="polrows" id="ov-form" method="post" action="{{.Action}}" autocomplete="off"{{if .Dirty}} data-dirty="1"{{end}}{{if .Flags}} data-flags="1"{{end}}><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="clear_all" id="ov-clear-all" value="">
 {{template "pol_rowsections" $.Sections}}
 <p class="none" id="pol-none" hidden></p>
 <div class="savebar" id="ov-bar">
-  <div class="what" id="ov-what" aria-live="polite"><b>Save changes</b><span>Press Override on a setting to give this device its own value.</span></div>
+  <div class="what" id="ov-what" tabindex="-1" aria-live="polite"><b>Save changes</b><span>Press Override on a setting to give this device its own value.</span></div>
   <div class="field"><label for="ov-reason">Reason <span class="muted">(required)</span></label>
     <input class="input" id="ov-reason" name="reason" type="text" maxlength="200" autocomplete="off" value="{{.Reason}}"{{if .ReasonErr}} aria-invalid="true" aria-describedby="ov-reason-err"{{end}}>{{with .ReasonErr}}<span class="err" id="ov-reason-err">{{.}}</span>{{end}}</div>
   <div class="field"><label for="ov-exp">Expires <span class="muted">(optional, {{.Zone}})</span></label>

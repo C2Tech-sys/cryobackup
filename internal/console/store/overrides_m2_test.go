@@ -282,3 +282,77 @@ func TestPLQEffectiveViewCarriesThePolicyUnderTheOverride(t *testing.T) {
 		t.Fatalf("an overridden field has the override as its source, the layer beneath does not: %+v / %q", f, v.BeneathSource["retention.keep_within"])
 	}
 }
+
+// PL-Q fix 1, item 5: the layer beneath an override is composed again without it, so a field the policy sets
+// is attributed to the policy even where the override's own document has other leaves (an override that
+// swaps custom rules for a preset: the rules are not in the final document at all).
+func TestPLQBeneathSourceCoversLeavesTheOverrideRemoved(t *testing.T) {
+	w := seed(t)
+	tpl := w.template("Workstation", sect("retention", `{"rules":{"keep_daily":10},"keep_within":"7d"}`))
+	w.assign(w.custA.ID, tpl.ID)
+	must[DeviceOverride](t)(overrideOf(w.s.SetDeviceOverride(w.ctx, ScopeAll(), w.devA.ID,
+		OverrideInput{Patch: json.RawMessage(`{"retention":{"preset":"30_days","rules":null,"keep_within":"14d"}}`), Reason: "preset"}, w.actor())))
+	v := must[DeviceEffective](t)(w.s.GetDeviceEffective(w.ctx, ScopeAll(), w.devA.ID))
+	if got := v.BeneathSource["retention.rules.keep_daily"]; got != SourcePolicy {
+		t.Fatalf("the policy's custom rules are the policy's, got %q (%v)", got, v.BeneathSource)
+	}
+	if got := v.BeneathSource["retention.keep_within"]; got != SourcePolicy {
+		t.Fatalf("keep_within: %q", got)
+	}
+	if _, ok := v.BeneathSource["retention.preset"]; ok && v.BeneathSource["retention.preset"] != SourceDefault {
+		t.Fatalf("the policy has no preset: %q", v.BeneathSource["retention.preset"])
+	}
+}
+
+// Item 6: Beneath is what the device would run without the override, escrow recheck floor included: the same
+// 8 days the agent and every other view use, never the raw stored 3.
+func TestPLQBeneathIsClampedLikeEveryOtherView(t *testing.T) {
+	w := seed(t)
+	w.lowRecheck(3)
+	days := func(v DeviceEffective) any {
+		var m map[string]map[string]any
+		if err := json.Unmarshal(v.Beneath, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m["sla"]["escrow_recheck_days"]
+	}
+	v := must[DeviceEffective](t)(w.s.GetDeviceEffective(w.ctx, ScopeAll(), w.devA.ID))
+	if days(v) != float64(8) || v.Policy.SLA.EscrowRecheckDays != 8 {
+		t.Fatalf("no override: beneath %v, final %d", days(v), v.Policy.SLA.EscrowRecheckDays)
+	}
+	must[DeviceOverride](t)(overrideOf(w.s.SetDeviceOverride(w.ctx, ScopeAll(), w.devA.ID,
+		OverrideInput{Patch: json.RawMessage(`{"sla":{"max_run_hours":30}}`), Reason: "x"}, w.actor())))
+	v = must[DeviceEffective](t)(w.s.GetDeviceEffective(w.ctx, ScopeAll(), w.devA.ID))
+	if days(v) != float64(8) {
+		t.Fatalf("with an override: beneath says %v days, the agent runs 8", days(v))
+	}
+}
+
+// An override can be what repairs a policy that no longer composes by itself: the view still works, and
+// Beneath falls back to the policy's raw document.
+func TestPLQBeneathFallsBackWhenThePolicyDoesNotComposeWithoutTheOverride(t *testing.T) {
+	w := seed(t)
+	tpl := w.template("Workstation", sect("sla", `{"stale_after_hours":48}`))
+	w.assign(w.custA.ID, tpl.ID)
+	ok(t, w.s.Write(w.ctx, func(tx *Tx) error {
+		// stale 200 over unseen 168: invalid by itself; written behind the validator, as an old row would be
+		_, err := tx.Exec(`UPDATE policies SET sla = '{"stale_after_hours":200}' WHERE id = ?`, tpl.ID)
+		return err
+	}))
+	if _, err := w.s.GetDeviceEffective(w.ctx, ScopeAll(), w.devA.ID); err == nil {
+		t.Fatal("the broken policy should not compose by itself")
+	}
+	must[DeviceOverride](t)(overrideOf(w.s.SetDeviceOverride(w.ctx, ScopeAll(), w.devA.ID,
+		OverrideInput{Patch: json.RawMessage(`{"sla":{"unseen_after_hours":300}}`), Reason: "repair"}, w.actor())))
+	v, err := w.s.GetDeviceEffective(w.ctx, ScopeAll(), w.devA.ID)
+	if err != nil {
+		t.Fatalf("the override repairs the policy: the view must work: %v", err)
+	}
+	var m map[string]map[string]any
+	if err := json.Unmarshal(v.Beneath, &m); err != nil || m["sla"]["stale_after_hours"] != float64(200) || m["sla"]["unseen_after_hours"] != float64(168) {
+		t.Fatalf("fallback beneath is the policy's raw document: %v %v", m["sla"], err)
+	}
+	if v.Policy.SLA.UnseenAfterHours != 300 || v.BeneathSource["sla.stale_after_hours"] != SourcePolicy || v.BeneathSource["sla.unseen_after_hours"] != SourceDefault {
+		t.Fatalf("final %d, sources %v", v.Policy.SLA.UnseenAfterHours, v.BeneathSource)
+	}
+}

@@ -743,3 +743,150 @@ func TestPLQCustomerTabAndEditorAreNotTheDeviceRows(t *testing.T) {
 		}
 	}
 }
+
+// ---- PL-Q fix round 1 ----
+
+// flagsPatch is an override holding per-folder flags (set through the API) and, optionally, a row's setting.
+func flagsPatch(withRow bool) string {
+	if withRow {
+		return `{"selection":{"path_flags":{"C:\\Data":{"optional":true}}},"sla":{"max_run_hours":30}}`
+	}
+	return `{"selection":{"path_flags":{"C:\\Data":{"optional":true}}}}`
+}
+
+// flagsDevice gives FRONTDESK-01 a customer policy that lists the root, so the flags stay valid with no roots row ticked.
+func (e *env) flagsDevice(t *testing.T) (dev string, setFlags func(withRow bool)) {
+	t.Helper()
+	pol := e.newTemplate("Roots", map[string]string{"selection": `{"roots":["C:\\Data"]}`})
+	e.assignThroughUI(e.customerID("Summit Eye Care"), pol.ID)
+	dev = e.dev["FRONTDESK-01"]
+	admin, err := e.st.GetAdminByUsername(ctx2a, "ad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dev, func(withRow bool) {
+		t.Helper()
+		if _, _, err := e.st.SetDeviceOverride(ctx2a, store.ScopeAll(), dev, store.OverrideInput{Patch: json.RawMessage(flagsPatch(withRow)), Reason: "api"}, store.AuditActor{AdminID: admin.ID, Username: "ad", Method: "api"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Fix 1, item 1: per-folder flags are part of the override the page keeps. Nothing ticked saves a flags-only override
+// (with a reason, like any save); only clear_all=1 with nothing ticked, or the Clear all form, removes the flags.
+func TestPLQFlagsOnlyOverrideIsSavedNotClearedWhenNothingIsTicked(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.signInAs("ad", "admin", nil)
+	dev, setFlags := e.flagsDevice(t)
+	post := "/ui/devices/" + dev + "/override"
+	setFlags(false)
+	page := e.devPolicyPage("FRONTDESK-01")
+	mustContain(t, "form", page, `<input type="hidden" name="clear_all" id="ov-clear-all" value="">`, ` data-flags="1"`, `id="ov-what"`, `tabindex="-1"`)
+	if strings.Index(page, `name="clear_all"`) < strings.Index(page, `<form class="polrows"`) || strings.Index(page, `name="clear_all"`) > strings.Index(page, `class="savebar"`) {
+		t.Error("clear_all is not inside the override form")
+	}
+	// a) the reason and the expiry change; nothing is ticked: the flags stay
+	before := e.auditTotal()
+	res, _ := e.post(post, url.Values{"reason": {"new reason"}, "expires_at": {"2027-03-01T09:00"}}, false)
+	o := e.overrideOf(dev)
+	if res.StatusCode != 303 || res.Header.Get("Location") != "/devices/"+dev+"/policy?saved=override" || o == nil || o.Reason != "new reason" || o.ExpiresAt == nil || !strings.Contains(string(o.Patch), "path_flags") {
+		t.Fatalf("flags-only save: %d %+v", res.StatusCode, o)
+	}
+	if len(e.auditRows("device.override_clear", dev)) != 0 || e.auditTotal() != before+1 {
+		t.Fatalf("a flags-only save writes one set row and no clear row: %d -> %d", before, e.auditTotal())
+	}
+	// b) a flags-only save needs its reason
+	res, body := e.post(post, url.Values{"reason": {""}}, false)
+	if res.StatusCode != 400 || !strings.Contains(body, "Say why this device differs") || e.overrideOf(dev) == nil {
+		t.Fatalf("flags-only without a reason: %d", res.StatusCode)
+	}
+	// c) flags + a row that is unticked: the row goes, the flags stay
+	setFlags(true)
+	if res, _ = e.post(post, url.Values{"reason": {"just flags"}}, false); res.StatusCode != 303 {
+		t.Fatalf("flags + unticked row: %d", res.StatusCode)
+	}
+	if o = e.overrideOf(dev); o == nil || strings.Contains(string(o.Patch), "max_run_hours") || !strings.Contains(string(o.Patch), "path_flags") {
+		t.Fatalf("unticking the row next to the flags: %+v", o)
+	}
+	// d) flags + Clear all + Save: everything goes, with one clear row
+	setFlags(true)
+	before = e.auditTotal()
+	if res, _ = e.post(post, url.Values{"clear_all": {"1"}, "reason": {""}}, false); res.StatusCode != 303 || res.Header.Get("Location") != "/devices/"+dev+"/policy?saved=cleared" || e.overrideOf(dev) != nil {
+		t.Fatalf("clear_all=1 with nothing ticked: %d", res.StatusCode)
+	}
+	if len(e.auditRows("device.override_clear", dev)) != 1 || e.auditTotal() != before+1 {
+		t.Fatalf("one clear row: %d -> %d", before, e.auditTotal())
+	}
+	// e) clear_all=1 beside a ticked row is ignored: the save goes ahead, flags kept
+	setFlags(true)
+	if res, _ = e.post(post, url.Values{"clear_all": {"1"}, "o.sla.max_run_hours": {"1"}, "f.sla.max_run_hours": {"40"}, "reason": {"keep"}}, false); res.StatusCode != 303 {
+		t.Fatalf("clear_all with a ticked row: %d", res.StatusCode)
+	}
+	if o = e.overrideOf(dev); o == nil || !strings.Contains(string(o.Patch), `"max_run_hours":40`) || !strings.Contains(string(o.Patch), "path_flags") {
+		t.Fatalf("clear_all beside a ticked row must be ignored: %+v", o)
+	}
+	// f) flags only, the Clear all form: posts to /override/clear as before
+	setFlags(false)
+	before = e.auditTotal()
+	if res, _ = e.post("/ui/devices/"+dev+"/override/clear", url.Values{}, false); res.StatusCode != 303 || e.overrideOf(dev) != nil || e.auditTotal() != before+1 {
+		t.Fatalf("/override/clear on a flags-only override: %d", res.StatusCode)
+	}
+	// no flags stored: nothing ticked still clears, and the page says no data-flags
+	e.mustPost(post, url.Values{"o.sla.stale_after_hours": {"1"}, "f.sla.stale_after_hours": {"36"}, "reason": {"x"}}, 303)
+	if strings.Contains(e.devPolicyPage("FRONTDESK-01"), "data-flags") {
+		t.Error("data-flags on an override without flags")
+	}
+	if res, _ = e.post(post, url.Values{"reason": {""}}, false); res.StatusCode != 303 || e.overrideOf(dev) != nil {
+		t.Fatalf("nothing ticked, no flags: %d", res.StatusCode)
+	}
+}
+
+// Fix 1, item 9: a read-only row of a setting overridden to null (Include in the digest = Inherit) is counted in the banner and is marked on its row.
+func TestPLQReadOnlyRowOfAnOverrideToNullIsMarked(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.signInAs("ad", "admin", nil)
+	dev := e.dev["FRONTDESK-01"]
+	e.mustPost("/ui/devices/"+dev+"/override", url.Values{"o.notification_overrides.digest_include": {"1"}, "f.notification_overrides.digest_include": {"inherit"}, "reason": {"null"}}, 303)
+	e.signInAs("ro", "read_only", nil)
+	page := e.devPolicyPage("FRONTDESK-01")
+	row := rowHTML(t, page, "notification_overrides.digest_include")
+	mustContain(t, "row", row, ` data-saved="1"`, "This device&#39;s override", "Policy: Inherit")
+	mustContain(t, "banner and chip", page, "1 setting is overridden on this device.", `<span class="n">1</span> OVERRIDDEN`)
+}
+
+// Fix 1, item 13: the retention control names an error only when there is one; item 8's markup is in the CSS test.
+func TestPLQRetentionDescribedByOnlyWithAnError(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.signInAs("ad", "admin", nil)
+	page := e.devPolicyPage("FRONTDESK-01")
+	if strings.Contains(rowHTML(t, page, "retention"), "aria-describedby") {
+		t.Error("retention names an error element that does not exist")
+	}
+	_, bad := e.post("/ui/devices/"+e.dev["FRONTDESK-01"]+"/override", url.Values{"o.retention": {"1"}, "f.retention.mode": {"preset"}, "f.retention.preset": {"30_days"}, "f.retention.keep_within": {""}, "reason": {"x"}}, false)
+	row := rowHTML(t, bad, "retention")
+	if !strings.Contains(row, `aria-invalid="true" aria-describedby="pf-retention-err"`) || !strings.Contains(row, `id="pf-retention-err"`) {
+		t.Errorf("retention with an error: %s", row)
+	}
+}
+
+// Fix 1, item 5, on the page: the policy has custom retention rules, the override swaps them for a preset; the row says what it goes back to.
+func TestPLQRetentionRowNamesThePolicyBeneathAPresetOverride(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.signInAs("ad", "admin", nil)
+	pol := e.newTemplate("Custom keep", map[string]string{"retention": `{"rules":{"keep_daily":10},"keep_within":"7d"}`})
+	e.assignThroughUI(e.customerID("Summit Eye Care"), pol.ID)
+	admin, err := e.st.GetAdminByUsername(ctx2a, "ad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := e.dev["FRONTDESK-01"]
+	if _, _, err := e.st.SetDeviceOverride(ctx2a, store.ScopeAll(), dev, store.OverrideInput{Patch: json.RawMessage(`{"retention":{"preset":"30_days","rules":null,"keep_within":"14d"}}`), Reason: "preset"}, store.AuditActor{AdminID: admin.ID, Username: "ad", Method: "api"}); err != nil {
+		t.Fatal(err)
+	}
+	row := rowHTML(t, e.devPolicyPage("FRONTDESK-01"), "retention")
+	mustContain(t, "row", row, `<span class="if-off">From Custom keep</span>`, "Policy: 10 daily, keep within 7d", `<span class="pv">10 daily, keep within 7d</span>`)
+}
