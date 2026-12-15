@@ -33,7 +33,7 @@ func TestW3BOverrideWithoutAnAdminNamesItsSource(t *testing.T) {
 
 	put("01J9Y4K3A0B1C2D3E4F5G6H7A1", "Enrollment token policy: Slow first backup")
 	page := e.page(tab, 200)
-	mustContain(t, "token override", page, "This device has an override", "Enrollment token policy: Slow first backup", "set by the enrollment token", "this device&#39;s override (from the enrollment token)")
+	mustContain(t, "token override", page, "1 setting is overridden on this device.", "Enrollment token policy: Slow first backup", "set by the enrollment token")
 	if strings.Contains(page, "set by  on") || strings.Contains(page, "a removed account") {
 		t.Error("the token override banner has an empty or wrong author")
 	}

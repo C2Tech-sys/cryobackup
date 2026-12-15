@@ -269,7 +269,7 @@ func (s *Service) editorPage(ctx context.Context, p *auth.Principal, fleet healt
 	pg := PolicyPage{Page: s.page(ctx, p, fleet, title, "policies", ""), Mode: "edit", Head: headOf(rec, s.customerNameOf(ctx, p, rec.CustomerID)),
 		Action: "/ui/policies/" + rec.ID + "/impact", Name: st.name, Desc: st.desc, Note: st.note, IsDefault: rec.Scope == "default", Sparse: rec.Scope != "default"}
 	pg.Class = rec.TemplateDeviceClass
-	pg.Sections = buildSections(st.vals, st.errs, nil)
+	pg.Sections = buildSections(st.vals, st.errs)
 	if plan := s.repairPlanFor(ctx, rec); plan != nil { // M2-W3A: flag the stored parts the form could not carry
 		flagSections(pg.Sections, plan)
 		pg.Repair = repairView(plan)
@@ -640,7 +640,7 @@ func (s *Service) policySave(w http.ResponseWriter, r *http.Request) {
 func (s *Service) newPolicyPage(ctx context.Context, p *auth.Principal, fleet health.Fleet, st editorState, customerID string) PolicyPage {
 	pg := PolicyPage{Page: s.page(ctx, p, fleet, "New policy", "policies", ""), Mode: "new", Action: "/ui/policies", Name: st.name, Desc: st.desc, Note: st.note, Sparse: true,
 		Head: PolHead{Name: "New policy", Scope: "template", ScopeLabel: "NEW"}}
-	pg.Sections = buildSections(st.vals, st.errs, nil)
+	pg.Sections = buildSections(st.vals, st.errs)
 	pg.SecNav = pg.Sections
 	pg.NameErr, pg.DescErr, pg.CustErr = st.errs["name"], st.errs["description"], st.errs["customer_id"]
 	pg.Summary = polSummary(st.errs, nil)

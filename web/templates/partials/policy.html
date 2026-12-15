@@ -29,24 +29,24 @@
   <input class="input mono" id="{{.ID}}" name="{{.Name}}" type="text" autocomplete="off" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Err}} aria-invalid="true"{{end}} aria-describedby="{{$d}}{{if .Err}} {{.ID}}-err{{end}}"></div>
 {{else if or (eq .Kind "select") (eq .Kind "tri")}}<div class="field"><label for="{{.ID}}">{{.Label}}</label>
   <select class="input" id="{{.ID}}" name="{{.Name}}"{{if .Err}} aria-invalid="true"{{end}} aria-describedby="{{$d}}{{if .Err}} {{.ID}}-err{{end}}">{{range .Opts}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
-{{else if eq .Kind "window"}}<div class="field"><label for="{{.ID}}">{{.Label}}{{if .Optional}} <span class="muted">(optional)</span>{{end}}</label>
+{{else if eq .Kind "window"}}<div class="field"><label for="{{.ID}}"{{if .HideLabel}} class="sr-only"{{end}}>{{.Label}}{{if .Optional}} <span class="muted">(optional)</span>{{end}}</label>
   <input class="input mono" id="{{.ID}}" name="{{.Name}}" type="text" autocomplete="off" spellcheck="false" value="{{.Value}}"{{if .Err}} aria-invalid="true"{{end}} aria-describedby="{{$d}}{{if .Err}} {{.ID}}-err{{end}} win-{{.ID}}"
     hx-post="/ui/policy/window/validate" hx-trigger="input changed delay:250ms" hx-target="#win-{{.ID}}" hx-swap="innerHTML" hx-include="this, [name='csrf_token']"{{if .Optional}} hx-vals='{"optional":"1"}'{{end}}>
   <div class="winres" id="win-{{.ID}}" aria-live="polite">{{template "pol_grid" .Grid}}</div></div>
-{{else if or (eq .Kind "lines") (eq .Kind "tw")}}<div class="field"><label for="{{.ID}}">{{.Label}}</label>
+{{else if or (eq .Kind "lines") (eq .Kind "tw")}}<div class="field"><label for="{{.ID}}"{{if .HideLabel}} class="sr-only"{{end}}>{{.Label}}</label>
   <textarea class="input mono" id="{{.ID}}" name="{{.Name}}" rows="3" spellcheck="false" autocomplete="off"{{if .Err}} aria-invalid="true"{{end}} aria-describedby="{{$d}}{{if .Err}} {{.ID}}-err{{end}}">{{.Lines}}</textarea></div>
-{{else if eq .Kind "presets"}}<fieldset class="opt plainset" aria-describedby="{{$d}}"><legend class="lbl">{{.Label}}</legend>
+{{else if eq .Kind "presets"}}<fieldset class="opt plainset" aria-describedby="{{$d}}"><legend class="lbl{{if .HideLabel}} sr-only{{end}}">{{.Label}}</legend>
   {{range .Checks}}<label><input type="checkbox" name="{{.Name}}" value="{{.Value}}"{{if .Checked}} checked{{end}}><span><b>{{.Label}}</b></span></label>{{end}}</fieldset>
-{{else if eq .Kind "excl"}}<fieldset class="opt plainset" aria-describedby="{{$d}}"><legend class="lbl">{{.Label}}</legend>
+{{else if eq .Kind "excl"}}<fieldset class="opt plainset" aria-describedby="{{$d}}"><legend class="lbl{{if .HideLabel}} sr-only{{end}}">{{.Label}}</legend>
   {{range .Checks}}<label><input type="checkbox" name="{{.Name}}" value="{{.Value}}"{{if .Checked}} checked{{end}}><span>{{.Label}}</span></label>{{end}}
   <div class="field"><label for="{{.ID}}">Your own exclude patterns <span class="muted">(one per line)</span></label>
   <textarea class="input mono" id="{{.ID}}" name="{{.CustomName}}" rows="3" spellcheck="false" autocomplete="off"{{if .Err}} aria-invalid="true"{{end}}>{{.Custom}}</textarea></div></fieldset>
 {{else if eq .Kind "ret"}}{{template "pol_retention" .}}{{end}}
-{{if and .Help (ne .Kind "bool")}}<span class="help" id="{{$d}}">{{.Help}}</span>{{else if .Help}}<span class="help" id="{{$d}}">{{.Help}}</span>{{else}}<span class="sr-only" id="{{$d}}">{{.Label}}</span>{{end}}
+{{if .NoHelp}}{{else if and .Help (ne .Kind "bool")}}<span class="help" id="{{$d}}">{{.Help}}</span>{{else if .Help}}<span class="help" id="{{$d}}">{{.Help}}</span>{{else}}<span class="sr-only" id="{{$d}}">{{.Label}}</span>{{end}}
 {{end}}
 
 {{/* pol_retention: preset cards or custom rules, with the required keep-within (components 8.3). */}}
-{{define "pol_retention"}}{{with .Ret}}<fieldset class="retset plainset" id="{{$.ID}}"><legend class="lbl">{{$.Label}}</legend>
+{{define "pol_retention"}}{{with .Ret}}<fieldset class="retset plainset" id="{{$.ID}}"><legend class="lbl{{if $.HideLabel}} sr-only{{end}}">{{$.Label}}</legend>
   <div class="opt retmode"><label><input type="radio" name="{{.ModeName}}" value="preset"{{if eq .Mode "preset"}} checked{{end}}><span><b>A named preset</b></span></label>
   <label><input type="radio" name="{{.ModeName}}" value="rules"{{if eq .Mode "rules"}} checked{{end}}><span><b>Custom rules</b></span></label></div>
   <div class="retpresets opt" role="radiogroup" aria-label="Retention preset">{{range .Presets}}<label><input type="radio" name="{{$.Ret.PresetName}}" value="{{.Value}}"{{if .Selected}} checked{{end}}><span><b>{{.Label}}</b>{{.Detail}}</span></label>{{end}}</div>
@@ -58,10 +58,9 @@
     <textarea class="input mono" id="{{.KeepTagName}}" name="{{.KeepTagName}}" rows="2" spellcheck="false">{{.KeepTag}}</textarea></div></div>
 </fieldset>{{end}}{{end}}
 
-{{/* pol_field: a control with its error and, on the device form, the inherit/override switch (components 7.4). */}}
-{{define "pol_field"}}<div class="pfield{{if .Err}} invalid{{end}}{{if .Flag}} flagged{{end}}{{if .Ov}} ovrow{{if .Ov.On}} on{{end}}{{end}}{{if or (eq .Kind "ret") (eq .Kind "excl") (eq .Kind "presets") (eq .Kind "window") (eq .Kind "tw")}} wide{{end}}" id="{{.ID}}-wrap">
-{{if .Ov}}<div class="ovbar"><label class="check ovsw"><input type="checkbox" name="{{.Ov.Name}}" value="1"{{if .Ov.On}} checked{{end}} aria-label="Override {{.Label}}"> Override this setting</label>
-  <span class="src"><span class="st {{if eq .Ov.Source "override"}}info{{else}}neutral{{end}} sm"><i aria-hidden="true"></i>{{if eq .Ov.Source "override"}}OVERRIDE{{else if eq .Ov.Source "policy"}}POLICY{{else}}DEFAULT{{end}}</span> now from {{.Ov.SourceText}}</span></div>{{end}}
+{{/* pol_field: a control with its error (components 7.4). */}}
+{{define "pol_field"}}<div class="pfield{{if .Err}} invalid{{end}}{{if .Flag}} flagged{{end}}{{if or (eq .Kind "ret") (eq .Kind "excl") (eq .Kind "presets") (eq .Kind "window") (eq .Kind "tw")}} wide{{end}}" id="{{.ID}}-wrap">
+
 {{with .Flag}}<div class="banner warn dense flagnote" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Stored value not usable.</b> {{.}} The default is shown here; saving replaces the stored value.</div></div>{{end}}
 {{template "pol_control" .}}
 {{with .Err}}<span class="err" id="{{$.ID}}-err">{{.}}</span>{{end}}
@@ -70,7 +69,7 @@
 {{/* pol_sections: the nine sections of a policy; collapsed except those with an error, an override, or the first. */}}
 {{define "pol_sections"}}{{range .}}<section class="polsec" id="{{.ID}}" aria-labelledby="{{.ID}}-h">
 <details{{if .Open}} open{{end}}><summary><h3 id="{{.ID}}-h">{{.Title}}</h3>
-  <span class="row">{{if .Flags}}<span class="st warn sm"><i aria-hidden="true"></i>{{.Flags}} NOT USABLE</span>{{end}}{{if .Errs}}<span class="st crit sm"><i aria-hidden="true"></i>{{.Errs}} {{if eq .Errs 1}}ERROR{{else}}ERRORS{{end}}</span>{{end}}{{if .Overrides}}<span class="st info sm"><i aria-hidden="true"></i>{{.Overrides}} OVERRIDDEN</span>{{end}}</span></summary>
+  <span class="row">{{if .Flags}}<span class="st warn sm"><i aria-hidden="true"></i>{{.Flags}} NOT USABLE</span>{{end}}{{if .Errs}}<span class="st crit sm"><i aria-hidden="true"></i>{{.Errs}} {{if eq .Errs 1}}ERROR{{else}}ERRORS{{end}}</span>{{end}}</span></summary>
 <p class="lead">{{.Lead}}</p>
 {{range .FlagNotes}}<div class="banner warn dense flagnote" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Stored value not usable.</b> {{.}} The default is shown; saving replaces the stored value.</div></div>{{end}}
 <div class="pgrid">{{range .Fields}}{{template "pol_field" .}}{{end}}</div>
@@ -138,25 +137,65 @@
 {{end}}
 </div>{{end}}
 
-{{/* device_policy: the Policy tab of the device panel (B07/B12). */}}
+{{/* pol_rowctl: the compact editor of a simple setting inside a row of the device Policy tab (PL-Q). The row names the setting, so the
+     label is for assistive technology only; the long kinds reuse pol_control with its label hidden. */}}
+{{define "pol_rowctl"}}
+{{if eq .Kind "bool"}}<label class="check" for="{{.ID}}"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="1"{{if .Checked}} checked{{end}} aria-label="{{.Label}}"{{if .Err}} aria-invalid="true"{{end}}{{with .DescribedBy}} aria-describedby="{{.}}"{{end}}><span class="onoff" aria-hidden="true">{{if .Checked}}On{{else}}Off{{end}}</span></label>
+{{else if or (eq .Kind "select") (eq .Kind "tri")}}<select class="input" id="{{.ID}}" name="{{.Name}}" aria-label="{{.Label}}"{{if .Err}} aria-invalid="true"{{end}}{{with .DescribedBy}} aria-describedby="{{.}}"{{end}}>{{range .Opts}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+{{else}}<div class="unit"><input class="input mono" id="{{.ID}}" name="{{.Name}}" type="text"{{if eq .Kind "int"}} inputmode="numeric"{{else if eq .Kind "float"}} inputmode="decimal"{{end}} autocomplete="off" value="{{.Value}}" aria-label="{{.Label}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Err}} aria-invalid="true"{{end}}{{with .DescribedBy}} aria-describedby="{{.}}"{{end}}>{{if .Unit}}<span>{{.Unit}}</span>{{else if eq .Kind "rate"}}<span>KiB/s</span>{{end}}</div>
+{{end}}{{end}}
+
+{{/* pol_row: one setting of the device Policy tab: its value in words, where it comes from and the Override button. The page is complete without
+     script: the hidden checkbox is the form field o.<path>, and while it is checked the stylesheet shows the editor in place of the words. */}}
+{{define "pol_row"}}<div class="prow{{if .Wide}} wide{{end}}{{if .Unused}} off{{end}}{{if .Err}} invalid{{end}}" id="{{.RowID}}" tabindex="-1" data-path="{{.Path}}" data-search="{{.Search}}"{{if .Saved}} data-saved="1"{{end}}{{if .Changed}} data-changed="1"{{end}}>
+{{if .Control}}<input class="ovbox sr-only" type="checkbox" id="{{.OvID}}" name="o.{{.Path}}" value="1"{{if .On}} checked{{end}} aria-label="Override {{.Label}}">{{end}}
+<div class="prow-in">
+  <div class="nm">{{.Label}} <span class="tag"{{if not .Changed}} hidden{{end}}>{{if .Changed}}{{if .On}}not saved{{else}}will follow the policy{{end}}{{end}}</span></div>
+{{if .Control}}  <div class="vl"><span class="pv">{{.Words}}</span><div class="pedit"{{if eq .Control.Kind "window"}} hx-params="{{.Control.Name}},optional,csrf_token"{{end}}>{{if .Compact}}{{template "pol_rowctl" .Control}}{{else}}{{template "pol_control" .Control}}{{end}}</div></div>
+  <div class="sr"><span class="if-off">{{.Source}}</span><span class="if-on">{{.PolicyText}}</span><span class="unused"{{if not .Unused}} hidden{{end}}>{{.UnusedText}}</span></div>
+  <div class="ac"><label class="btn sm" for="{{.OvID}}" aria-hidden="true"><span class="if-off">Override</span><span class="if-on">Use policy</span></label></div>
+{{with .Help}}  <div class="help" id="{{$.Control.ID}}-help">{{.}}</div>
+{{end}}{{with .Err}}  <div class="err" id="{{$.Control.ID}}-err">{{.}}</div>
+{{end}}{{else}}  <div class="vl"><span class="pv">{{.Words}}</span></div>
+  <div class="sr"><span>{{.Source}}</span>{{with .PolicyText}} <span class="pnote">{{.}}</span>{{end}}<span class="unused"{{if not .Unused}} hidden{{end}}>{{.UnusedText}}</span></div>
+  <div class="ac"></div>
+{{end}}</div></div>{{end}}
+
+{{/* pol_rowsections: the nine sections of the device Policy tab, each with its rows and its Advanced rows. */}}
+{{define "pol_rowsections"}}{{range .}}<section class="polsec" id="{{.ID}}" aria-labelledby="{{.ID}}-h" data-sec="{{.Key}}">
+<details{{if .Open}} open{{end}}><summary><h3 id="{{.ID}}-h">{{.Title}}</h3>
+  <span class="row">{{if .Errs}}<span class="st crit sm"><i aria-hidden="true"></i>{{.Errs}} {{if eq .Errs 1}}ERROR{{else}}ERRORS{{end}}</span>{{end}}<span class="st info sm chip"{{if not .Overrides}} hidden{{end}}><i aria-hidden="true"></i><span class="n">{{.Overrides}}</span> OVERRIDDEN</span><span class="note"{{if .Overrides}} hidden{{end}}>All from the policy</span></span></summary>
+<p class="lead">{{.Lead}}</p>
+{{range .Rows}}{{template "pol_row" .}}
+{{end}}{{if .Adv}}<details class="adv2"{{if .AdvOpen}} open{{end}}><summary>Advanced ({{len .Adv}})</summary>
+{{range .Adv}}{{template "pol_row" .}}
+{{end}}</details>{{end}}
+</details></section>
+{{end}}{{end}}
+
+{{/* device_policy: the Policy tab of the device panel (B07/B12, PL-Q). Every setting is one row; Override opens its editor in the row and one
+     save bar at the bottom of the window saves them all. Other roles see the same rows with no box, button or bar. */}}
 {{define "device_policy"}}<div class="stack" id="device-policy">
 <p class="polmeta pol2"><span class="pl1">Following <a href="{{.PolicyHref}}">{{.PolicyText}}</a></span><span class="pl2"><span class="st neutral sm vtag"><i aria-hidden="true"></i>VERSION {{.PolicyVersion}}</span><span class="meta-mono">{{.PolicyScope}} · fingerprint {{.ETag}}</span></span></p>
-{{with .Override}}<div class="banner {{if .Expired}}warn{{else}}info{{end}} dense" role="status"><i class="g g-{{if .Expired}}warn{{else}}info{{end}}" aria-hidden="true"></i><div class="b-text"><b>{{if .Expired}}This override has expired and no longer applies.{{else}}This device has an override.{{end}}</b>
-  “{{.Reason}}” set by {{.By}} on <time datetime="{{.ISO}}">{{.When}}</time>{{with .Expires}}, {{if $.Override.Expired}}expired{{else}}expires{{end}} {{.}}{{end}}. Overridden: {{range $i, $f := .Fields}}{{if $i}}, {{end}}{{$f}}{{end}}.</div></div>
-{{if $.CanEdit}}<form class="row end" method="post" action="{{$.ClearAction}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn danger sm" type="submit">Clear override</button></form>{{end}}
-{{else}}<p class="meta-mono"><i class="g g-ok" aria-hidden="true"></i> No override: every value below comes from the policy.</p>{{end}}
-{{template "eff_groups" .Groups}}
-{{if .Form}}{{with .Form}}<details class="ovform formcard" id="override-form"{{if .Open}} open{{end}}><summary><h3>Override settings for this device</h3></summary>
-  <form method="post" action="{{.Action}}" class="stack" aria-label="Device override"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-    {{template "pol_errsummary" .Summary}}
-    <p class="help">Tick a setting to give this device its own value; everything unticked keeps following the policy. The override is stored as only those settings, with the reason and who set it. The next agent check-in picks it up.</p>
-    <div class="frow"><div class="field"><label for="ov-reason">Reason <span class="muted">(required)</span></label>
-      <input class="input" id="ov-reason" name="reason" type="text" maxlength="200" autocomplete="off" value="{{.Reason}}"{{if .ReasonErr}} aria-invalid="true" aria-describedby="ov-reason-err"{{end}}>{{with .ReasonErr}}<span class="err" id="ov-reason-err">{{.}}</span>{{end}}</div>
-    <div class="field"><label for="ov-exp">Expires <span class="muted">(optional, {{.Zone}})</span></label>
-      <input class="input mono" id="ov-exp" name="expires_at" type="datetime-local" value="{{.Expires}}"{{if .ExpiresErr}} aria-invalid="true" aria-describedby="ov-exp-err"{{end}}>{{with .ExpiresErr}}<span class="err" id="ov-exp-err">{{.}}</span>{{end}}</div></div>
-    {{with .PatchErr}}<span class="err">{{.}}</span>{{end}}
-    {{template "pol_sections" .Sections}}
-    <div class="row end"><button class="btn primary" type="submit">Save override</button></div>
-  </form></details>{{end}}
-{{else if .Why}}<p class="meta-mono">{{.Why}}</p>{{end}}
+{{with .Override}}<div class="banner {{if .Expired}}warn{{else}}info{{end}} dense" role="status"><i class="g g-{{if .Expired}}warn{{else}}info{{end}}" aria-hidden="true"></i><div class="b-text"><b>{{if .Expired}}This override has expired and no longer applies.{{else}}{{.Count}} {{if eq .Count 1}}setting is{{else}}settings are{{end}} overridden on this device.{{end}}</b>
+  “{{.Reason}}” set by {{.By}} on <time datetime="{{.ISO}}">{{.When}}</time>{{with .Expires}}, {{if $.Override.Expired}}expired{{else}}expires{{end}} {{.}}{{end}}.{{if .Expired}} It held: {{range $i, $f := .Fields}}{{if $i}}, {{end}}{{$f}}{{end}}.{{end}}</div>
+{{if $.CanEdit}}<div class="act">{{if not .Expired}}<a class="btn sm" href="#ov-reason" data-act="openbar">Change reason or expiry</a>{{end}}<form class="inl" id="ov-clear" method="post" action="{{$.ClearAction}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn danger sm" type="submit">{{if .Expired}}Remove the expired override{{else}}Clear all overrides{{end}}</button></form></div>{{end}}</div>
+{{else}}<p class="meta-mono"><i class="g g-ok" aria-hidden="true"></i> No overrides: every value comes from the policy.</p>{{end}}
+{{template "pol_errsummary" .Summary}}
+<div class="ptools" hidden><input class="input" id="pol-q" type="search" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off"><div class="seg" role="group" aria-label="Show"><button type="button" id="pol-all" aria-pressed="true">All settings</button><button type="button" id="pol-ov" aria-pressed="false">Overridden (<span class="n">{{.Set}}</span>)</button></div><span class="sp"></span><button type="button" class="btn ghost sm" id="pol-open">Open all sections</button></div>
+{{if .Form}}{{with .Form}}<form class="polrows" id="ov-form" method="post" action="{{.Action}}" autocomplete="off"{{if .Dirty}} data-dirty="1"{{end}}><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+{{template "pol_rowsections" $.Sections}}
+<p class="none" id="pol-none" hidden></p>
+<div class="savebar" id="ov-bar">
+  <div class="what" id="ov-what" aria-live="polite"><b>Save changes</b><span>Press Override on a setting to give this device its own value.</span></div>
+  <div class="field"><label for="ov-reason">Reason <span class="muted">(required)</span></label>
+    <input class="input" id="ov-reason" name="reason" type="text" maxlength="200" autocomplete="off" value="{{.Reason}}"{{if .ReasonErr}} aria-invalid="true" aria-describedby="ov-reason-err"{{end}}>{{with .ReasonErr}}<span class="err" id="ov-reason-err">{{.}}</span>{{end}}</div>
+  <div class="field"><label for="ov-exp">Expires <span class="muted">(optional, {{.Zone}})</span></label>
+    <input class="input mono" id="ov-exp" name="expires_at" type="datetime-local" value="{{.Expires}}"{{if .ExpiresErr}} aria-invalid="true" aria-describedby="ov-exp-err"{{end}}>{{with .ExpiresErr}}<span class="err" id="ov-exp-err">{{.}}</span>{{end}}</div>
+  <div class="btns"><a class="btn" href="{{.DiscardTo}}">Discard</a><button class="btn primary" type="submit">Save</button></div>
+</div>
+</form>{{end}}
+{{else}}<div class="polrows">{{template "pol_rowsections" .Sections}}<p class="none" id="pol-none" hidden></p></div>
+{{with .Why}}<p class="meta-mono">{{.}}</p>{{end}}{{end}}
+<script src="{{asset "js/policy.js"}}"></script>
 </div>{{end}}

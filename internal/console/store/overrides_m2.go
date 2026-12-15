@@ -353,6 +353,10 @@ type DeviceEffective struct {
 	// the device would run if the override were removed. The device page shows it as "Policy: <value>"
 	// and fills a row's editor from it. Without an unexpired override it equals the final document.
 	Beneath json.RawMessage
+	// BeneathSource says, for every leaf path of the document, which layer sets it once the override is
+	// taken away: SourceDefault or SourcePolicy. The device page names it on a row whose value the override
+	// replaces ("From Summit Workstation") so that "Use policy" says what the row goes back to.
+	BeneathSource map[string]string
 }
 
 // overridePatchDoc is the single-document patch an override stands for, with
@@ -422,8 +426,20 @@ func (s *Store) GetDeviceEffective(ctx context.Context, scope Scope, deviceID st
 		if out.ETag, err = policy.ETag(docs.Parsed); err != nil {
 			return err
 		}
-		out.Fields, err = provenance(docs, sparsePatch, opatch)
-		return err
+		if out.Fields, err = provenance(docs, sparsePatch, opatch); err != nil {
+			return err
+		}
+		below := out.Fields
+		if opatch != nil {
+			if below, err = provenance(docs, sparsePatch, nil); err != nil {
+				return err
+			}
+		}
+		out.BeneathSource = make(map[string]string, len(below))
+		for _, f := range below {
+			out.BeneathSource[f.Path] = f.Source
+		}
+		return nil
 	})
 	return out, err
 }

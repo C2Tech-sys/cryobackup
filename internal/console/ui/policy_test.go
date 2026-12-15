@@ -67,10 +67,15 @@ func hiddenOfPage(body string) url.Values {
 	return v
 }
 
-var helpSpan = regexp.MustCompile(`(?s)<span class="help"[^>]*>.*?</span>`)
+var helpSpan = regexp.MustCompile(`(?s)<(span|div) class="help"[^>]*>.*?</(span|div)>`)
 
-// pathFree strips the help sentences, which give example paths, before the path check.
-func pathFree(body string) string { return helpSpan.ReplaceAllString(body, "") }
+// pathFree strips the help sentences, which give example paths, before the path check (the device rows print them in a div).
+func pathFree(body string) string {
+	return searchAttr.ReplaceAllString(helpSpan.ReplaceAllString(body, ""), "")
+}
+
+// searchAttr is the lower-case copy of a row's label and help the page's search reads (PL-Q): help text again.
+var searchAttr = regexp.MustCompile(` data-search="[^"]*"`)
 
 func (e *env) policyIDs() (def, summit store.PolicyRecord) {
 	return e.policyByName("Default"), e.policyByName("Summit Workstation")
@@ -146,7 +151,7 @@ func TestW2APagesRenderInFixturesMode(t *testing.T) {
 	mustContain(t, "customer tab", tab, "Summit Workstation", "Assigned policy", "Change the assignment", "Review the change", "New policy for this customer", "POLICY", "DEFAULT",
 		"1 device has its own override", `aria-current="page">Policy`)
 	dev := e.page("/devices/"+e.dev["DR-OFFICE-PC"]+"/policy", 200)
-	mustContain(t, "device tab", dev, "Summit Workstation", "This device has an override", "large initial dataset", "OVERRIDE", "POLICY", "DEFAULT", "Override settings for this device",
+	mustContain(t, "device tab", dev, "Summit Workstation", "1 setting is overridden on this device.", "large initial dataset", "From Summit Workstation", "From the default policy", "Policy: 12 hours",
 		`name="o.sla.max_run_hours"`, `name="reason"`, "Longest normal run", `aria-current="page">Policy`)
 }
 
@@ -580,7 +585,7 @@ func TestW2ADeviceOverrideThroughTheUI(t *testing.T) {
 	if res, body = e.post("/ui/devices/"+dev+"/override", url.Values{"reason": {"x"}}, false); res.StatusCode != 400 {
 		t.Fatalf("nothing ticked: %d", res.StatusCode)
 	}
-	mustContain(t, "nothing ticked", body, "Choose at least one setting")
+	mustContain(t, "nothing ticked", body, "Nothing to save: press Override on a setting first.")
 	// a value the engine rejects is shown on its field
 	bad := url.Values{"o.schedule.window": {"1"}, "f.schedule.window": {"Mon/9-5x"}, "reason": {"x"}}
 	if res, body = e.post("/ui/devices/"+dev+"/override", bad, false); res.StatusCode != 400 {
@@ -613,8 +618,8 @@ func TestW2ADeviceOverrideThroughTheUI(t *testing.T) {
 		t.Fatal("setting an override must write exactly one audit row")
 	}
 	page := e.page(tab+"?saved=override", 200)
-	mustContain(t, "after set", page, "Override saved.", "This device has an override", "busy file server", "OVERRIDE", "was 72", "was 1440", "Stale after", `name="o.sla.stale_after_hours" value="1" checked`,
-		`value="2027-01-05T17:00"`, "Clear override")
+	mustContain(t, "after set", page, "Override saved.", "2 settings are overridden on this device.", "busy file server", "Policy: 72 hours without a success", "Policy: 1440 minutes (once a day)", "Stale after",
+		`name="o.sla.stale_after_hours" value="1" checked`, `value="2027-01-05T17:00"`, "Clear all overrides")
 	// clear
 	res, _ = e.post("/ui/devices/"+dev+"/override/clear", url.Values{}, false)
 	if res.StatusCode != 303 || res.Header.Get("Location") != tab+"?saved=cleared" {
@@ -626,7 +631,7 @@ func TestW2ADeviceOverrideThroughTheUI(t *testing.T) {
 	if len(e.auditRows("device.override_clear", dev)) != 1 {
 		t.Fatal("clearing must write exactly one audit row")
 	}
-	mustContain(t, "after clear", e.page(tab+"?saved=cleared", 200), "Override cleared.", "No override: every value below comes from the policy.")
+	mustContain(t, "after clear", e.page(tab+"?saved=cleared", 200), "Override cleared.", "No overrides: every value comes from the policy.")
 }
 
 func TestW2ARoleGating(t *testing.T) {
@@ -697,7 +702,7 @@ func TestW2ARoleGating(t *testing.T) {
 		}
 		// the editor controls on the device tab are admin-only
 		dtab := e.page("/devices/"+dev+"/policy", 200)
-		if rl.admin != strings.Contains(dtab, "Override settings for this device") {
+		if rl.admin != strings.Contains(dtab, `id="ov-form"`) {
 			t.Errorf("%s: device override form visibility wrong", rl.role)
 		}
 	}
@@ -795,21 +800,13 @@ func TestW2AEffectiveViewLabelsTheSourceOfEveryField(t *testing.T) {
 	e.signInAs("ad", "admin", nil)
 	page := e.page("/devices/"+e.dev["DR-OFFICE-PC"]+"/policy", 200)
 	// DR-OFFICE-PC: window from Summit's customer policy, max run hours from its override, everything else the default
-	rowOf := func(label string) string {
-		i := strings.Index(page, ">"+label+"</td>")
-		if i < 0 {
-			t.Fatalf("no row %q", label)
-		}
-		j := strings.Index(page[i:], "</tr>")
-		return page[i : i+j]
-	}
-	if r := rowOf("Backup window"); !strings.Contains(r, "POLICY") || !strings.Contains(r, "Summit Workstation") || !strings.Contains(r, "Mon-Fri/7-19;Sat/8-14") {
+	if r := rowHTML(t, page, "schedule.window"); !strings.Contains(r, "From Summit Workstation") || !strings.Contains(r, "Mon-Fri/7-19;Sat/8-14") || rowTicked(r) {
 		t.Errorf("window row: %s", r)
 	}
-	if r := rowOf("Longest normal run"); !strings.Contains(r, "OVERRIDE") || !strings.Contains(r, "24") || !strings.Contains(r, "was 12") {
+	if r := rowHTML(t, page, "sla.max_run_hours"); !rowTicked(r) || rowValue(t, r, "f.sla.max_run_hours") != "24" || !strings.Contains(r, "Policy: 12 hours") || !strings.Contains(r, "From the default policy") {
 		t.Errorf("run hours row: %s", r)
 	}
-	if r := rowOf("Stale after"); !strings.Contains(r, "DEFAULT") || !strings.Contains(r, "72") {
+	if r := rowHTML(t, page, "sla.stale_after_hours"); !strings.Contains(r, "From the default policy") || !strings.Contains(r, "72 hours without a success") || rowTicked(r) {
 		t.Errorf("stale row: %s", r)
 	}
 }

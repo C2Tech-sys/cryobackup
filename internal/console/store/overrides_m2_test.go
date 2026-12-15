@@ -273,4 +273,12 @@ func TestPLQEffectiveViewCarriesThePolicyUnderTheOverride(t *testing.T) {
 	if v.Policy.Retention.Rules == nil || v.Policy.Retention.Rules.KeepDaily != 7 {
 		t.Fatalf("the final policy has the override's rules: %+v", v.Policy.Retention)
 	}
+	// The layer beneath the override: the template's own field says policy, an untouched one default,
+	// whatever the override says about either.
+	if v.BeneathSource["sla.max_run_hours"] != SourcePolicy || v.BeneathSource["conditions.metered"] != SourceDefault {
+		t.Fatalf("beneath sources: %v", v.BeneathSource)
+	}
+	if f := fieldOf(t, v, "retention.keep_within"); f.Source != SourceOverride || v.BeneathSource["retention.keep_within"] == SourceOverride {
+		t.Fatalf("an overridden field has the override as its source, the layer beneath does not: %+v / %q", f, v.BeneathSource["retention.keep_within"])
+	}
 }
