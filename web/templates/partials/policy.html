@@ -31,7 +31,7 @@
   <select class="input" id="{{.ID}}" name="{{.Name}}"{{if .Err}} aria-invalid="true"{{end}} aria-describedby="{{$d}}{{if .Err}} {{.ID}}-err{{end}}">{{range .Opts}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
 {{else if eq .Kind "window"}}<div class="field"><label for="{{.ID}}"{{if .HideLabel}} class="sr-only"{{end}}>{{.Label}}{{if .Optional}} <span class="muted">(optional)</span>{{end}}</label>
   <input class="input mono" id="{{.ID}}" name="{{.Name}}" type="text" autocomplete="off" spellcheck="false" value="{{.Value}}"{{if .Err}} aria-invalid="true"{{end}} aria-describedby="{{$d}}{{if .Err}} {{.ID}}-err{{end}} win-{{.ID}}"
-    hx-post="/ui/policy/window/validate" hx-trigger="input changed delay:250ms" hx-target="#win-{{.ID}}" hx-swap="innerHTML" hx-include="this, [name='csrf_token']"{{if .Optional}} hx-vals='{"optional":"1"}'{{end}}>
+    hx-post="/ui/policy/window/validate" hx-trigger="input changed delay:250ms" hx-target="#win-{{.ID}}" hx-swap="innerHTML" hx-include="this, [name='csrf_token']" hx-params="{{.Name}},optional,csrf_token"{{if .Optional}} hx-vals='{"optional":"1"}'{{end}}>
   <div class="winres" id="win-{{.ID}}" aria-live="polite">{{template "pol_grid" .Grid}}</div></div>
 {{else if or (eq .Kind "lines") (eq .Kind "tw")}}<div class="field"><label for="{{.ID}}"{{if .HideLabel}} class="sr-only"{{end}}>{{.Label}}</label>
   <textarea class="input mono" id="{{.ID}}" name="{{.Name}}" rows="3" spellcheck="false" autocomplete="off"{{if .Err}} aria-invalid="true"{{end}} aria-describedby="{{$d}}{{if .Err}} {{.ID}}-err{{end}}">{{.Lines}}</textarea></div>
@@ -151,7 +151,7 @@
 {{if .Control}}<input class="ovbox sr-only" type="checkbox" id="{{.OvID}}" name="o.{{.Path}}" value="1"{{if .On}} checked{{end}} aria-label="Override {{.Label}}">{{end}}
 <div class="prow-in">
   <div class="nm">{{.Label}} <span class="tag"{{if not .Changed}} hidden{{end}}>{{if .Changed}}{{if .On}}not saved{{else}}will follow the policy{{end}}{{end}}</span></div>
-{{if .Control}}  <div class="vl"><span class="pv">{{.Words}}</span><div class="pedit"{{if eq .Control.Kind "window"}} hx-params="{{.Control.Name}},optional,csrf_token"{{end}}>{{if .Compact}}{{template "pol_rowctl" .Control}}{{else}}{{template "pol_control" .Control}}{{end}}</div></div>
+{{if .Control}}  <div class="vl"><span class="pv">{{.Words}}</span><div class="pedit"{{if eq .Control.Kind "window"}}{{end}}>{{if .Compact}}{{template "pol_rowctl" .Control}}{{else}}{{template "pol_control" .Control}}{{end}}</div></div>
   <div class="sr"><span class="if-off">{{.Source}}</span><span class="if-on">{{.PolicyText}}</span><span class="unused"{{if not .Unused}} hidden{{end}}>{{.UnusedText}}</span></div>
   <div class="ac"><label class="btn sm" for="{{.OvID}}" aria-hidden="true"><span class="if-off">Override</span><span class="if-on">Use policy</span></label></div>
 {{with .Help}}  <div class="help" id="{{$.Control.ID}}-help">{{.}}</div>

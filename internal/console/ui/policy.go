@@ -829,11 +829,19 @@ func (s *Service) policyWindowValidate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The form could not be read.", http.StatusBadRequest)
 		return
 	}
+	// One box at a time: the control names its own field (hx-params), and a form that sends several would
+	// otherwise get the answer for whichever key the map happened to give first.
 	var id, text string
+	fields := 0
 	for k, v := range r.PostForm {
 		if strings.HasPrefix(k, "f.") && len(v) > 0 {
 			id, text = fieldID(strings.TrimPrefix(k, "f.")), v[0]
+			fields++
 		}
+	}
+	if fields > 1 {
+		http.Error(w, "Check one field at a time.", http.StatusBadRequest)
+		return
 	}
 	if id == "" {
 		http.Error(w, "No field to check.", http.StatusBadRequest)
