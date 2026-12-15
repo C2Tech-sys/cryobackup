@@ -610,7 +610,15 @@ func TestRootRule(t *testing.T) {
 	if _, err := OpenRoot(jp, o); !errors.As(err, &re) || re.Check != CheckSurrogate {
 		t.Fatalf("junction root = %v", err)
 	}
-	// Without the lab trustee (production), a root owned by this user is refused.
+	// Without the lab trustee (production), a root owned by this user is refused. The owner is set here: what an
+	// administrator creates belongs to Administrators, which the owner rule accepts.
+	sid, err := windows.StringToSid(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(good, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, sid, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := VerifyRoot(good, Options{}); !errors.As(err, &re) || re.Check != CheckOwner {
 		t.Fatalf("user-owned root without the lab trustee = %v", err)
 	}
