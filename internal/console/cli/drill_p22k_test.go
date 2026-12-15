@@ -430,9 +430,13 @@ func TestDoctorDrillContactsNoOutsideParty(t *testing.T) {
 // each answer for themselves, in either order: a process-wide switch would give both the last
 // build's answer.
 func TestDrillBannerFollowsTheLastBuild(t *testing.T) {
+	bases := map[*App]string{} // each App is served once: a second Run of the same App would close it beside the first
 	has := func(app *App) bool {
 		t.Helper()
-		b := &r3Browser{t: t, base: r3Serve(t, app)}
+		if bases[app] == "" {
+			bases[app] = r3Serve(t, app)
+		}
+		b := &r3Browser{t: t, base: bases[app]}
 		_, body := b.do("GET", "/login", nil)
 		return strings.Contains(body, drillBannerText)
 	}

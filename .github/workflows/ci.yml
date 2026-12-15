@@ -4,6 +4,11 @@ name: ci
 # Linux race tests + cross-compile only; the Windows race tests, the fuzzers
 # and the MSI install smoke run on pushes to main (and on demand via
 # workflow_dispatch). Superseded runs on the same branch are cancelled.
+#
+# The race runs switch off checkptr (pointer checks that -race turns on) in the
+# SQLite library only: it is C translated to Go, the checks take a third of the
+# database tests' time, and internal/console/maintain came within minutes of the
+# 60 minute limit. Races are still detected there, and our own packages keep both.
 on:
   push:
     branches: [main]
@@ -24,7 +29,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: go test -race -count=1 -timeout 60m ./...
+      - run: go test -race -gcflags="modernc.org/...=-d=checkptr=0" -count=1 -timeout 60m ./...
   # Windows race tests: on main pushes and manual runs only (double-rate minutes).
   test-windows:
     if: github.event_name != 'pull_request'
@@ -36,7 +41,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: go test -race -count=1 -timeout 60m ./...
+      - run: go test -race -gcflags="modernc.org/...=-d=checkptr=0" -count=1 -timeout 60m ./...
   # The path-free fuzz targets (architecture 10.2 M1 acceptance). The test job
   # only replays their seeds; this one searches for new inputs for a bounded
   # time and fails on a crasher. The fuzz cache is not kept between runs and no

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -213,16 +214,26 @@ func TestBackUpNowWithoutAWakeUpArrivesWithinOnePollLength(t *testing.T) {
 	e := h.enrolled()
 	agent := h.newFakeAgent(string(e.DeviceToken))
 	const wait = 2 * time.Second
-	handed := make(chan int, 1)
-	go func() { handed <- agent.poll(wait) }()
-	h.waitForPoll(e.DeviceID)
-	asked := time.Now()
-	res, err := h.st.QueueCommandAudited(context.Background(), store.ScopeAll(), e.DeviceID, store.CommandInput{Type: "backup_now", IdempotencyKey: "nowake"}, opActor)
-	if err != nil || !res.Created {
-		t.Fatal(err)
-	}
-	if n := <-handed; n != 0 {
-		t.Fatalf("the open poll should end empty, got %d", n)
+	var asked time.Time
+	var res store.QueueResult
+	for try := 1; ; try++ {
+		handed := make(chan int, 1)
+		go func() { handed <- agent.poll(wait) }()
+		h.waitForPoll(e.DeviceID)
+		asked = time.Now()
+		var err error
+		res, err = h.st.QueueCommandAudited(context.Background(), store.ScopeAll(), e.DeviceID, store.CommandInput{Type: "backup_now", IdempotencyKey: fmt.Sprintf("nowake-%d", try)}, opActor)
+		if err != nil || !res.Created {
+			t.Fatal(err)
+		}
+		if <-handed == 0 {
+			break
+		}
+		// The poll is held a moment before it first looks for commands, and on a slow machine this one was
+		// queued in that moment and delivered at once: right, but not the case this test is about. Ask again.
+		if try == 5 {
+			t.Fatal("every command was in time for the open poll's first look")
+		}
 	}
 	if n := agent.poll(wait); n != 1 {
 		t.Fatalf("the next poll was handed %d commands", n)

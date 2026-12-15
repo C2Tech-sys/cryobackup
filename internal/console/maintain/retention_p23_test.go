@@ -1,8 +1,11 @@
 package maintain
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -766,20 +769,41 @@ func TestRetentionBesideSelfBackup(t *testing.T) {
 // The device lease is renewed while a long operation runs; if another holder takes it, the
 // operation is stopped. Mutant killed: no renewal goroutine (the lease expires under a prune).
 func TestRetentionLeaseLostStopsTheOperation(t *testing.T) {
-	e := newTenv(t, retentionRules(cleanDoc(), fakeRule{Cmd: "prune", SleepMS: 5000, Stdout: "prune.stdout.txt"}), nil)
+	const pruneTakes = time.Minute
+	e := newTenv(t, retentionRules(cleanDoc(), fakeRule{Cmd: "prune", SleepMS: int(pruneTakes / time.Millisecond), Stdout: "prune.stdout.txt"}), nil)
 	e.w.renewEvery = 50 * time.Millisecond
 	e.onlyDevice(e.esc)
+	// The lease is taken away once the fake restic has recorded its prune call, not after a fixed
+	// time: under the race detector the steps before the prune take seconds.
+	stepDone := make(chan struct{})
+	taken := make(chan time.Time, 1)
 	go func() {
-		time.Sleep(700 * time.Millisecond)
+		for {
+			if b, _ := os.ReadFile(filepath.Join(e.state, "fake.calls")); bytes.Contains(b, []byte(`"prune"`)) {
+				break
+			}
+			select {
+			case <-stepDone:
+				return // the step ended without a prune: the assertions below say so
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
 		_ = e.st.Write(e.ctx, func(tx *store.Tx) error {
 			_, err := tx.Exec(`UPDATE maintenance_schedule SET lease_holder = 'someone-else' WHERE device_id = ?`, e.esc)
 			return err
 		})
+		taken <- time.Now()
 	}()
-	start := time.Now()
 	e.retention()
-	if el := time.Since(start); el > 4*time.Second {
-		t.Fatalf("the prune ran on for %v after the lease was lost", el)
+	ended := time.Now()
+	close(stepDone)
+	select {
+	case at := <-taken:
+		if el := ended.Sub(at); el > pruneTakes/2 {
+			t.Fatalf("the prune ran on for %v after the lease was lost", el)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the step ended before a prune was seen running, so no lease was taken away")
 	}
 	rs := e.runsOf(e.esc, "prune")
 	if len(rs) != 1 || rs[0].Outcome != "interrupted" {

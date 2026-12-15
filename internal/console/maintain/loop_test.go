@@ -271,20 +271,43 @@ func TestLoopServesTheAdminPath(t *testing.T) {
 	e.onlyDevice(e.esc)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- e.w.Loop(ctx) }()
+	ended := make(chan struct{})
+	var loopErr error
+	go func() { defer close(ended); loopErr = e.w.Loop(ctx) }()
+	// Also when the test fails: a Loop left running reads package state the next test writes.
+	defer func() {
+		cancel()
+		select {
+		case <-ended:
+		case <-time.After(30 * time.Second): // the test has already said so
+		}
+	}()
 
 	cl := adminpath.NewClient(sock, adminpath.ClientOptions{})
 	defer cl.Close()
+	const patience = time.Minute // generous: the race detector makes each step many times slower
+	until := time.Now().Add(patience)
 	var pingErr error
-	for i := 0; i < 100; i++ {
-		if _, pingErr = cl.Ping(ctx); pingErr == nil {
+	for {
+		if _, pingErr = cl.Ping(ctx); pingErr == nil || time.Now().After(until) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	if pingErr != nil {
 		t.Fatalf("ping: %v", pingErr)
+	}
+	// The loop's first pass ran as soon as it started. Waited for before the forgets below: they take
+	// the device's lease, a pass that meets it skips the device until the next tick, and that is an hour away here.
+	until = time.Now().Add(patience)
+	for {
+		if n, _ := usageRows(t, e, e.esc); n == 1 {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("the scheduler did not take a usage sample")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	cfg, err := cl.CatConfig(ctx, dev(e.esc))
 	if err != nil || cfg.ID == "" {
@@ -295,10 +318,10 @@ func TestLoopServesTheAdminPath(t *testing.T) {
 	// P23-RET (ADR 0034): forget runs on the admin path. A dry run returns restic's groups and
 	// records nothing; a real forget is guarded, and the fixture's newest snapshot lies hours
 	// after the frozen clock, so the guard refuses it and the refusal travels as a result.
-	// The running loop's own usage refresh and retention step take the same per-device lease, so a
-	// call can meet busy (the RPC takes the lease too); it is retried for a few seconds.
+	// The running loop's own retention step takes the same per-device lease, so a call can meet
+	// busy (the RPC takes the lease too); it is retried.
 	var dry adminpath.ForgetResult
-	for i := 0; i < 100; i++ {
+	for until = time.Now().Add(patience); time.Now().Before(until); {
 		dry, err = cl.Forget(ctx, adminpath.ForgetRequest{DeviceRequest: dev(e.esc), KeepWithin: "30d", Rules: adminpath.KeepRules{KeepLast: 3}, DryRun: true})
 		if !errors.Is(err, &adminpath.Error{Code: adminpath.CodeBusy}) {
 			break
@@ -309,7 +332,7 @@ func TestLoopServesTheAdminPath(t *testing.T) {
 		t.Fatalf("dry-run forget over the socket = %+v, %v", dry.ResultMeta, err)
 	}
 	var real adminpath.ForgetResult
-	for i := 0; i < 100; i++ {
+	for until = time.Now().Add(patience); time.Now().Before(until); {
 		real, err = cl.Forget(ctx, adminpath.ForgetRequest{DeviceRequest: dev(e.esc), KeepWithin: "30d", Rules: adminpath.KeepRules{KeepLast: 3}})
 		if !errors.Is(err, &adminpath.Error{Code: adminpath.CodeBusy}) {
 			break
@@ -325,23 +348,11 @@ func TestLoopServesTheAdminPath(t *testing.T) {
 		}
 	}
 
-	// The loop's first pass ran as soon as it started.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if n, _ := usageRows(t, e, e.esc); n == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the scheduler did not take a usage sample")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
 	cancel()
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("Loop returned %v", err)
+	case <-ended:
+		if loopErr != nil {
+			t.Fatalf("Loop returned %v", loopErr)
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("Loop did not stop")
