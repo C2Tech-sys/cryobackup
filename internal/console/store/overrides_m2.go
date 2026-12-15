@@ -349,6 +349,10 @@ type DeviceEffective struct {
 	EffectiveView
 	// Override is the uncleared override row (possibly expired), nil for none.
 	Override *DeviceOverride
+	// Beneath is the composed document without the override (default, then the customer's policy): what
+	// the device would run if the override were removed. The device page shows it as "Policy: <value>"
+	// and fills a row's editor from it. Without an unexpired override it equals the final document.
+	Beneath json.RawMessage
 }
 
 // overridePatchDoc is the single-document patch an override stands for, with
@@ -414,6 +418,7 @@ func (s *Store) GetDeviceEffective(ctx context.Context, scope Scope, deviceID st
 			return err
 		}
 		out.Policy = docs.Parsed
+		out.Beneath = docs.Policy
 		if out.ETag, err = policy.ETag(docs.Parsed); err != nil {
 			return err
 		}

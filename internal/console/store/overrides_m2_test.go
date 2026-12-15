@@ -222,3 +222,55 @@ func TestW2ACustomerPolicyViewAndSources(t *testing.T) {
 		t.Fatalf("customer outside scope: %v", err)
 	}
 }
+
+// PL-Q: the device page shows the policy's own value beside an override, so the view carries the document
+// without the override. The final policy keeps the override.
+func TestPLQEffectiveViewCarriesThePolicyUnderTheOverride(t *testing.T) {
+	w := seed(t)
+	tpl := w.template("Workstation", sect("sla", `{"max_run_hours":18}`))
+	w.assign(w.custA.ID, tpl.ID)
+	at := func(doc json.RawMessage, path ...string) any {
+		t.Helper()
+		var cur any
+		if err := json.Unmarshal(doc, &cur); err != nil {
+			t.Fatalf("document does not decode: %v", err)
+		}
+		for _, k := range path {
+			m, ok := cur.(map[string]any)
+			if !ok {
+				return nil
+			}
+			cur = m[k]
+		}
+		return cur
+	}
+	// no override: Beneath is the final document
+	v := must[DeviceEffective](t)(w.s.GetDeviceEffective(w.ctx, ScopeAll(), w.devA.ID))
+	if at(v.Beneath, "sla", "max_run_hours") != float64(18) {
+		t.Fatalf("without an override Beneath is the policy: %s", v.Beneath)
+	}
+	must[DeviceOverride](t)(overrideOf(w.s.SetDeviceOverride(w.ctx, ScopeAll(), w.devA.ID,
+		OverrideInput{Patch: json.RawMessage(`{"sla":{"max_run_hours":30}}`), Reason: "big first run"}, w.actor())))
+	v = must[DeviceEffective](t)(w.s.GetDeviceEffective(w.ctx, ScopeAll(), w.devA.ID))
+	if v.Policy.SLA.MaxRunHours != 30 {
+		t.Fatalf("the final policy has the override's value: %d", v.Policy.SLA.MaxRunHours)
+	}
+	if got := at(v.Beneath, "sla", "max_run_hours"); got != float64(18) {
+		t.Fatalf("Beneath has the policy's value, not the override's: %v", got)
+	}
+
+	// An override that switches retention to custom rules: the final document has no preset,
+	// Beneath still names the one the policy follows.
+	must[DeviceOverride](t)(overrideOf(w.s.SetDeviceOverride(w.ctx, ScopeAll(), w.devA.ID,
+		OverrideInput{Patch: json.RawMessage(`{"retention":{"preset":null,"rules":{"keep_daily":7},"keep_within":"14d"}}`), Reason: "own rules"}, w.actor())))
+	v = must[DeviceEffective](t)(w.s.GetDeviceEffective(w.ctx, ScopeAll(), w.devA.ID))
+	if p, _ := at(v.Beneath, "retention", "preset").(string); p == "" {
+		t.Fatalf("Beneath still has retention.preset: %s", v.Beneath)
+	}
+	if at(v.Beneath, "retention", "rules") != nil {
+		t.Fatalf("Beneath has no rules the override added: %s", v.Beneath)
+	}
+	if v.Policy.Retention.Rules == nil || v.Policy.Retention.Rules.KeepDaily != 7 {
+		t.Fatalf("the final policy has the override's rules: %+v", v.Policy.Retention)
+	}
+}

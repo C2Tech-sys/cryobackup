@@ -304,11 +304,8 @@ func presetTitle(n string) string {
 func presetDetail(r policy.Rules) string {
 	var parts []string
 	add := func(n int, what string) {
-		switch {
-		case n == -1:
-			parts = append(parts, "every "+what)
-		case n > 0:
-			parts = append(parts, fmt.Sprintf("%d %s", n, what))
+		if s := keepPhrase(n, what); s != "" {
+			parts = append(parts, s)
 		}
 	}
 	add(r.KeepLast, "latest")
