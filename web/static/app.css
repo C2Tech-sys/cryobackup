@@ -749,7 +749,7 @@ table.eff tr.src-override td:first-child { box-shadow: inset 3px 0 0 var(--accen
 .prow .opt label { background: var(--surface); }
 /* The grid is a picture of the text above it: on a phone it scrolls sideways instead of squeezing its day labels. */
 .prow .winres { overflow-x: auto; }
-.prow table.wg tbody th { white-space: nowrap; }
+.prow table.wg th { white-space: nowrap; }
 details.adv2 { border-top: 1px dashed var(--border); }
 details.adv2 > summary { cursor: pointer; padding: 11px 16px; font: 600 12px/1 var(--font-sans); color: var(--text-muted); }
 .polrows .none { padding: 24px 16px; color: var(--text-muted); font: 400 13px/1.5 var(--font-sans); }
