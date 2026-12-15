@@ -26,21 +26,25 @@ type OvInfo struct {
 	ISO     string
 	Expires string
 	Expired bool
-	Fields  []string
+	// Fields names the settings the override holds, one label per setting; Count is how many.
+	Fields []string
+	Count  int
 }
 
-// OvForm is the override editor.
+// OvForm is the override form: the save bar under the list of rows (PL-Q).
 type OvForm struct {
 	Action     string
-	Sections   []PolSectionView
+	DiscardTo  string
 	Reason     string
 	ReasonErr  string
 	Expires    string
 	ExpiresErr string
-	PatchErr   string
-	Summary    []PolErr
 	Zone       string
-	Open       bool
+	// Dirty is set after a refused save: the page shows what was typed, so the bar starts open.
+	Dirty bool
+	// Flags: the stored, unexpired override holds per-folder flags the page has no row to untick. Nothing ticked
+	// then saves them (with a reason) instead of clearing; the script reads it to require the reason.
+	Flags bool
 }
 
 // DevPolicyView is the Policy tab.
@@ -53,14 +57,16 @@ type DevPolicyView struct {
 	PolicyVersion int
 	ETag          string
 	Override      *OvInfo
-	Groups        []EffGroup
-	Set           int
-	CanEdit       bool
-	Form          *OvForm
-	ClearAction   string
-	CSRFToken     string
-	Why           string
-	DefaultsNote  string
+	Sections      []PolRowSection
+	// Set is how many settings are overridden now, as the toolbar counts them.
+	Set          int
+	CanEdit      bool
+	Form         *OvForm
+	ClearAction  string
+	CSRFToken    string
+	Why          string
+	Summary      []PolErr
+	DefaultsNote string
 }
 
 const expiresLayout = "2006-01-02T15:04"
@@ -99,10 +105,26 @@ func ovInfoOf(o *store.DeviceOverride, c fmtCtx) *OvInfo {
 	if o.ExpiresAt != nil {
 		info.Expires = c.dayClock(*o.ExpiresAt)
 	}
-	for _, path := range store.OverriddenPaths(o.Patch) {
-		info.Fields = append(info.Fields, labelOf(path))
-	}
+	info.Fields = ovLabels(o)
+	info.Count = len(info.Fields)
 	return info
+}
+
+// ovLabels names the settings an override holds, one label per row of the page: the five leaves of a
+// retention override are one setting.
+func ovLabels(o *store.DeviceOverride) []string {
+	paths := store.OverriddenPaths(o.Patch)
+	sortByCatalogue(paths)
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range paths {
+		k := rowKey(p)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, labelOf(k))
+		}
+	}
+	return out
 }
 
 // ovUnits maps the leaf paths of an override patch to the catalogue units that
@@ -133,57 +155,43 @@ type ovFormState struct {
 	extra  []PolErr
 }
 
-func (s *Service) devPolicyView(p *auth.Principal, dev store.DeviceEffective, c fmtCtx, st *ovFormState) *DevPolicyView {
+func (s *Service) devPolicyView(p *auth.Principal, dev store.DeviceEffective, c fmtCtx, st *ovFormState) (*DevPolicyView, error) {
 	v := &DevPolicyView{CSRFToken: p.CSRF, ETag: shortETag(dev.ETag), CanEdit: p.Role >= auth.RoleAdmin}
 	v.PolicyText = dev.PolicyName
 	v.PolicyHref = "/customers/" + dev.CustomerID + "/policy"
 	v.PolicyMeta = fmt.Sprintf("%s · version %d", scopeWord(dev.PolicyScope), dev.Version)
 	v.PolicyScope, v.PolicyVersion = scopeWord(dev.PolicyScope), dev.Version
 	v.Override = ovInfoOf(dev.Override, c)
-	v.Groups = effGroups(dev.Fields, dev.PolicyName)
-	if overrideFromToken(dev.Override) {
-		for gi := range v.Groups {
-			for ri := range v.Groups[gi].Rows {
-				if v.Groups[gi].Rows[ri].Source == store.SourceOverride {
-					v.Groups[gi].Rows[ri].SourceTxt = "this device's override (from the enrollment token)"
-				}
-			}
-		}
-	}
-	for _, g := range v.Groups {
-		v.Set += g.Set
-	}
 	v.ClearAction = "/ui/devices/" + dev.DeviceID + "/override/clear"
 	if !v.CanEdit {
+		st = nil
 		v.Why = "Setting or clearing an override needs the admin role."
-		return v
 	}
-	if st == nil {
-		tree, err := treeOf(dev.Policy)
-		if err == nil {
-			st = &ovFormState{vals: formFromDoc(tree), on: ovUnits(dev.Override), errs: map[string]string{}}
-		} else {
-			st = &ovFormState{vals: url.Values{}, on: map[string]bool{}, errs: map[string]string{}}
+	rows, err := buildRows(dev, st, v.CanEdit)
+	if err != nil {
+		return nil, err
+	}
+	v.Sections = rows
+	for _, sec := range rows {
+		v.Set += sec.Overrides
+	}
+	if !v.CanEdit {
+		return v, nil
+	}
+	form := &OvForm{Action: "/ui/devices/" + dev.DeviceID + "/override", DiscardTo: "/devices/" + dev.DeviceID + "/policy", Zone: c.Zone, Flags: storedPathFlags(dev.Override) != nil}
+	if st != nil {
+		form.Reason, form.Expires, form.Dirty = st.reason, st.expiry, true
+		form.ReasonErr, form.ExpiresErr = st.errs["reason"], st.errs["expires_at"]
+		v.Summary = deviceSummary(st.errs, st.extra)
+	} else if o := dev.Override; o != nil && !o.Expired {
+		// An expired override no longer applies: its reason and expiry are not offered for the next one.
+		form.Reason = o.Reason
+		if o.ExpiresAt != nil {
+			form.Expires = o.ExpiresAt.In(c.loc()).Format(expiresLayout)
 		}
-		if dev.Override != nil {
-			st.reason = dev.Override.Reason
-			if dev.Override.ExpiresAt != nil {
-				st.expiry = dev.Override.ExpiresAt.In(c.loc()).Format(expiresLayout)
-			}
-		}
 	}
-	src := map[string]string{}
-	for _, f := range dev.Fields {
-		src[f.Path] = f.Source
-	}
-	ov := &ovCtx{On: st.on, Src: src, PolicyText: dev.PolicyName}
-	form := &OvForm{Action: "/ui/devices/" + dev.DeviceID + "/override", Reason: st.reason, Expires: st.expiry, Zone: c.Zone,
-		ReasonErr: st.errs["reason"], ExpiresErr: st.errs["expires_at"], PatchErr: st.errs["patch"]}
-	form.Sections = buildSections(st.vals, st.errs, ov)
-	form.Summary = append(polSummary(st.errs, nil), st.extra...)
-	form.Open = len(form.Summary) > 0 || dev.Override != nil
 	v.Form = form
-	return v
+	return v, nil
 }
 
 // devicePolicyPage renders the Policy tab; mut adjusts the form state (errors).
@@ -200,7 +208,10 @@ func (s *Service) devicePolicyPage(w http.ResponseWriter, r *http.Request, p *au
 	}
 	c := s.fcAt(r.Context(), fleet.Computed)
 	pg := DevPanelPage{Page: s.page(r.Context(), p, fleet, "Device detail", "devices", "/ui/events"), Dev: v, Tab: "policy", Tabs: s.panelTabs(id, "policy", p, v.CanRestore), Saved: saved}
-	pg.Policy = s.devPolicyView(p, eff, c, st)
+	if pg.Policy, err = s.devPolicyView(p, eff, c, st); err != nil {
+		s.policyTabFailed(w, r, p, err)
+		return
+	}
 	s.render(w, r, status, "device", "base", pg)
 }
 
@@ -213,8 +224,9 @@ func (s *Service) devicePolicy(w http.ResponseWriter, r *http.Request) {
 	s.devicePolicyPage(w, r, p, fleet, r.PathValue("id"), http.StatusOK, nil, polSavedText(r.URL.Query().Get("saved")))
 }
 
-// deviceOverrideSet is POST /ui/devices/{id}/override (admin): the checked
-// settings become the override (a sparse patch), with a required reason.
+// deviceOverrideSet is POST /ui/devices/{id}/override (admin): the ticked settings become the override
+// (a sparse patch), with a required reason. Nothing ticked removes the override, expired or not: the one
+// form is both "set" and "clear", so a row that is unticked and saved is how an override shrinks.
 func (s *Service) deviceOverrideSet(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
@@ -249,8 +261,28 @@ func (s *Service) deviceOverrideSet(w http.ResponseWriter, r *http.Request) {
 			setPath(patch, f.Path, val)
 		}
 	}
+	cur, err := s.Store.GetDeviceOverride(r.Context(), p.Scope, id)
+	if err != nil {
+		s.storeFailed(w, r, p, err)
+		return
+	}
 	if len(st.on) == 0 {
-		st.errs["patch"] = "Choose at least one setting to override, or clear the override."
+		if cur == nil {
+			st.errs["patch"] = "Nothing to save: press Override on a setting first."
+			s.devicePolicyPage(w, r, p, fleet, id, http.StatusBadRequest, st, "")
+			return
+		}
+		// Nothing ticked removes the override, unless it holds per-folder flags the page has no row to untick:
+		// then it is a save like any other (reason required) and only clear_all=1, which "Clear all overrides"
+		// sets, removes them too. Reason and expiry belong to an override that is kept; for one that goes they are not read.
+		if storedPathFlags(cur) == nil || vals.Get("clear_all") == "1" {
+			s.clearOverride(w, r, p, id)
+			return
+		}
+	}
+	// Settings the page has no control for ride along: the per-folder flags of an override that still applies.
+	if flags := storedPathFlags(cur); flags != nil {
+		setPath(patch, pathFlagsKey, flags)
 	}
 	if st.reason == "" {
 		st.errs["reason"] = "Say why this device differs from its policy."
@@ -288,10 +320,22 @@ func (s *Service) deviceOverrideSet(w http.ResponseWriter, r *http.Request) {
 	s.devicePolicyPage(w, r, p, fleet, id, http.StatusBadRequest, st, "")
 }
 
-// deviceOverrideClear is POST /ui/devices/{id}/override/clear (admin).
-func (s *Service) deviceOverrideClear(w http.ResponseWriter, r *http.Request) {
-	p := principal(r)
-	id := r.PathValue("id")
+// storedPathFlags is selection.path_flags of an override that still applies, nil for none. The page shows
+// them as a row with no button; a save that rebuilt the patch from the ticked rows alone would drop them.
+func storedPathFlags(o *store.DeviceOverride) any {
+	if o == nil || o.Expired {
+		return nil
+	}
+	var patch map[string]any
+	if json.Unmarshal(o.Patch, &patch) != nil {
+		return nil
+	}
+	sel, _ := patch["selection"].(map[string]any)
+	return sel["path_flags"] // nil when absent
+}
+
+// clearOverride removes the device's override with one audit row and goes back to the page.
+func (s *Service) clearOverride(w http.ResponseWriter, r *http.Request, p *auth.Principal, id string) {
 	changed, err := s.Store.ClearDeviceOverride(r.Context(), p.Scope, id, s.actor(r, p))
 	if err != nil {
 		s.storeFailed(w, r, p, err)
@@ -301,4 +345,9 @@ func (s *Service) deviceOverrideClear(w http.ResponseWriter, r *http.Request) {
 		s.changed()
 	}
 	http.Redirect(w, r, "/devices/"+id+"/policy?saved=cleared", http.StatusSeeOther)
+}
+
+// deviceOverrideClear is POST /ui/devices/{id}/override/clear (admin).
+func (s *Service) deviceOverrideClear(w http.ResponseWriter, r *http.Request) {
+	s.clearOverride(w, r, principal(r), r.PathValue("id"))
 }

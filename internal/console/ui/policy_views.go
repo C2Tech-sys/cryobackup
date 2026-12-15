@@ -132,14 +132,6 @@ func trimHours(h float64) string {
 	return strings.TrimSuffix(s, ".0")
 }
 
-// PolOverride is the override control of one setting on the device form.
-type PolOverride struct {
-	Name       string
-	On         bool
-	Source     string // default | policy | override
-	SourceText string
-}
-
 // PolFieldView is one control, ready to draw.
 type PolFieldView struct {
 	Path, Name, ID string
@@ -160,9 +152,23 @@ type PolFieldView struct {
 	Mono           bool
 	Ret            *PolRetention
 	Grid           *WinGrid
-	Ov             *PolOverride
 	// Flag says the stored value of this control was not usable and the default is shown (repair editor, M2-W3A).
 	Flag string
+	// HideLabel and NoHelp are for a control inside a row of the device Policy tab (PL-Q): the row names the
+	// setting and prints its help, so the control's own label is visually hidden and its help is left out.
+	HideLabel, NoHelp bool
+}
+
+// DescribedBy is the id list of aria-describedby for a control of the device rows: its help, then its error.
+func (v PolFieldView) DescribedBy() string {
+	var ids []string
+	if v.Help != "" {
+		ids = append(ids, v.ID+"-help")
+	}
+	if v.Err != "" {
+		ids = append(ids, v.ID+"-err")
+	}
+	return strings.Join(ids, " ")
 }
 
 // PolSectionView is one section of the editor.
@@ -172,7 +178,6 @@ type PolSectionView struct {
 	Fields           []PolFieldView
 	Adv              []PolFieldView
 	Errs             int
-	Overrides        int
 	// Flags counts the stored parts of this section that were not usable (repair editor);
 	// FlagNotes names those that have no control of their own.
 	Flags     int
@@ -183,41 +188,9 @@ type PolSectionView struct {
 	Baseline []string
 }
 
-// ovCtx carries what the override form knows per setting.
-type ovCtx struct {
-	On         map[string]bool   // unit path -> checked
-	Src        map[string]string // document path -> source
-	PolicyText string
-}
-
-func (o *ovCtx) unitSource(unit string) string {
-	best := "default"
-	for p, s := range o.Src {
-		if p == unit || strings.HasPrefix(p, unit+".") {
-			if s == store.SourceOverride {
-				return s
-			}
-			if s == store.SourcePolicy {
-				best = s
-			}
-		}
-	}
-	return best
-}
-
-func (o *ovCtx) sourceText(src string) string {
-	switch src {
-	case store.SourceOverride:
-		return "this device's override"
-	case store.SourcePolicy:
-		return o.PolicyText
-	}
-	return "the default policy"
-}
-
 func fieldID(path string) string { return "pf-" + strings.ReplaceAll(path, ".", "-") }
 
-func buildField(f pfield, vals url.Values, errs map[string]string, ov *ovCtx) PolFieldView {
+func buildField(f pfield, vals url.Values, errs map[string]string) PolFieldView {
 	v := PolFieldView{Path: f.Path, Name: f.name(), ID: fieldID(f.Path), Label: f.Label, Help: f.Help, Unit: f.Unit, Kind: string(f.Kind),
 		Placeholder: f.Placeholder, Optional: f.Optional, Err: errs[f.Path], Adv: f.Adv}
 	name := f.name()
@@ -280,10 +253,6 @@ func buildField(f pfield, vals url.Values, errs map[string]string, ov *ovCtx) Po
 		}
 		v.Ret = r
 	}
-	if ov != nil {
-		src := ov.unitSource(f.Path)
-		v.Ov = &PolOverride{Name: "o." + f.Path, On: ov.On[f.Path], Source: src, SourceText: ov.sourceText(src)}
-	}
 	return v
 }
 
@@ -304,11 +273,8 @@ func presetTitle(n string) string {
 func presetDetail(r policy.Rules) string {
 	var parts []string
 	add := func(n int, what string) {
-		switch {
-		case n == -1:
-			parts = append(parts, "every "+what)
-		case n > 0:
-			parts = append(parts, fmt.Sprintf("%d %s", n, what))
+		if s := keepPhrase(n, what); s != "" {
+			parts = append(parts, s)
 		}
 	}
 	add(r.KeepLast, "latest")
@@ -325,18 +291,15 @@ func presetDetail(r policy.Rules) string {
 }
 
 // buildSections draws every section from the form values. errs is keyed by
-// catalogue path. ov is non-nil on the device override form.
-func buildSections(vals url.Values, errs map[string]string, ov *ovCtx) []PolSectionView {
+// catalogue path.
+func buildSections(vals url.Values, errs map[string]string) []PolSectionView {
 	out := make([]PolSectionView, 0, len(policySections))
 	for i, s := range policySections {
 		sv := PolSectionView{Key: s.Key, Title: s.Title, Lead: s.Lead, ID: "sec-" + s.Key}
 		for _, f := range s.Fields {
-			fv := buildField(f, vals, errs, ov)
+			fv := buildField(f, vals, errs)
 			if fv.Err != "" {
 				sv.Errs++
-			}
-			if fv.Ov != nil && fv.Ov.On {
-				sv.Overrides++
 			}
 			if f.Adv {
 				sv.Adv = append(sv.Adv, fv)
@@ -344,10 +307,10 @@ func buildSections(vals url.Values, errs map[string]string, ov *ovCtx) []PolSect
 				sv.Fields = append(sv.Fields, fv)
 			}
 		}
-		if s.Key == "selection" && ov == nil {
+		if s.Key == "selection" {
 			sv.Baseline = baselineText()
 		}
-		sv.Open = sv.Errs > 0 || sv.Overrides > 0 || (i == 0 && ov == nil)
+		sv.Open = sv.Errs > 0 || i == 0
 		out = append(out, sv)
 	}
 	return out

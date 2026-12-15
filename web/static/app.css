@@ -694,23 +694,100 @@ pre.caretline { margin: 0; font: 500 12px/1.3 var(--font-mono); color: var(--dan
 .review .blast dd b { font-size: 16px; }
 td.chg-old { color: var(--text-muted); text-decoration: line-through; text-decoration-color: var(--border-input); }
 td.chg-new { color: var(--text); font-weight: 600; }
-.ovrow { border-left: 3px solid transparent; padding-left: 10px; }
-.ovrow.on { border-left-color: var(--accent); }
-.ovrow:not(.on) .input, .ovrow:not(.on) .opt, .ovrow:not(.on) .check:not(.ovsw), .ovrow:not(.on) .retset { opacity: .6; }
-.ovbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
-.src { display: inline-flex; align-items: center; gap: 6px; font: 400 11.5px/1.4 var(--font-sans); color: var(--text-muted); }
 .polcard { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .polname { font: 600 16px/1.3 var(--font-sans); }
 .polmeta { font: 400 13px/1.5 var(--font-sans); }
-.ovform { padding: 0; max-width: none; }
-.ovform > summary { cursor: pointer; padding: 14px 18px; list-style: none; }
-.ovform > summary::-webkit-details-marker { display: none; }
-.ovform > summary h3 { font: 600 15px/1.3 var(--font-sans); }
-.ovform > form { padding: 0 18px 18px; }
 .effgrp { display: grid; gap: 6px; }
 table.eff td.srccell { white-space: normal; }
 table.eff td.srccell small { color: var(--text-muted); font: 400 11px/1.3 var(--font-mono); }
 table.eff tr.src-override td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+/* ---- PL-Q: the device Policy tab, one row per setting ----
+   A row is a wrapper holding a hidden checkbox (the form field o.<path>) and the grid after it. While the box is
+   checked the stylesheet shows the editor in place of the words, so Override and "Use policy" work with no script;
+   policy.js adds search, the filter, the list of unsaved changes and the bar that only shows when there is one. */
+.ptools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.ptools[hidden] { display: none; }
+.ptools .input { flex: 1 1 220px; max-width: 340px; width: auto; }
+.ptools .sp { flex: 1; }
+.polrows { display: grid; gap: var(--space-4); }
+.polrows [hidden] { display: none; }
+.polrows .polsec { overflow: clip; }
+.polrows .polsec > details > summary .note { font: 400 12px/1.4 var(--font-sans); color: var(--text-muted); }
+.prow { position: relative; border-top: 1px solid var(--border); }
+.prow:first-of-type { border-top: 0; }
+.prow-in { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.5fr) minmax(0, 1fr) 128px; gap: 4px 16px; align-items: center; padding: 9px 16px; border-left: 3px solid transparent; font: 400 13px/1.45 var(--font-sans); min-height: 46px; }
+.prow-in > .nm { font-weight: 600; }
+.prow-in > .vl { font: 400 12.5px/1.45 var(--font-mono); overflow-wrap: anywhere; }
+.prow-in > .sr { color: var(--text-muted); font-size: 12px; }
+.prow-in > .ac { text-align: right; }
+.prow .sr .unused:not([hidden]), .prow .sr .pnote { display: block; }
+.prow.off .nm, .prow.off .vl { color: var(--text-muted); font-weight: 400; }
+.prow.off .sr .if-off { display: none; }
+.prow .tag { font: 600 11px/1 var(--font-sans); color: var(--accent); margin-left: 8px; }
+.prow .pedit, .prow .if-on, .prow .help { display: none; }
+.prow-in > .help { grid-column: 2 / 4; color: var(--text-muted); font: 400 12px/1.45 var(--font-sans); padding: 0; }
+.prow-in > .err { grid-column: 2 / 4; color: var(--danger); font: 500 12px/1.4 var(--font-sans); display: flex; gap: 6px; align-items: baseline; }
+.prow-in > .err::before { content: ""; width: 8px; height: 8px; background: currentColor; border-radius: 2px; transform: rotate(45deg); flex: none; }
+.ovbox:checked + .prow-in { border-left-color: var(--accent); background: var(--accent-soft); align-items: start; }
+.ovbox:checked + .prow-in > * { padding-top: 6px; }
+.ovbox:checked + .prow-in > .vl, .ovbox:checked + .prow-in > .ac { padding-top: 0; }
+.ovbox:checked + .prow-in .pv, .ovbox:checked + .prow-in .if-off { display: none; }
+.ovbox:checked + .prow-in .pedit, .ovbox:checked + .prow-in .help, .ovbox:checked + .prow-in .sr .if-on { display: block; }
+.ovbox:checked + .prow-in .ac .if-on { display: inline; }
+/* The box is a 1px stand-in at the row's top; the button people see hangs below it, so scrolling to the box keeps room for the button. */
+.prow .ovbox { scroll-margin-bottom: 52px; }
+.ovbox:focus-visible + .prow-in .ac .btn { outline: 2px solid var(--accent); outline-offset: 2px; }
+.prow.invalid > .prow-in { border-left-color: var(--danger); }
+.prow.wide > .ovbox:checked + .prow-in > .vl { grid-column: 1 / -1; grid-row: 2; padding: 4px 0; }
+.prow.wide > .ovbox:checked + .prow-in > .sr { grid-column: 2 / 4; }
+.prow.wide > .ovbox:checked + .prow-in > .help, .prow.wide > .prow-in > .err { grid-column: 1 / -1; }
+.prow .unit { display: flex; align-items: center; gap: 8px; }
+.prow .unit .input { max-width: 130px; }
+.prow .unit span { font: 400 12px/1.3 var(--font-sans); color: var(--text-muted); }
+.prow .check { min-height: 30px; }
+.prow select.input { max-width: 340px; }
+.prow .field { margin: 0; }
+.prow textarea.input { height: auto; min-height: 76px; padding: 8px 10px; line-height: 1.4; resize: vertical; }
+.prow .opt label { background: var(--surface); }
+/* The checked tint is translucent and sits on the row's own tint: text on both is under 4.5:1 in the dark theme. The accent border still says it is checked. */
+.prow .opt label:has(input:checked) { background: var(--surface); }
+/* The grid is a picture of the text above it: on a phone it scrolls sideways instead of squeezing its day labels. */
+.prow .winres { overflow-x: auto; }
+.prow table.wg th { white-space: nowrap; }
+details.adv2 { border-top: 1px dashed var(--border); }
+details.adv2 > summary { cursor: pointer; padding: 11px 16px; font: 600 12px/1 var(--font-sans); color: var(--text-muted); }
+.polrows .none { padding: 24px 16px; color: var(--text-muted); font: 400 13px/1.5 var(--font-sans); }
+.savebar { position: sticky; bottom: 0; z-index: 5; background: var(--surface-raised); border: 1px solid var(--accent); border-radius: var(--radius-lg) var(--radius-lg) 0 0; box-shadow: var(--shadow-card); padding: 12px 16px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, .9fr) auto; gap: 8px 14px; align-items: end; }
+.polrows.js:not(.dirty) .savebar { display: none; }
+.savebar .what { align-self: center; font: 500 12.5px/1.45 var(--font-sans); }
+.savebar .what b { display: block; }
+.savebar .what span { color: var(--text-muted); }
+.savebar .btns { display: flex; gap: 8px; }
+/* Two lines of changes at most (each changed row says "not saved" itself): the bar keeps its height however many rows changed. */
+.polrows.js .savebar .what span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* Keyboard focus and jumps to #row-... must not end under the top bar, nor under the save bar while it is showing (WCAG 2.2, 2.4.11). */
+html:has(#device-policy) { scroll-padding-top: 72px; }
+html:has(.polrows:not(.js) .savebar), html:has(.polrows.dirty .savebar) { scroll-padding-bottom: 112px; }
+/* A refused save puts the reason's and the expiry's own errors in the bar, which makes it taller. */
+html:has(.polrows .savebar .err) { scroll-padding-bottom: 212px; }
+.savebar .field { align-content: start; min-width: 0; }
+.savebar .input { min-width: 0; width: 100%; }
+@media (max-width: 720px) {
+  .prow-in { grid-template-columns: minmax(0, 1fr) auto; }
+  .prow-in > .vl, .prow-in > .sr, .prow-in > .help, .prow-in > .err, .prow.wide > .ovbox:checked + .prow-in > .sr, .prow.wide > .ovbox:checked + .prow-in > .help { grid-column: 1 / -1; }
+  .prow-in > .ac { grid-column: 2; grid-row: 1; }
+  .prow-in > .nm { grid-row: 1; }
+  .prow.wide > .ovbox:checked + .prow-in > .vl { grid-row: auto; }
+  .prow-in .btn.sm { height: 34px; }
+  /* Shorter bar on a phone: what changed and the two buttons share the first line, Reason and Expires follow. */
+  .savebar { grid-template-columns: minmax(0, 1fr) auto; align-items: start; padding: 10px 12px; gap: 6px 10px; }
+  .savebar .what { grid-column: 1; grid-row: 1; }
+  .savebar .btns { grid-column: 2; grid-row: 1; }
+  .savebar .field { grid-column: 1 / -1; }
+  html:has(#device-policy) { scroll-padding-top: 104px; }
+  html:has(.polrows:not(.js) .savebar), html:has(.polrows.dirty .savebar) { scroll-padding-bottom: 232px; }
+  html:has(.polrows .savebar .err) { scroll-padding-bottom: 300px; }
+}
 @media (max-width: 640px) { .pgrid { grid-template-columns: 1fr; } .polbar { justify-content: stretch; } }
 /* M2-W2C: device action menu, identity-conflict panel, Commands tab (components 7.1). */
 .actionbar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 22px; }
