@@ -98,7 +98,7 @@
     if (reason) { reason.required = ticked > 0 || (!!form && form.dataset.flags === '1' && !(clearAll && clearAll.value === '1')); }
     if (what) {
       var b1 = what.querySelector('b'), s1 = what.querySelector('span');
-      if (list.length) { b1.textContent = plural(list.length); s1.textContent = list.join(', '); s1.title = s1.textContent; }
+      if (list.length) { b1.textContent = plural(list.length); s1.textContent = list.join(', '); }
       else { b1.textContent = 'Reason or expiry'; s1.textContent = 'Edit them and press Save.'; }
     }
     counts();

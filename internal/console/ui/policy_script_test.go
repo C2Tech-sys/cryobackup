@@ -461,12 +461,17 @@ func TestPLQFocusIsNeverHiddenBehindTheBars(t *testing.T) {
 	chromeOrSkip(t)
 	css := e.appCSS(t)
 	path := "/devices/" + e.dev["FRONTDESK-01"] + "/policy"
+	// After a refused save the bar also holds its own errors, and is taller, most of all in a window between phone and desktop.
+	_, refused := e.post("/ui/devices/"+e.dev["FRONTDESK-01"]+"/override", url.Values{"o.sla.stale_after_hours": {"1"}, "f.sla.stale_after_hours": {"80"}, "reason": {""}, "expires_at": {"yesterday"}}, false)
+	js := []string{"policy.js"}
 	for _, c := range []struct {
 		name    string
 		w, h    int
 		scripts []string
-	}{{"1360 script", 1360, 900, []string{"policy.js"}}, {"1360 no script", 1360, 900, nil}, {"390 script", 390, 844, []string{"policy.js"}}, {"390 no script", 390, 844, nil}} {
-		got := e.layout(t, layoutOpts{Path: path, CSS: css, W: c.w, H: c.h, Scripts: c.scripts, Probe: policyProbeHead + focusProbe})
+		html    string
+	}{{"1360 script", 1360, 900, js, ""}, {"1360 no script", 1360, 900, nil, ""}, {"760 script", 760, 900, js, ""}, {"390 script", 390, 844, js, ""}, {"390 no script", 390, 844, nil, ""},
+		{"1280 refused", 1280, 800, js, refused}, {"1000 refused", 1000, 800, js, refused}, {"760 refused", 760, 900, js, refused}, {"760 refused, no script", 760, 900, nil, refused}, {"390 refused", 390, 844, js, refused}} {
+		got := e.layout(t, layoutOpts{Path: path, HTML: c.html, CSS: css, W: c.w, H: c.h, Scripts: c.scripts, Probe: policyProbeHead + focusProbe})
 		t.Logf("%s: %v tab stops, bar %vpx, top bar %vpx; covered by the bar %v, overlapping it %v, under the top bar %v", c.name, got["stops"], got["barHeight"], got["topbarHeight"], got["coveredByBar"], got["overlapsBar"], got["underTopBar"])
 		if got["barVisible"] != 1 || got["stops"] < 70 {
 			t.Fatalf("%s: bar visible %v, %v tab stops", c.name, got["barVisible"], got["stops"])

@@ -763,11 +763,13 @@ details.adv2 > summary { cursor: pointer; padding: 11px 16px; font: 600 12px/1 v
 .savebar .what b { display: block; }
 .savebar .what span { color: var(--text-muted); }
 .savebar .btns { display: flex; gap: 8px; }
-/* One line of changes, cut with an ellipsis (the full list is the title and the live region): the bar keeps its height however many rows changed. */
-.polrows.js .savebar .what span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Two lines of changes at most (each changed row says "not saved" itself): the bar keeps its height however many rows changed. */
+.polrows.js .savebar .what span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* Keyboard focus and jumps to #row-... must not end under the top bar, nor under the save bar while it is showing (WCAG 2.2, 2.4.11). */
 html:has(#device-policy) { scroll-padding-top: 72px; }
 html:has(.polrows:not(.js) .savebar), html:has(.polrows.dirty .savebar) { scroll-padding-bottom: 112px; }
+/* A refused save puts the reason's and the expiry's own errors in the bar, which makes it taller. */
+html:has(.polrows .savebar .err) { scroll-padding-bottom: 212px; }
 .savebar .field { align-content: start; min-width: 0; }
 .savebar .input { min-width: 0; width: 100%; }
 @media (max-width: 720px) {
@@ -784,6 +786,7 @@ html:has(.polrows:not(.js) .savebar), html:has(.polrows.dirty .savebar) { scroll
   .savebar .field { grid-column: 1 / -1; }
   html:has(#device-policy) { scroll-padding-top: 104px; }
   html:has(.polrows:not(.js) .savebar), html:has(.polrows.dirty .savebar) { scroll-padding-bottom: 232px; }
+  html:has(.polrows .savebar .err) { scroll-padding-bottom: 300px; }
 }
 @media (max-width: 640px) { .pgrid { grid-template-columns: 1fr; } .polbar { justify-content: stretch; } }
 /* M2-W2C: device action menu, identity-conflict panel, Commands tab (components 7.1). */

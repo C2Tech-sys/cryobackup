@@ -151,7 +151,7 @@
 {{if .Control}}<input class="ovbox sr-only" type="checkbox" id="{{.OvID}}" name="o.{{.Path}}" value="1"{{if .On}} checked{{end}} aria-label="Override {{.Label}}">{{end}}
 <div class="prow-in">
   <div class="nm">{{.Label}} <span class="tag"{{if not .Changed}} hidden{{end}}>{{if .Changed}}{{if .On}}not saved{{else}}will follow the policy{{end}}{{end}}</span></div>
-{{if .Control}}  <div class="vl"><span class="pv">{{.Words}}</span><div class="pedit"{{if eq .Control.Kind "window"}}{{end}}>{{if .Compact}}{{template "pol_rowctl" .Control}}{{else}}{{template "pol_control" .Control}}{{end}}</div></div>
+{{if .Control}}  <div class="vl"><span class="pv">{{.Words}}</span><div class="pedit">{{if .Compact}}{{template "pol_rowctl" .Control}}{{else}}{{template "pol_control" .Control}}{{end}}</div></div>
   <div class="sr"><span class="if-off">{{.Source}}</span><span class="if-on">{{.PolicyText}}</span><span class="unused"{{if not .Unused}} hidden{{end}}>{{.UnusedText}}</span></div>
   <div class="ac"><label class="btn sm" for="{{.OvID}}" aria-hidden="true"><span class="if-off">Override</span><span class="if-on">Use policy</span></label></div>
 {{with .Help}}  <div class="help" id="{{$.Control.ID}}-help">{{.}}</div>
