@@ -105,6 +105,8 @@ a.btn:hover { text-decoration: none; }
   width: 100%; height: 34px; padding: 0 10px; background: var(--bg); color: var(--text); border: 1px solid var(--border-input);
   border-radius: var(--radius-sm); font: 400 13px/1 var(--font-sans); caret-color: var(--accent);
 }
+/* A text box is taller than a one-line input wherever it stands, not only inside a .formcard (the policy editor's sections are not one). */
+textarea.input { height: auto; min-height: 76px; padding: 8px 10px; line-height: 1.4; resize: vertical; }
 .input::placeholder { color: var(--text-muted); }
 .input:hover { border-color: var(--text-muted); }
 .input:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
@@ -545,7 +547,6 @@ table.fleet td small.meta-mono { display: block; }
 .formcard { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 18px; display: grid; gap: var(--space-4); max-width: 760px; min-width: 0; }
 .formcard fieldset:disabled .input, .formcard fieldset:disabled .check, .formcard fieldset:disabled .opt label { opacity: .75; }
 .formcard legend.lbl { font: 600 12.5px/18px var(--font-sans); padding: 0; margin-bottom: 4px; }
-.formcard textarea.input { height: auto; min-height: 76px; padding: 8px 10px; line-height: 1.4; resize: vertical; }
 .contact-row { display: grid; grid-template-columns: 1.2fr 1.4fr 1fr 1fr; gap: var(--space-2); }
 @media (max-width: 640px) { .contact-row { grid-template-columns: 1fr 1fr; } .filters .field { flex: 1 1 140px; } .pager .pg-size { margin-left: 0; } }
 .errlist { margin: 4px 0 0; padding-left: 18px; }
@@ -676,9 +677,11 @@ details.adv .pgrid { padding: 6px 0 0; }
 .polbar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: flex-end; align-items: center; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--border); }
 .winres { min-height: 18px; display: grid; gap: 6px; }
 .winres .err { color: var(--danger); font: 500 12px/1.4 var(--font-sans); }
-table.wg { border-collapse: separate; border-spacing: 2px; font: 500 10px/1 var(--font-mono); color: var(--text-muted); }
+/* justify-self: .winres is a grid, which would stretch the table and give all the spare width to the day column. */
+table.wg { justify-self: start; border-collapse: separate; border-spacing: 2px; font: 500 10px/1 var(--font-mono); color: var(--text-muted); }
 table.wg th { font-weight: 500; text-align: left; padding: 0; }
 table.wg thead th { height: 12px; }
+table.wg tbody th { padding-right: 6px; }
 table.wg td { width: 12px; height: 12px; padding: 0; border: 1px solid var(--border); background: var(--surface); border-radius: 2px; }
 table.wg td.on { background: var(--accent); border-color: var(--accent); }
 table.wg td.wh { width: auto; border: 0; background: transparent; padding-left: 8px; white-space: nowrap; }
