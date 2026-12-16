@@ -38,9 +38,14 @@ repositories) ends on day 45, and continuing needs a new ADR.
 
 | Outage induced | When (UTC) | Alarm or banner (code) | Seen on the board at | Mail at | Silent? |
 | --- | --- | --- | --- | --- | --- |
-| | | | | | |
-| | | | | | |
-| | | | | | |
+| `rclone-gateway` stopped | 2026-12-16 20:59:40 to 21:04:06 | C01, critical | by 21:03:50 (third failed probe 21:02:13); clear after the probe of 21:04:22 | none | board: no; mail: **yes** |
+| mail relay unreachable (port 587 dropped) | 2026-12-16 21:05:09 to 21:09:51 | C03, critical | by 21:09:40 (third failed probe 21:07:33); clear after the probe of 21:10:12 | none (cannot be mailed) | board: no |
+| `cryo-maintain` stopped | 2026-12-16 21:11:03 to 21:13:46 | C07, critical, and C02b, warning | by 21:13:33 (first failed probe 21:11:07); clear after the probe of 21:14:03 | none | board: no; mail: **yes** |
+| agent service stopped on the pilot PC | | | | | |
+| pilot PC asleep past a scheduled run | | | | | |
+
+Open against criterion 1: a console condition (C01, C03, C07 and the like) is shown on the board and in the next daily
+digest, but is never mailed when it starts. ADR 0020 decision 4 mails device and customer alarms only.
 
 SLA tally over the pilot: scheduled runs ____ , in SLA ____ , device-off windows excluded ____ , result ____ %.
 
