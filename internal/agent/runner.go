@@ -657,9 +657,10 @@ const maxSnapshotsUploaded = 2000
 // uploadSnapshots refreshes the console's snapshot-list cache after a
 // successful backup (§6.3 "snapshots", §5.1): "restic snapshots --json --host
 // <device>", the account name blanked, roots only in Paths. A failure is
-// logged by class (never empty) and does not affect the run; one that the
-// service stop caused is an INFO line, class interrupted, not a storage WARN. runID is the backup's: a
-// snapshots restic the supervisor had to kill joins the unlock intent under it.
+// logged by class (never empty) and does not affect the run; a listing that
+// the service stop cut short is an INFO line, class interrupted, not a storage
+// WARN. runID is the backup's: a snapshots restic the supervisor had to kill
+// joins the unlock intent under it.
 func (a *Agent) uploadSnapshots(ctx context.Context, runID string, backupSpec supervisor.Spec) {
 	cmd, err := restic.Snapshots(a.cfg.DeviceID, restic.Common{RetryLock: 2 * time.Minute})
 	if err != nil {
@@ -715,14 +716,19 @@ func (a *Agent) uploadSnapshots(ctx context.Context, runID string, backupSpec su
 	}
 }
 
+// isStopping reports whether the agent's stop has begun (Run sets the flag
+// before it cancels the runs).
+func (a *Agent) isStopping() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.stopping
+}
+
 // snapshotListCutByStop reports whether the agent's stop (the service stopping,
 // not a cancel and not a limit of the run) ended the snapshot listing: restic
 // was interrupted by it, or the stop came before the child existed.
 func (a *Agent) snapshotListCutByStop(ctx context.Context, res supervisor.Result, err error) bool {
-	a.mu.Lock()
-	stopping := a.stopping
-	a.mu.Unlock()
-	if !stopping && !errors.Is(context.Cause(ctx), supervisor.ErrServiceStop) {
+	if !a.isStopping() && !errors.Is(context.Cause(ctx), supervisor.ErrServiceStop) {
 		return false
 	}
 	if err != nil {

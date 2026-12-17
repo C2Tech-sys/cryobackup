@@ -390,8 +390,8 @@ func moveAside(dir, target string) (secureErr, err error) {
 	return nil, nil
 }
 
-// retryableMoveErr reports whether err, from the open or the rename of
-// moveAside, is the sign of a file or directory held for a moment by a virus
+// retryableMoveErr reports whether err, from scanForReparse or from the open
+// or the rename of moveAside, is the sign of a file or directory held for a moment by a virus
 // scanner or indexer: ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION. No other
 // error is retried.
 func retryableMoveErr(err error) bool {

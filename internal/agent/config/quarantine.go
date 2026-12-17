@@ -127,15 +127,16 @@ type Quarantine struct {
 // (ErrReparsePoint) or when it cannot be scanned. The move is then a rename
 // through a handle opened on the root itself (no reparse point followed) with
 // ReplaceIfExists = FALSE, never a copy, so it stays on the root's volume and
-// never replaces anything. A rename or open refused with ERROR_ACCESS_DENIED
-// or ERROR_SHARING_VIOLATION (a scanner or indexer holding a file for a
-// moment) is retried with growing waits, about five seconds in all, scanning
-// for reparse points again before each retry; any other error, and the last of
-// these when the time is up, is returned as it came. A target that already exists (someone created that
-// name first) is retried with a fresh random suffix, up to QuarantineAttempts
-// renames in all; only then is the result ErrQuarantineExists, and nothing was
-// moved. The quarantine then gets the owner Administrators and a protected
-// admin-only DACL on its top directory, best effort (Quarantine.SecureErr).
+// never replaces anything. A scan, open or rename refused with
+// ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION (a virus scanner or indexer
+// holding a file for a moment) is retried with growing waits, about five
+// seconds in all, every try with a scan of its own; any other error is
+// returned at once, and the last of these when the time is up. A target that
+// already exists (someone created that name first) is retried with a fresh
+// random suffix, up to QuarantineAttempts renames in all; only then is the
+// result ErrQuarantineExists, and nothing was moved. The quarantine then gets
+// the owner Administrators and a protected admin-only DACL on its top
+// directory, best effort (Quarantine.SecureErr).
 // An elevated caller's privileges (SeBackupPrivilege to scan a tree whose DACL
 // shuts it out, SeRestorePrivilege and SeTakeOwnershipPrivilege to move and
 // secure it) are enabled for the call only. Errors carry no path.
@@ -146,9 +147,6 @@ func QuarantineRoot(root string, now time.Time) (Quarantine, error) {
 		return q, errors.New("config: empty state directory")
 	}
 	err := withQuarantinePrivileges(func() error {
-		if err := scanForReparse(l); err != nil {
-			return err
-		}
 		deadline := time.Now().Add(quarantineRetryBudget)
 		for attempt := 0; attempt < QuarantineAttempts; attempt++ {
 			suffix, err := quarantineSuffix()
@@ -156,7 +154,7 @@ func QuarantineRoot(root string, now time.Time) (Quarantine, error) {
 				return err
 			}
 			target := l.QuarantinePath(now, suffix)
-			secureErr, err := moveAsideWaiting(l, target, deadline)
+			secureErr, err := scanAndMoveAside(l, target, deadline)
 			if errors.Is(err, ErrQuarantineExists) {
 				continue
 			}
@@ -174,16 +172,19 @@ func QuarantineRoot(root string, now time.Time) (Quarantine, error) {
 	return q, nil
 }
 
-// moveAsideWaiting is moveAside, repeated while it fails with an error a
-// scanner or indexer holding a file in the tree causes (retryableMoveErr) and
-// the deadline, shared by every name tried, has not passed. The wait widens the
-// window in which a reparse point could be planted, so the tree is scanned
-// again before each retry. When the time is up the last error is returned as it
-// was; a wait does not use up a name (QuarantineAttempts).
-func moveAsideWaiting(l Layout, target string, deadline time.Time) (secureErr, err error) {
+// scanAndMoveAside is scanForReparse and then moveAside, both repeated while
+// either fails with an error that a virus scanner or indexer holding something
+// in the tree causes (retryableMoveErr) and the deadline, shared by every name
+// tried, has not passed. Every rename is tried right after a clean scan: a wait
+// widens the window in which a reparse point could be planted. When the time is
+// up the last error is returned as it was; a wait does not use up a name
+// (QuarantineAttempts).
+func scanAndMoveAside(l Layout, target string, deadline time.Time) (secureErr, err error) {
 	wait := quarantineRetryFirst
 	for {
-		secureErr, err = moveAside(l.Root, target)
+		if err = scanForReparse(l); err == nil {
+			secureErr, err = moveAside(l.Root, target)
+		}
 		if err == nil || !retryableMoveErr(err) {
 			return secureErr, err
 		}
@@ -193,9 +194,6 @@ func moveAsideWaiting(l Layout, target string, deadline time.Time) (secureErr, e
 		}
 		time.Sleep(min(wait, left))
 		wait *= 2
-		if serr := scanForReparse(l); serr != nil {
-			return nil, serr
-		}
 	}
 }
 

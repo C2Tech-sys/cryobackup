@@ -44,6 +44,9 @@ const (
 	// and exits 130, "fail" exits 1 with a network error, "fail_quiet" exits 1
 	// with no output at all; unset, it lists the fixture's snapshots.
 	Snapshots = "CRYO_FAKE_SNAPSHOTS"
+	// Gate, "<command>|<file>", holds the first word's command ("unlock",
+	// "cat") back until the file exists, so a test can act while it runs.
+	Gate = "CRYO_FAKE_GATE"
 )
 
 // Dir is the fixture directory of restic 0.19.1.
@@ -134,6 +137,7 @@ func MaybeRun() {
 		}
 		os.Exit(2)
 	case "cat":
+		waitAtGate("cat")
 		if len(args) > 2 && args[1] == "lock" {
 			for _, l := range fakeLocks() {
 				if l[0] == args[2] {
@@ -146,12 +150,30 @@ func MaybeRun() {
 		}
 		os.Exit(2)
 	case "unlock":
+		waitAtGate("unlock")
 		if n := os.Getenv(UnlockRemoved); n != "" {
 			fmt.Println("successfully removed " + n + " locks")
 		}
 		os.Exit(0)
 	}
 	os.Exit(2)
+}
+
+// waitAtGate waits for the file of Gate when it names cmd; after a minute it
+// ends the fake with an error instead of hanging the test.
+func waitAtGate(cmd string) {
+	name, file, ok := strings.Cut(os.Getenv(Gate), "|")
+	if !ok || name != cmd {
+		return
+	}
+	for i := 0; i < 1200; i++ {
+		if _, err := os.Stat(file); err == nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	fmt.Fprintln(os.Stderr, "fake restic: the gate file never came")
+	os.Exit(1)
 }
 
 // fakeLocks parses Locks into [id, hostname, pid] triples.

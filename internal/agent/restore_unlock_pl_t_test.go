@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/c2tech-sys/cryobackup/internal/agent/internal/fakerestic"
 	"github.com/c2tech-sys/cryobackup/internal/agent/journal"
@@ -95,5 +96,78 @@ func TestRestoreUnlockWhileRunningStillChecksAndClears(t *testing.T) {
 	}
 	if intent != "" {
 		t.Errorf("unlock intent = %q, want it cleared (no lock left)", intent)
+	}
+}
+
+// A restore is cancelled while the service goes on, and the stop comes while
+// the unlock or the first lock read still runs: no further lock is read, and
+// the intent stays for the next start.
+func TestRestoreUnlockStopsReadingLocksWhenTheStopComes(t *testing.T) {
+	lockA, lockB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, c := range []struct {
+		during string // the command that runs when the stop comes
+		want   []string
+	}{
+		{"unlock", []string{"unlock"}},
+		{"cat", []string{"unlock", "list locks", "cat lock"}},
+	} {
+		t.Run(c.during, func(t *testing.T) {
+			fc := newFakeConsole(t)
+			dir := enroll(t, fc)
+			fakerestic.Use(t, "backup_ok")
+			out, gate := filepath.Join(t.TempDir(), "argv.txt"), filepath.Join(t.TempDir(), "go")
+			t.Setenv(fakerestic.Out, out)
+			t.Setenv(fakerestic.Gate, c.during+"|"+gate)
+			t.Setenv(fakerestic.Locks, lockA+"=other-host=1,"+lockB+"=other-host=2")
+			logs := &plbCapture{}
+			o := fakeOptions(t, dir)
+			o.Logger = slog.New(logs)
+			a, err := New(context.Background(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			entry := plfRunID + ":4242"
+			a.addUnlockIntent(context.Background(), entry)
+			argv := func() (cmds []string) {
+				b, _ := os.ReadFile(out)
+				for _, l := range strings.Split(string(b), "\n") {
+					if s := strings.TrimPrefix(l, "ARGS "); s != l && !strings.HasPrefix(s, "version") {
+						cmds = append(cmds, s)
+					}
+				}
+				return cmds
+			}
+			done := make(chan struct{})
+			go func() { defer close(done); a.restoreUnlock("restore-1") }()
+			waitFor(t, "restic "+c.during, 30*time.Second, func() bool {
+				cmds := argv()
+				return len(cmds) > 0 && strings.HasPrefix(cmds[len(cmds)-1], c.during)
+			})
+			a.mu.Lock()
+			a.stopping = true
+			a.mu.Unlock()
+			if err := os.WriteFile(gate, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+
+			got := argv()
+			if len(got) != len(c.want) {
+				t.Fatalf("restic ran %q, want %q and nothing after the stop", got, c.want)
+			}
+			for i := range got {
+				if !strings.HasPrefix(got[i], c.want[i]) {
+					t.Errorf("command %d = %q, want %q", i, got[i], c.want[i])
+				}
+			}
+			v, _, err := a.jr.KVGet(context.Background(), journal.KVUnlockIntent)
+			if err != nil || v != entry {
+				t.Errorf("unlock intent = %q (%v), want %q kept for the next start", v, err, entry)
+			}
+			if l := logs.lines(plt2StoppingMsg); len(l) != 1 {
+				t.Errorf("lines %q = %q, want one", plt2StoppingMsg, l)
+			}
+		})
 	}
 }

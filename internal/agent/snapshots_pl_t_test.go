@@ -76,11 +76,14 @@ func TestSnapshotListFailureKeepsTheWarningWithAClass(t *testing.T) {
 		name      string
 		mode      string
 		badBinary bool
+		stopping  bool
 		wantClass string
 	}{
-		{"restic could not reach the gateway", "fail", false, "class=network"},
-		{"restic failed and said nothing", "fail_quiet", false, "class=" + string(restic.ClassUnknown)},
-		{"the supervisor could not run restic", "", true, "class=" + string(restic.ClassInternal)},
+		{"restic could not reach the gateway", "fail", false, false, "class=network"},
+		{"restic failed and said nothing", "fail_quiet", false, false, "class=" + string(restic.ClassUnknown)},
+		{"the supervisor could not run restic", "", true, false, "class=" + string(restic.ClassInternal)},
+		// A missing binary is a failure of its own, also when the agent happens to be stopping.
+		{"the supervisor could not run restic while stopping", "", true, true, "class=" + string(restic.ClassInternal)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fc := newFakeConsole(t)
@@ -106,6 +109,9 @@ func TestSnapshotListFailureKeepsTheWarningWithAClass(t *testing.T) {
 			if c.badBinary {
 				spec.Binary = filepath.Join(t.TempDir(), "no-such-restic.exe")
 			}
+			a.mu.Lock()
+			a.stopping = c.stopping
+			a.mu.Unlock()
 			a.uploadSnapshots(context.Background(), plfRunID, spec)
 			got := cap.lines(pltSnapWarn)
 			if len(got) != 1 || !strings.HasSuffix(got[0], " "+c.wantClass) {

@@ -136,11 +136,15 @@ const maxLocksChecked = 64
 // process's restic) is kept while any lock of this host remains whose pid is
 // not a restic this agent is running now; it has no pid to tell a stale lock
 // from a live one by. When the locks cannot be read nothing is proven, and
-// every entry is kept. Only the lock's host name and pid are read; nothing of
-// a lock is logged.
+// every entry is kept; the same when the agent is stopping, because the reads
+// would hold the service stop and the next start checks anyway. Only the
+// lock's host name and pid are read; nothing of a lock is logged.
 func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 	if len(ids) == 0 {
 		return nil
+	}
+	if a.isStopping() {
+		return ids
 	}
 	host, err := os.Hostname()
 	if err != nil {
@@ -163,7 +167,7 @@ func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 		if id == "" {
 			continue
 		}
-		if checked == maxLocksChecked {
+		if checked == maxLocksChecked || a.isStopping() {
 			return ids
 		}
 		checked++

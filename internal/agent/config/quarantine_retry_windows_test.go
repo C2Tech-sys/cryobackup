@@ -96,8 +96,42 @@ func TestQuarantineRootWaitsOutAHandleOnTheRoot(t *testing.T) {
 	}
 }
 
+// A folder in the tree that something opened without sharing it makes the scan for reparse points
+// fail, before the rename is even tried. It is the same short hold, so it is waited out too.
+func TestQuarantineRootWaitsOutAFolderTheScanCannotOpen(t *testing.T) {
+	fastRetry(t, 5*time.Second)
+	n := stubSuffixes(t, "0000000a", "0000000b")
+	l := Layout{Root: filepath.Join(t.TempDir(), "CryoBackup")}
+	plant(t, l.Root)
+	p, _ := windows.UTF16PtrFromString(filepath.Dir(l.ConfigFile()))
+	h, err := windows.CreateFile(p, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var release sync.Once
+	closeHandle := func() { release.Do(func() { windows.CloseHandle(h) }) }
+	t.Cleanup(closeHandle)
+	if err := scanForReparse(l); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("the precondition: the scan with a folder held = %v, want ERROR_SHARING_VIOLATION", err)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		closeHandle()
+	}()
+	if _, err := QuarantineRoot(l.Root, stamp); err != nil {
+		t.Fatalf("a folder held for 300 ms: %v", err)
+	}
+	if *n != 1 {
+		t.Errorf("%d names drawn: a wait must not consume a name", *n)
+	}
+}
+
 // A file held for good fails in bounded time, with the error as before, and nothing moved.
 func TestQuarantineRootGivesUpOnAFileHeldForGood(t *testing.T) {
+	// The time a person waits at --repair-acl: long enough for a scanner, short enough to sit out.
+	if quarantineRetryBudget < 3*time.Second || quarantineRetryBudget > 10*time.Second {
+		t.Errorf("the retry waits %v in all, want about 5 s", quarantineRetryBudget)
+	}
 	fastRetry(t, 400*time.Millisecond)
 	stubSuffixes(t, "0000000a", "0000000b", "0000000c")
 	l := Layout{Root: filepath.Join(t.TempDir(), "CryoBackup")}
