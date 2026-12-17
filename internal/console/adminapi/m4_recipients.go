@@ -216,7 +216,8 @@ type DeliveryJSON struct {
 	QueuedAt time.Time `json:"queued_at"`
 	Kind     string    `json:"kind"`
 	// RecipientID is the rule the message was for and Recipient its name. Both are empty for a test
-	// to a typed address, and for a message whose rule was deleted since (RecipientDeleted true).
+	// to an address that is no recipient's, or whose recipient was deleted since, and for any other
+	// message whose rule was deleted since (RecipientDeleted true).
 	RecipientID      string `json:"recipient_id,omitempty"`
 	Recipient        string `json:"recipient,omitempty"`
 	RecipientDeleted bool   `json:"recipient_deleted,omitempty"`
@@ -291,8 +292,8 @@ func (s *Service) listDeliveries(w http.ResponseWriter, r *http.Request) {
 		case found:
 			j.Recipient = name
 		case d.RuleID != "" || d.Kind != store.DeliveryTest:
-			// Deleting a rule sets its rows' rule_id to NULL (the log outlives the rule); only a test
-			// to a typed address never had one.
+			// Deleting a rule sets its rows' rule_id to NULL (the log outlives the rule). Only a test can have been
+			// recorded without one, so a test row without a rule does not say whether a recipient was deleted.
 			j.RecipientDeleted = true
 		}
 		if d.ErrorClass != "" {

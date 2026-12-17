@@ -124,8 +124,13 @@ func Evaluate(w World, now time.Time) FleetView {
 	if partial {
 		// C08 and the fleet-wide half of C01 (devices deferring for the gateway) are judged from the
 		// devices of the load, and a partial load is not the fleet: while it is partial neither an
-		// empty fleet nor a gateway the devices cannot reach is ruled out.
-		doubts = append(doubts, Doubt{ID: "C08"}, Doubt{ID: "C01"})
+		// empty fleet nor a gateway the devices cannot reach is ruled out. A complete load without any device is
+		// different for C01: no device is left to defer, so the console's own probe judges the gateway. It
+		// would otherwise hold C01 for the life of a process that saw its last device removed.
+		doubts = append(doubts, Doubt{ID: "C08"})
+		if !emptyPoll {
+			doubts = append(doubts, Doubt{ID: "C01"})
+		}
 	}
 	if len(w.Devices) == 0 && w.FleetEverEnrolled {
 		// C09's "the list came back empty after devices" is remembered in memory (PreviousDeviceCount): a

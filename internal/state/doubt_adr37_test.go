@@ -236,7 +236,7 @@ func TestDoubtFleet(t *testing.T) {
 		}, []Doubt{d("C09")}}, // not C01: the console's own probe judges the gateway, and no device is left to defer
 		{"an enrolled fleet whose list is empty after devices (C09 and C08 are shown)", func(_ *ProbeFacts, w *World) {
 			w.Devices, w.PreviousDeviceCount = nil, 6
-		}, []Doubt{d("C01"), d("C08"), d("C09")}},
+		}, []Doubt{d("C08"), d("C09")}},
 		{"a fleet that never enrolled", func(_ *ProbeFacts, w *World) {
 			w.Devices, w.Customers, w.FleetEverEnrolled, w.PreviousDeviceCount = nil, nil, false, -1
 		}, nil},

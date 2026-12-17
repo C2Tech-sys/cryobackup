@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -488,20 +489,89 @@ func TestAlarmADeliveredAlertEndsTheAlarmOfAFailedTestMail(t *testing.T) {
 	}
 }
 
-// A gateway outage on a console that has enrolled devices and has none left ends when the gateway answers.
+// A gateway outage on a console that has enrolled devices and has none left ends when the gateway answers:
+// in the process that saw the last device go, and in one that started after it.
 func TestAlarmGatewayOutageEndsWithAnEmptyFleet(t *testing.T) {
-	v := newAlarmRig(t, time.Minute)
-	if err := v.st.Write(v.ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE settings SET value = 'true' WHERE key = 'fleet_ever_enrolled'`)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	enrolled := func(v *alarmRig) {
+		t.Helper()
+		if err := v.st.Write(v.ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE settings SET value = 'true' WHERE key = 'fleet_ever_enrolled'`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	v.status.Store(http.StatusBadGateway)
-	v.loop(8*time.Minute, nil)
-	v.status.Store(http.StatusNotFound)
-	v.loop(4*time.Minute, nil)
-	if got := strings.Join(openConsoleEpisodes(t, v), ","); got != "C08" {
-		t.Fatalf("open episodes after the gateway came back %q, want C08 only (no active device)", got)
+	for _, c := range []struct {
+		name  string
+		empty func(v *alarmRig)
+		open  string // after the gateway came back
+	}{
+		{"started after the last device was removed", enrolled, "C08"},
+		{"running when the last device was removed", func(v *alarmRig) {
+			if err := store.LoadFixtures(v.ctx, v.st, v.clk.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.loop(2*time.Minute, nil)
+			if len(v.lastView.Devices) == 0 {
+				t.Fatal("the fixtures hold no device")
+			}
+			for _, d := range v.lastView.Devices {
+				at := v.clk.Now().UnixMilli()
+				if err := v.st.Write(v.ctx, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE devices SET paused_at = NULL, paused_until = NULL, pause_reason = NULL, retired_at = COALESCE(retired_at, ?),
+						retired_reason = COALESCE(retired_reason, 'x'), purge_requested_at = ?, purge_reason = 'x' WHERE id = ?`, at, at, d.ID)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := v.st.CompleteDevicePurge(v.ctx, store.ScopeAll(), d.ID, 1, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			enrolled(v)
+			v.loop(3*time.Minute, nil)
+		}, "C08,C09"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			v := newAlarmRig(t, time.Minute)
+			c.empty(v)
+			v.status.Store(http.StatusBadGateway)
+			v.loop(8*time.Minute, nil)
+			if got := strings.Join(openConsoleEpisodes(t, v), ","); !strings.Contains(got, "C01") {
+				t.Fatalf("open episodes with the gateway down: %q, want C01 among them", got)
+			}
+			v.status.Store(http.StatusNotFound)
+			v.loop(4*time.Minute, nil)
+			got := openConsoleEpisodes(t, v)
+			sort.Strings(got)
+			if strings.Join(got, ",") != c.open {
+				t.Fatalf("open episodes after the gateway came back %v, want %s only", got, c.open)
+			}
+		})
+	}
+}
+
+// A refused test mail to a recipient is not cleared by one accepted for somebody else: the recipient's mail may
+// still be refused. The same test to the recipient clears it (ADR 0037 decision 5).
+func TestAlarmATestToSomebodyElseDoesNotHideARefusedRecipient(t *testing.T) {
+	v, ping := mailRig(t)
+	v.fake.FailNext(1, &mail.SendError{Stage: mail.StageRecipient, Class: mail.ClassRecipientRejected})
+	if v.testMail("ops@example.test") {
+		t.Fatal("the test mail was accepted")
+	}
+	v.loop(3*time.Minute, nil)
+	if !v.testMail("someone@example.test") {
+		t.Fatal("the second test mail was refused")
+	}
+	v.loop(3*time.Minute, nil)
+	if err := ping(); classOfErr(err) != ClassMailFailing {
+		t.Fatalf("after a test to somebody else the ping ended %v, want it withheld", err)
+	}
+	if !v.testMail("ops@example.test") {
+		t.Fatal("the third test mail was refused")
+	}
+	v.loop(2*time.Minute, nil)
+	if err := ping(); err != nil {
+		t.Fatalf("after an accepted test to the recipient: %v, want the ping sent", err)
 	}
 }

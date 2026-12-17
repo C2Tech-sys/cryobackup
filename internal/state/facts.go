@@ -286,7 +286,8 @@ type SMTPFacts struct {
 	ConsecutiveSendFailures int
 	// LastSendOKAt is when an alert e-mail was last delivered; zero means never.
 	LastSendOKAt Millis
-	// LastTestFailed is true when the newest test send (settings page) failed and no message was delivered since.
+	// LastTestFailed is true while a failed test send (settings page) stands: no message has been accepted since
+	// that shows the opposite (store.SendFacts.TestFailed).
 	LastTestFailed bool
 	// PendingAlerts counts notifications waiting to be delivered by e-mail.
 	PendingAlerts int

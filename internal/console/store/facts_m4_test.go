@@ -185,19 +185,76 @@ func TestM4MailFactsFeedBannersC03AndC14(t *testing.T) {
 	if smtp, _, _ = w3.s.MailFacts(w3.ctx, all, probe); smtp.LastTestFailed {
 		t.Fatal("LastTestFailed still set after an alert was delivered")
 	}
+}
 
-	// A tie does not show which came last, and neither does a delivery whose time is in the future (a clock that
-	// was ahead and has been corrected): the failed test stands.
-	for name, ahead := range map[string]time.Duration{"same millisecond": 0, "two hours ahead": 2 * time.Hour} {
-		w4 := seed(t)
-		a, b := enqueueM4(t, w4, DeliveryAlert, "alert:1"), enqueueM4(t, w4, DeliveryTest, "test:1")
-		w4.clk.Advance(ahead)
-		must[Delivery](t)(w4.s.MarkDeliverySent(w4.ctx, all, a.ID))
-		w4.clk.Advance(-ahead)
-		must[Delivery](t)(w4.s.MarkDeliveryFailed(w4.ctx, all, b.ID, "connect", nil))
-		if smtp, _, _ = w4.s.MailFacts(w4.ctx, all, probe); !smtp.LastTestFailed {
-			t.Fatalf("%s: a delivery that is not later cleared LastTestFailed", name)
-		}
+// LastTestFailed: a failed test stands until later evidence clears it. A message or test accepted for a recipient
+// clears any failed test; a test accepted for another address clears only a failed test to an address that is
+// no recipient. A tie, or a time in the future (a clock that was ahead and has been corrected), is not later.
+func TestM4WhatClearsAFailedTest(t *testing.T) {
+	probe := state.ProbeRun{LastRunAt: state.Millis(t0.UnixMilli()), LastOKAt: state.Millis(t0.UnixMilli())}
+	const toOps, toOther, alert = "test to the recipient", "test to another address", "alert"
+	type event struct {
+		what string
+		sent bool
+		at   time.Duration // after the start
+	}
+	for _, c := range []struct {
+		name string
+		log  []event
+		want bool
+	}{
+		{"nothing but a refused test to the recipient", []event{{toOps, false, 0}}, true},
+		{"nothing but a refused test to another address", []event{{toOther, false, 0}}, true},
+		{"recipient refused, then another address accepted", []event{{toOps, false, 0}, {toOther, true, time.Minute}}, true},
+		{"recipient refused, another address refused, then accepted", []event{{toOps, false, 0}, {toOther, false, time.Minute}, {toOther, true, 2 * time.Minute}}, true},
+		{"recipient refused, then accepted", []event{{toOps, false, 0}, {toOps, true, time.Minute}}, false},
+		{"recipient refused, then an alert delivered", []event{{toOps, false, 0}, {alert, true, time.Minute}}, false},
+		{"another address refused, then another accepted", []event{{toOther, false, 0}, {toOther, true, time.Minute}}, false},
+		{"another address refused, then the recipient accepted", []event{{toOther, false, 0}, {toOps, true, time.Minute}}, false},
+		{"another address refused, then an alert delivered", []event{{toOther, false, 0}, {alert, true, time.Minute}}, false},
+		{"an alert delivered, then a test refused", []event{{alert, true, 0}, {toOther, false, time.Minute}}, true},
+		{"an alert refused after a refused test", []event{{toOther, false, 0}, {alert, false, time.Minute}}, true},
+		{"an alert delivered in the same millisecond", []event{{toOther, false, 0}, {alert, true, 0}}, true},
+		{"a test accepted in the same millisecond", []event{{toOther, false, 0}, {toOther, true, 0}}, true},
+		{"delivered at the edge of the tolerated clock skew", []event{{toOther, false, 0}, {alert, true, state.FutureSkewAllowed}}, false},
+		{"delivered beyond it", []event{{toOther, false, 0}, {alert, true, state.FutureSkewAllowed + time.Millisecond}}, true},
+		{"a test accepted beyond it", []event{{toOther, false, 0}, {toOther, true, state.FutureSkewAllowed + time.Millisecond}}, true},
+		{"a delivery far ahead does not hide a later one", []event{{alert, true, 48 * time.Hour}, {toOther, false, 0}, {alert, true, time.Minute}}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := seed(t)
+			adm := must[Admin](t)(w.s.CreateAdmin(w.ctx, Admin{Username: "mail-root", Email: "mail-root@example.test", Role: "owner", PasswordHash: "$argon2id$test"}))
+			rc := must[Recipient](t)(w.s.CreateRecipient(w.ctx, ScopeAll(), RecipientInput{Name: "Ops", Address: "ops@example.test", Alerts: true},
+				AuditActor{AdminID: adm.ID, Username: "mail-root", Method: "api"}))
+			newest := time.Duration(0) // the newest time inside the skew is when the facts are read
+			for i, e := range c.log {
+				in := DeliveryInput{Kind: DeliveryTest, DedupeKey: "k:" + strconv.Itoa(i), SubjectType: "console"}
+				switch e.what {
+				case toOps:
+					in.RuleID = rc.ID
+				case alert:
+					in.Kind, in.RuleID = DeliveryAlert, rc.ID
+				}
+				d, _, err := w.s.EnqueueDelivery(w.ctx, ScopeAll(), in)
+				ok(t, err)
+				w.clk.Advance(e.at)
+				if e.sent {
+					must[Delivery](t)(w.s.MarkDeliverySent(w.ctx, ScopeAll(), d.ID))
+				} else {
+					must[Delivery](t)(w.s.MarkDeliveryFailed(w.ctx, ScopeAll(), d.ID, "connect", nil))
+				}
+				w.clk.Advance(-e.at)
+				if e.at < state.FutureSkewAllowed && e.at > newest {
+					newest = e.at
+				}
+			}
+			w.clk.Advance(newest)
+			smtp, _, err := w.s.MailFacts(w.ctx, ScopeAll(), probe)
+			ok(t, err)
+			if smtp.LastTestFailed != c.want {
+				t.Fatalf("LastTestFailed = %v, want %v", smtp.LastTestFailed, c.want)
+			}
+		})
 	}
 }
 

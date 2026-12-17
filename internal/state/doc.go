@@ -161,7 +161,7 @@
 //	C02  storage probe, 2 failures in a row: critical. Never or stale: C02b warning.
 //	C03  3 failed sends, a failed test send, 3 failed probes, or alerts pending with no delivery in 24 h:
 //	     critical. The failed sends count until the relay accepts a later message for a recipient (a
-//	     test to one included), a failed test until any later message is accepted. No relay configured: C03b only, whatever the delivery log says. Probe never or stale and no delivery in 24 h: C03b warning (a recent delivery is evidence).
+//	     test to one included), a failed test until later evidence clears it (store.testFailedTx). No relay configured: C03b only, whatever the delivery log says. Probe never or stale and no delivery in 24 h: C03b warning (a recent delivery is evidence).
 //	C05  gateway certificate (the agent-listener half is health/endpoint.go, ADR 0013): under 21 d warning,
 //	     under 7 d or expired critical. Judged only while the gateway probe passes; no notAfter recorded by a
 //	     passing probe: C05b warning.

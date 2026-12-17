@@ -23,7 +23,7 @@ import (
 // TestMailer, so the rate limit is per console whichever of the two asks.
 //
 // A test is a delivery-log row of kind test like every other message, so it is in the log and the
-// newest one feeds banner C03 ("a test failed", until a later message is delivered). A failed test is
+// newest one feeds banner C03 ("a test failed", until later evidence clears it: store.LoadSendFacts). A failed test is
 // never counted in the consecutive-failure counter, and no test is among the real sends
 // (store.MarkDeliveryFailed and store.LoadSendFacts leave kind test out). A test to the address of a
 // configured recipient is recorded for that recipient, and when the relay accepts it the counter goes
@@ -164,7 +164,7 @@ func (t *TestMailer) Send(ctx context.Context, to string, admit func(context.Con
 	if err != nil {
 		return TestMailResult{}, err
 	}
-	row, _, err := d.Enqueue(ctx, store.DeliveryInput{Kind: store.DeliveryTest, RuleID: rule, DedupeKey: key, SubjectType: "console"})
+	row, err := t.enqueue(ctx, key, rule)
 	if err != nil {
 		return TestMailResult{}, err
 	}
@@ -205,6 +205,18 @@ func (t *TestMailer) Send(ctx context.Context, to string, admit func(context.Con
 	t.log().Warn("test mail not delivered", logx.ID("delivery", row.ID), logx.Kind(store.DeliveryTest),
 		logx.Str("stage", string(failure.Stage)), logx.Class(string(failure.Class)))
 	return res, nil
+}
+
+// enqueue records the test under key for the recipient rule, or for none when rule is empty or its recipient has
+// been deleted since it was looked up: the test goes out either way.
+func (t *TestMailer) enqueue(ctx context.Context, key, rule string) (store.Delivery, error) {
+	in := store.DeliveryInput{Kind: store.DeliveryTest, RuleID: rule, DedupeKey: key, SubjectType: "console"}
+	row, _, err := t.Dispatch.Enqueue(ctx, in)
+	if rule != "" && errors.Is(err, store.ErrNotFound) {
+		in.RuleID = ""
+		row, _, err = t.Dispatch.Enqueue(ctx, in)
+	}
+	return row, err
 }
 
 // recipientOf is the id of the configured recipient with the address addr, in any letter case; empty when there is none.

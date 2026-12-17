@@ -65,8 +65,9 @@ configuration key.
   missing ping. When sends have failed, C03 ends with the next message the relay accepts for a configured recipient, and from
   this version a test mail to a recipient's address counts: send one from the e-mail settings page rather than wait for the next
   digest. A test to any other address, or a passing connection check, does not end it. An alert that still waits for a retry
-  can hold C03 for some minutes more. A test mail the relay refuses (a mistyped address, for example) raises C03 until a later
-  message is accepted. With no ping URL, or a monitor that mails through the same relay, a mail outage is visible on
+  can hold C03 for some minutes more. A test mail the relay refuses (a mistyped address, for example) raises C03 until a
+  message or test to a recipient is accepted; if the refused address was no recipient's, any accepted test clears it. The
+  result of a test says when its address is none of the recipients. With no ping URL, or a monitor that mails through the same relay, a mail outage is visible on
   the board only.
 - **A long mail outage looks like a dead console to the outside monitor.** While it reports the missing ping it
   cannot also report that the console died; the operator is already called.

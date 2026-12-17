@@ -173,12 +173,16 @@ func TestTestMailIsRecordedForTheRecipientItWentTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc, err := st.CreateRecipient(ctx, store.ScopeAll(), store.RecipientInput{Name: "Digest only", Address: "Ops@example.com", Digest: true},
-		store.AuditActor{AdminID: adm.ID, Username: "root", Method: "api"})
-	if err != nil {
-		t.Fatal(err)
+	add := func(name, addr string) store.Recipient {
+		rc, err := st.CreateRecipient(ctx, store.ScopeAll(), store.RecipientInput{Name: name, Address: addr, Digest: true},
+			store.AuditActor{AdminID: adm.ID, Username: "root", Method: "api"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rc
 	}
-	for _, c := range []struct{ to, want string }{{"ops@example.com", rc.ID}, {"Ops@Example.com", rc.ID}, {"other@example.com", ""}} {
+	rc, second := add("Digest only", "Ops@example.com"), add("Second", "second@example.com")
+	for _, c := range []struct{ to, want string }{{"ops@example.com", rc.ID}, {"  Ops@Example.com ", rc.ID}, {"second@example.com", second.ID}, {"other@example.com", ""}} {
 		clk.Advance(time.Minute)
 		res, err := tm.Send(ctx, c.to, nil)
 		if err != nil || !res.Sent {
@@ -187,5 +191,31 @@ func TestTestMailIsRecordedForTheRecipientItWentTo(t *testing.T) {
 		if res.Delivery.RuleID != c.want {
 			t.Errorf("a test to %s is recorded for recipient %q, want %q", c.to, res.Delivery.RuleID, c.want)
 		}
+	}
+}
+
+// A recipient deleted between the lookup and the insert does not stop the test: it goes out, recorded for none.
+func TestTestMailSurvivesADeletedRecipient(t *testing.T) {
+	ctx := context.Background()
+	tm, _, _ := testMailer(t, mail.NewFakeSender())
+	row, err := tm.enqueue(ctx, "test:gone", "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err != nil || row.RuleID != "" || row.Kind != store.DeliveryTest {
+		t.Fatalf("row %+v, %v, want a test row for no recipient", row, err)
+	}
+}
+
+// Recipients that cannot be read refuse the test before anything is recorded or sent.
+func TestTestMailRefusedWhenTheRecipientsCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	fake := mail.NewFakeSender()
+	tm, st, _ := testMailer(t, fake)
+	if err := st.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`ALTER TABLE notification_rules RENAME COLUMN name TO name_gone`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := tm.Send(ctx, "ops@example.com", nil); err == nil || res.Sent || len(fake.Sent()) != 0 || len(deliveries(t, st)) != 0 {
+		t.Fatalf("result %+v, error %v, %d sent", res, err, len(fake.Sent()))
 	}
 }
