@@ -12,16 +12,16 @@ import (
 // the subject "console" and is mailed through the same batches as a device's alarm, once it has
 // stood for ConsoleMailAfter; one recovery notice follows when it ends. The episode's alarm type is
 // the banner id, except C05, which is one id for two certificates: "C05.gateway", "C05.agent_listener".
+// An open episode ends only on evidence (keepOpen): the banner is gone and the view does not list
+// the condition as in doubt.
 
 const (
 	// ConsoleMailAfter is how long a console episode must have been open before its alert is due
 	// (the restart of an upgrade, or one failed probe, stays out of the mailbox). The heartbeat ping
 	// is withheld by the same age of a C03 episode (jobs.HeartbeatPing).
 	ConsoleMailAfter = 2 * time.Minute
-	// ConsoleSettle is how long after the console starts an open console episode is kept open
-	// whatever the view shows: the probes' failure counts live in memory and start again from zero,
-	// so a condition that stands looks gone for a while.
-	ConsoleSettle = 5 * time.Minute
+	// maxAlarmType is the longest alarm type the store accepts (store.ValidConsoleAlarmType).
+	maxAlarmType = 40
 )
 
 // consoleClass is what the notifier does with a critical banner.
@@ -52,12 +52,35 @@ func consoleClassOf(base string) consoleClass {
 }
 
 // ConsoleAlarmType is the alarm type of the episode a banner opens: its id, and for C05 the id and
-// the certificate it is about.
-func ConsoleAlarmType(b state.Banner) string {
-	if b.ID == "C05" && b.Subject != "" {
-		return b.ID + "." + b.Subject
+// the certificate it is about. An id or subject outside the shape the store accepts (letters, digits and
+// "_" , 40 at most) is made safe: any other character becomes "_" and the type is cut at 40, so a banner
+// this code does not know is still mailed, with its own text.
+func ConsoleAlarmType(b state.Banner) string { return alarmTypeOf(b.ID, b.Subject) }
+
+// alarmTypeOf is ConsoleAlarmType of a banner or doubt with this id and subject.
+func alarmTypeOf(id, subject string) string {
+	alarm := safeAlarmToken(id)
+	if id == "C05" && subject != "" {
+		alarm += "." + safeAlarmToken(subject)
 	}
-	return b.ID
+	if len(alarm) > maxAlarmType {
+		alarm = alarm[:maxAlarmType]
+	}
+	return alarm
+}
+
+// safeAlarmToken keeps the ASCII letters, digits and "_" of s and turns every other byte into "_".
+func safeAlarmToken(s string) string {
+	if s == "" {
+		return "_"
+	}
+	out := []byte(s)
+	for i, c := range out {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+			out[i] = '_'
+		}
+	}
+	return string(out)
 }
 
 // splitConsoleAlarm is the banner id and the subject of a console alarm type ("C05.gateway").
@@ -66,34 +89,10 @@ func splitConsoleAlarm(alarm string) (base, subject string) {
 	return base, subject
 }
 
-// hiddenBy lists the banners whose presence explains why a console alarm's own banner is gone: the
-// condition is still there, the console just cannot see it. The gateway's certificate is judged only
-// while the gateway probe passes (C01, C01b); the agent listener's only while its probe does (C04,
-// C04b); the storage probe goes through the maintenance worker (C07, C07b); C08 is not raised while
-// the load is partial (C09); C14 gives way to "no digest recipient" (C20); the worker's drill mode
-// cannot be read while the worker is down (C07) or does not say (worker_mode_unknown).
-var hiddenBy = map[string][]string{
-	"C05.gateway":          {"C01", "C01b"},
-	"C05.agent_listener":   {"C04", "C04b"},
-	"C02":                  {"C07", "C07b"},
-	"C08":                  {"C09"},
-	"C14":                  {"C20"},
-	"worker_mode_mismatch": {"worker_mode_unknown", "C07", "C07b"},
-}
-
-// settleOf is the ConsoleSettle of an alarm type whose banner takes longer than that to come back
-// after a start. C04 needs the agent probe's own grace (5 min) from its first failed run, which is
-// after the start. host_stalled's history is in memory (a restart forgets every stall, and the
-// banner with it) and covers 24 h. Not in the table: ConsoleSettle.
-var settleOf = map[string]time.Duration{
-	"C04":          ConsoleSettle + 2*time.Minute,
-	"host_stalled": 24 * time.Hour,
-}
-
 // consoleKeys is the console part of the input of SyncEpisodes: every critical banner of v that
 // opens an episode, and every open console episode the view cannot be taken to have resolved
 // (keepOpen). Not knowing is no recovery (ADR 0037 decision 3).
-func consoleKeys(v state.FleetView, open []store.Episode, startedAt time.Time) []store.EpisodeKey {
+func consoleKeys(v state.FleetView, open []store.Episode) []store.EpisodeKey {
 	var keys []store.EpisodeKey
 	seen := map[string]bool{}
 	add := func(alarm string) {
@@ -103,13 +102,12 @@ func consoleKeys(v state.FleetView, open []store.Episode, startedAt time.Time) [
 		}
 	}
 	for _, b := range v.Banners {
-		alarm := ConsoleAlarmType(b)
-		if b.Severity >= state.SeverityCritical && consoleClassOf(b.ID) != consoleNone && store.ValidConsoleAlarmType(alarm) {
-			add(alarm)
+		if b.Severity >= state.SeverityCritical && consoleClassOf(b.ID) != consoleNone {
+			add(ConsoleAlarmType(b))
 		}
 	}
 	for _, e := range open {
-		if e.SubjectType == store.EpisodeConsole && keepOpen(e.AlarmType, v, startedAt) {
+		if e.SubjectType == store.EpisodeConsole && keepOpen(e.AlarmType, v) {
 			add(e.AlarmType)
 		}
 	}
@@ -117,34 +115,22 @@ func consoleKeys(v state.FleetView, open []store.Episode, startedAt time.Time) [
 }
 
 // keepOpen reports whether the open console episode of alarm stays open although its critical
-// banner is not in v: the view still shows the condition at any severity, or its "not checked"
-// twin, or the condition that hides it, or the console started so recently that its probes have
-// not had their say.
-func keepOpen(alarm string, v state.FleetView, startedAt time.Time) bool {
-	base, subject := splitConsoleAlarm(alarm)
-	hiders := hiddenBy[alarm]
+// banner may not be in v: the view still shows the condition, at any severity (a warning is the
+// condition easing, not ending), or lists it in InDoubt. Anything else is evidence that it ended: the
+// code that raises the banner would have raised it, or said it cannot rule it out. No time is
+// involved, so the rule holds for every probe interval and for a console that has just started.
+func keepOpen(alarm string, v state.FleetView) bool {
 	for _, b := range v.Banners {
-		switch {
-		case b.ID == base || b.ID == base+"b":
-			if subject == "" || b.Subject == subject {
-				return true
-			}
-		default:
-			for _, h := range hiders {
-				if b.ID == h {
-					return true
-				}
-			}
+		if alarmTypeOf(b.ID, b.Subject) == alarm {
+			return true
 		}
 	}
-	if startedAt.IsZero() {
-		return false // the start is unknown: no settle window
+	for _, d := range v.InDoubt {
+		if alarmTypeOf(d.ID, d.Subject) == alarm {
+			return true
+		}
 	}
-	settle, ok := settleOf[base]
-	if !ok {
-		settle = ConsoleSettle
-	}
-	return v.ComputedAt.Before(startedAt.Add(settle))
+	return false
 }
 
 // consoleMailed reports whether the alert of a console episode is ever mailed.
@@ -155,8 +141,8 @@ func consoleMailed(alarm string) bool {
 
 // consoleDue reports whether the alert of the open episode e may go out in a pass at at: it has been
 // open for ConsoleMailAfter, and v shows its banner as critical now. The second half matters because
-// keepOpen holds an episode open without its critical banner: the first pass after an upgrade can see
-// the worker down, and the settle window then keeps that episode open after the worker answered.
+// keepOpen holds an episode open without its critical banner (a warning, or a doubt): an alert says
+// what is wrong now, so one for a condition that is only a warning, or only in doubt, waits.
 func consoleDue(e store.Episode, v state.FleetView, at time.Time) bool {
 	if e.OpenedAt.Add(ConsoleMailAfter).After(at) {
 		return false
@@ -169,12 +155,11 @@ func consoleDue(e store.Episode, v state.FleetView, at time.Time) bool {
 	return false
 }
 
-// consoleText is the text of the banner of a console alarm in v: the one with its id (and, for C05,
-// its subject), at any severity. Empty when the view no longer has it.
+// consoleText is the text of the banner of a console alarm in v: the one with its alarm type (its id
+// and, for C05, its subject), at any severity. Empty when the view no longer has it.
 func consoleText(v state.FleetView, alarm string) string {
-	base, subject := splitConsoleAlarm(alarm)
 	for _, b := range v.Banners {
-		if b.ID == base && (subject == "" || b.Subject == subject) {
+		if ConsoleAlarmType(b) == alarm {
 			return strings.Join(strings.Fields(b.Text), " ")
 		}
 	}

@@ -22,6 +22,7 @@ const gatewayDown = "Gateway unreachable: no agent can back up. Last OK 3:00 PM 
 type cw struct {
 	*world
 	banners []state.Banner
+	doubts  []state.Doubt
 }
 
 func newCW(t *testing.T) *cw {
@@ -36,6 +37,7 @@ func newCW(t *testing.T) *cw {
 func (c *cw) view() state.FleetView {
 	v := c.world.view()
 	v.Banners = append([]state.Banner(nil), c.banners...)
+	v.InDoubt = append([]state.Doubt(nil), c.doubts...)
 	return v
 }
 
@@ -48,8 +50,11 @@ func (c *cw) pass() PassResult {
 	return res
 }
 
-// show sets the banners of the next views.
-func (c *cw) show(bs ...state.Banner) { c.banners = bs }
+// show sets the banners of the next views, and clears their doubts.
+func (c *cw) show(bs ...state.Banner) { c.banners, c.doubts = bs, nil }
+
+// doubt sets the doubts of the next views (the banners stay as they are).
+func (c *cw) doubt(ds ...state.Doubt) { c.doubts = ds }
 
 func crit(id, text string) state.Banner {
 	return state.Banner{ID: id, Severity: state.SeverityCritical, Text: text}
@@ -93,11 +98,10 @@ func (c *cw) subjects() []string {
 }
 
 // Decision 2: an alert says what is wrong now. An upgrade starts the console before the worker, so the
-// first pass can see the worker down; the settle window then keeps that episode open although the
-// worker answers, and it must not be mailed when it reaches two minutes.
-func TestConsoleConditionGoneInTheSettleWindowIsNotMailed(t *testing.T) {
+// first pass can see the worker down; a pass later it answers. The episode ends with the first pass that
+// has the evidence (the banner gone, nothing in doubt), long before two minutes: nothing is mailed.
+func TestConsoleConditionGoneAfterTheFirstPassIsNotMailed(t *testing.T) {
 	c := newCW(t)
-	c.n.StartedAt = c.clk.Now()
 	c.show(crit("C07", "Maintenance worker is not running."))
 	c.pass()
 	c.show() // the worker is up one pass later
@@ -108,17 +112,76 @@ func TestConsoleConditionGoneInTheSettleWindowIsNotMailed(t *testing.T) {
 		}
 	}
 	if eps := c.consoleEpisodes(); len(eps) != 0 {
-		t.Fatalf("the episode outlived the settle window: %+v", eps)
+		t.Fatalf("the episode outlived its evidence: %+v", eps)
 	}
 	if s := c.subjects(); len(s) != 0 {
 		t.Fatalf("messages: %q, want none", s)
 	}
 }
 
-// The same rule for what keeps an unmailed episode open besides the settle window: the alert waits
-// while the condition is only a warning or "not checked", and goes out when it is critical again.
+// A doubt holds an open episode, opens none of its own, and is never mailed: with the banner gone and
+// the condition in doubt for ten minutes, nothing goes out; when the doubt is gone the episode closes
+// without a notice (its alert was never mailed).
+func TestConsoleDoubtHoldsAnEpisodeWithoutMailingIt(t *testing.T) {
+	c := newCW(t)
+	c.show(crit("C07", "Maintenance worker is not running."))
+	c.pass()
+	c.show()
+	c.doubt(state.Doubt{ID: "C07"})
+	for i := 0; i < 10; i++ {
+		c.clk.Advance(time.Minute)
+		res := c.pass()
+		if len(res.Sync.Closed) != 0 || res.Alerted != 0 || res.Messages != 0 || c.fake.Calls() != 0 {
+			t.Fatalf("minute %d in doubt: %+v", i+1, res)
+		}
+	}
+	if eps := c.consoleEpisodes(); len(eps) != 1 {
+		t.Fatalf("episodes %+v, want the one held open", eps)
+	}
+	c.doubt()
+	if res := c.pass(); len(res.Sync.Closed) != 1 || res.Messages != 0 || c.fake.Calls() != 0 {
+		t.Fatalf("the doubt is gone: %+v", res)
+	}
+}
+
+// A doubt alone opens nothing, whatever it is and however long it stands.
+func TestConsoleDoubtAloneOpensNothing(t *testing.T) {
+	c := newCW(t)
+	c.doubt(state.Doubt{ID: "C01"}, state.Doubt{ID: "C05", Subject: state.SubjectGateway}, state.Doubt{ID: "C99"})
+	for i := 0; i < 5; i++ {
+		res := c.pass()
+		if len(res.Sync.Opened) != 0 || res.Messages != 0 || len(c.consoleEpisodes()) != 0 {
+			t.Fatalf("pass %d: %+v", i, res)
+		}
+		c.clk.Advance(ConsoleMailAfter)
+	}
+	if c.fake.Calls() != 0 {
+		t.Fatalf("%d messages", c.fake.Calls())
+	}
+}
+
+// An alert is due only while the banner is critical: an episode held open by a doubt, or by a warning,
+// waits, and goes out when the banner is critical again.
+func TestConsoleAlertWaitsWhileOnlyInDoubt(t *testing.T) {
+	c := newCW(t)
+	c.show(crit("C01", gatewayDown))
+	c.pass()
+	c.show()
+	c.doubt(state.Doubt{ID: "C01"})
+	c.clk.Advance(ConsoleMailAfter + time.Minute)
+	if res := c.pass(); res.Alerted != 0 || res.Waiting != 1 {
+		t.Fatalf("in doubt: %+v, want it waiting", res)
+	}
+	c.show(crit("C01", gatewayDown))
+	if res := c.pass(); res.Alerted != 1 || res.Sent != 1 {
+		t.Fatalf("critical again: %+v", res)
+	}
+}
+
+// The same rule for a warning: an unmailed episode kept open by one, the alert waits
+// while the condition is only a warning, and goes out when it is critical again.
 func TestConsoleAlertWaitsUntilTheConditionIsCriticalAgain(t *testing.T) {
-	for name, other := range map[string]state.Banner{"warning": warn("C11", "Database needs attention."), "not checked": warn("C11b", "Database not checked.")} {
+	for name, other := range map[string]state.Banner{"warning": warn("C11", "Database needs attention.")} {
 		t.Run(name, func(t *testing.T) {
 			c := newCW(t)
 			c.show(crit("C11", "Database: integrity check failed."))
@@ -258,9 +321,56 @@ func TestConsoleUnknownCriticalBannerIsMailed(t *testing.T) {
 	if m.Subject != "[CryoBackup] Condition C99" || !strings.Contains(m.Text, "Something new is wrong with the console.") {
 		t.Fatalf("message %q\n%s", m.Subject, m.Text)
 	}
-	// A banner id with characters the store would refuse is skipped, never a failed pass.
-	c.show(crit("C99", "x"), crit("bad id!", "x"))
+}
+
+// A critical banner whose id the store would refuse as an alarm type (decision 7, L3) is mailed under a
+// made-safe type: other characters become "_", the type is cut at 40, and the banner's own text goes out.
+func TestConsoleOddBannerIdIsMailedUnderASafeType(t *testing.T) {
+	long := "C" + strings.Repeat("x", 60)
+	for _, tc := range []struct{ name, id, want string }{
+		{"space and bang", "bad id!", "bad_id_"},
+		{"dot", "a.b", "a_b"},
+		{"non-ASCII: every byte is replaced", "übung", "__bung"},
+		{"empty", "", "_"},
+		{"too long", long, long[:40]},
+		{"fits", "C99", "C99"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCW(t)
+			b := crit(tc.id, "Something odd is wrong with the console.")
+			if got := ConsoleAlarmType(b); got != tc.want || !store.ValidConsoleAlarmType(got) {
+				t.Fatalf("alarm type %q, want %q (valid)", got, tc.want)
+			}
+			c.mailed(b)
+			eps := c.consoleEpisodes()
+			if len(eps) != 1 || eps[0].AlarmType != tc.want {
+				t.Fatalf("episodes %+v, want one of %q", eps, tc.want)
+			}
+			if m := c.fake.Sent()[0]; !strings.Contains(m.Text, "Something odd is wrong with the console.") || !strings.HasPrefix(m.Subject, "[CryoBackup] Condition ") {
+				t.Fatalf("message %q\n%s", m.Subject, m.Text)
+			}
+			// It ends like any other: the banner gone, nothing in doubt, one recovery notice.
+			c.clk.Advance(time.Minute)
+			c.show()
+			if res := c.pass(); len(res.Sync.Closed) != 1 || res.Recovered != 1 {
+				t.Fatalf("the end: %+v", res)
+			}
+		})
+	}
+	// A C05 whose subject is odd keeps its "C05.<subject>" form, made safe.
+	b := state.Banner{ID: "C05", Subject: "agent listener!", Severity: state.SeverityCritical, Text: "x"}
+	if got := ConsoleAlarmType(b); got != "C05.agent_listener_" || !store.ValidConsoleAlarmType(got) {
+		t.Fatalf("C05 type %q", got)
+	}
+	// A doubt of an odd id maps to the same type as its banner.
+	c := newCW(t)
+	c.show(crit("bad id!", "x"))
 	c.pass()
+	c.show()
+	c.doubt(state.Doubt{ID: "bad id!"})
+	if res := c.pass(); len(res.Sync.Closed) != 0 {
+		t.Fatalf("the doubt of an odd id did not hold its episode: %+v", res)
+	}
 }
 
 // A banner whose id is also a device state's name opens a console episode, never an acknowledgeable one.
@@ -309,8 +419,9 @@ func TestConsoleCertificateEpisodesAreBySubject(t *testing.T) {
 	}
 }
 
-// The ways a console episode stays open without its critical banner in the view. Each on its own,
-// and once none holds the episode closes and one recovery notice goes out.
+// The ways a console episode stays open without its critical banner in the view (the condition still
+// shown, at any severity), and what does not hold it. Each on its own; once none holds, the episode
+// closes and one recovery notice goes out.
 func TestConsoleKeepOpenReasons(t *testing.T) {
 	gw := func(sev state.Severity) state.Banner {
 		return state.Banner{ID: "C05", Subject: state.SubjectGateway, Severity: sev, Text: "Gateway certificate expires in 3 days."}
@@ -323,12 +434,13 @@ func TestConsoleKeepOpenReasons(t *testing.T) {
 		closes bool // the held view does NOT keep it open (the opposite check)
 	}{
 		{"same banner at warning level", crit("C01", gatewayDown), []state.Banner{warn("C01", "Gateway unreachable.")}, false},
-		{"its not-checked twin", crit("C01", gatewayDown), []state.Banner{warn("C01b", "Gateway not checked.")}, false},
-		{"twin of a banner without a number", crit("C07", "down"), []state.Banner{warn("C07b", "not checked")}, false},
 		{"unknown banner, same id at warning level", crit("C99", "x"), []state.Banner{warn("C99", "x")}, false},
-		{"unknown banner, its twin", crit("C99", "x"), []state.Banner{warn("C99b", "x")}, false},
 		{"certificate: the same certificate at warning level", gw(state.SeverityCritical), []state.Banner{gw(state.SeverityAlarm)}, false},
-		{"certificate: its not-checked twin", gw(state.SeverityCritical), []state.Banner{{ID: "C05b", Subject: state.SubjectGateway, Severity: state.SeverityAlarm, Text: "x"}}, false},
+		// A "not checked" twin is not the condition: what it leaves open the code that raises it says as a doubt.
+		{"its not-checked twin does not hold it", crit("C01", gatewayDown), []state.Banner{warn("C01b", "Gateway not checked.")}, true},
+		{"twin of a banner without a number does not hold it", crit("C07", "down"), []state.Banner{warn("C07b", "not checked")}, true},
+		{"unknown banner, its twin does not hold it", crit("C99", "x"), []state.Banner{warn("C99b", "x")}, true},
+		{"certificate: its not-checked twin does not hold it", gw(state.SeverityCritical), []state.Banner{{ID: "C05b", Subject: state.SubjectGateway, Severity: state.SeverityAlarm, Text: "x"}}, true},
 		{"certificate: the other certificate does not hold it", gw(state.SeverityCritical), []state.Banner{ln}, true},
 		{"certificate: another id does not hold it", gw(state.SeverityCritical), []state.Banner{crit("C06", "x")}, true},
 		{"nothing relevant", crit("C01", gatewayDown), []state.Banner{warn("C10", "x"), warn("C11", "x"), crit("C03", "x")}, true},
@@ -360,107 +472,72 @@ func TestConsoleKeepOpenReasons(t *testing.T) {
 	}
 }
 
-// Every entry of hiddenBy: while the hiding condition is shown (at any severity), the episode stays;
-// without it, it closes. A new entry must name its opening banner here.
-func TestConsoleHiddenByTable(t *testing.T) {
-	openers := map[string]state.Banner{
-		"C05.gateway":          {ID: "C05", Subject: state.SubjectGateway, Severity: state.SeverityCritical, Text: "Gateway certificate has expired."},
-		"C05.agent_listener":   {ID: "C05", Subject: state.SubjectAgentListener, Severity: state.SeverityCritical, Text: "Agent listener certificate has expired."},
-		"C02":                  crit("C02", "Storage unreachable from the admin path."),
-		"C08":                  crit("C08", "No active devices enrolled."),
-		"C14":                  crit("C14", "Daily digest was not delivered."),
-		"worker_mode_mismatch": crit("worker_mode_mismatch", "The worker is in drill mode."),
-	}
-	for alarm, hiders := range hiddenBy {
-		opener, ok := openers[alarm]
-		if !ok {
-			t.Fatalf("hiddenBy has %q: add the banner that opens it to this test", alarm)
-		}
-		for _, h := range hiders {
-			t.Run(alarm+" hidden by "+h, func(t *testing.T) {
-				c := newCW(t)
-				c.mailed(opener)
-				calls := c.fake.Calls()
-				c.clk.Advance(10 * time.Minute)
-				c.show(warn(h, "the hiding condition")) // at any severity: a warning is enough
-				if res := c.pass(); closedOf(res, alarm) || c.fake.Calls() != calls {
-					t.Fatalf("hidden condition taken for resolved: %+v", res)
-				}
-				c.show(crit(h, "the hiding condition"))
-				if res := c.pass(); closedOf(res, alarm) {
-					t.Fatalf("hidden condition (critical hider) taken for resolved: %+v", res)
-				}
-				c.show()
-				if res := c.pass(); !closedOf(res, alarm) || res.Recovered != 1 {
-					t.Fatalf("without the hider it should close: %+v", res)
-				}
-			})
-		}
-	}
-	// The hiders of the agent listener's certificate do not hold the gateway's.
-	c := newCW(t)
-	c.mailed(openers["C05.gateway"])
-	c.clk.Advance(10 * time.Minute)
-	c.show(warn("C04", "x"), warn("C04b", "x"))
-	if res := c.pass(); len(res.Sync.Closed) != 1 {
-		t.Fatalf("C04 hid the gateway's certificate: %+v", res)
-	}
-}
-
-// Decision 3 (d): for ConsoleSettle after the console starts an open episode stays, whatever the
-// view shows; not before the start is known; and C04 and host_stalled wait longer.
-func TestConsoleSettleWindow(t *testing.T) {
+// A doubt keeps the open episode of its own condition and no other: the literal pairs below. Each
+// is mailed first (so the end owes a recovery), then shown as a doubt only, then ended.
+func TestConsoleDoubtKeepsItsOwnConditionOpen(t *testing.T) {
+	gw := state.Banner{ID: "C05", Subject: state.SubjectGateway, Severity: state.SeverityCritical, Text: "Gateway certificate has expired."}
+	ln := state.Banner{ID: "C05", Subject: state.SubjectAgentListener, Severity: state.SeverityCritical, Text: "Agent listener certificate has expired."}
 	for _, tc := range []struct {
+		name   string
+		open   state.Banner
+		doubt  state.Doubt
 		alarm  string
-		settle time.Duration
+		closes bool // the doubt is not this episode's: it closes
 	}{
-		{"C01", ConsoleSettle},
-		{"C04", ConsoleSettle + 2*time.Minute},
-		{"host_stalled", 24 * time.Hour},
+		{"C01 by its own doubt", crit("C01", gatewayDown), state.Doubt{ID: "C01"}, "C01", false},
+		{"C02 by its own doubt", crit("C02", "Storage unreachable."), state.Doubt{ID: "C02"}, "C02", false},
+		{"C08 by its own doubt", crit("C08", "No active devices enrolled."), state.Doubt{ID: "C08"}, "C08", false},
+		{"C14 by its own doubt", crit("C14", "Daily digest was not delivered."), state.Doubt{ID: "C14"}, "C14", false},
+		{"host_stalled by its own doubt", crit("host_stalled", "The host stalled."), state.Doubt{ID: "host_stalled"}, "host_stalled", false},
+		{"worker mode by its own doubt", crit("worker_mode_mismatch", "Mismatch."), state.Doubt{ID: "worker_mode_mismatch"}, "worker_mode_mismatch", false},
+		{"gateway certificate by its doubt", gw, state.Doubt{ID: "C05", Subject: state.SubjectGateway}, "C05.gateway", false},
+		{"listener certificate by its doubt", ln, state.Doubt{ID: "C05", Subject: state.SubjectAgentListener}, "C05.agent_listener", false},
+		{"gateway certificate, the listener's doubt", gw, state.Doubt{ID: "C05", Subject: state.SubjectAgentListener}, "C05.gateway", true},
+		{"listener certificate, the gateway's doubt", ln, state.Doubt{ID: "C05", Subject: state.SubjectGateway}, "C05.agent_listener", true},
+		{"gateway certificate, a C05 doubt without a subject", gw, state.Doubt{ID: "C05"}, "C05.gateway", true},
+		{"C01, the doubt of C02", crit("C01", gatewayDown), state.Doubt{ID: "C02"}, "C01", true},
+		{"C01, the doubt of its twin's id", crit("C01", gatewayDown), state.Doubt{ID: "C01b"}, "C01", true},
 	} {
-		t.Run(tc.alarm, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			c := newCW(t)
-			c.mailed(crit(tc.alarm, "the condition"))
+			c.mailed(tc.open)
 			calls := c.fake.Calls()
-			c.n.StartedAt = c.clk.Now() // the console restarts: its probes start from zero
+			c.clk.Advance(10 * time.Minute)
 			c.show()
-			for _, past := range []time.Duration{0, time.Minute, tc.settle - time.Second} {
-				c.clk.Advance(past)
-				if res := c.pass(); len(res.Sync.Closed) != 0 || res.Messages != 0 || c.fake.Calls() != calls {
-					t.Fatalf("%v after the start: %+v", past, res)
+			c.doubt(tc.doubt)
+			res := c.pass()
+			if tc.closes {
+				if !closedOf(res, tc.alarm) || res.Recovered != 1 {
+					t.Fatalf("a doubt of another condition held it: %+v", res)
 				}
-				c.clk.Advance(-past)
+				return
 			}
-			c.clk.Advance(tc.settle)
-			if res := c.pass(); len(res.Sync.Closed) != 1 || res.Recovered != 1 {
-				t.Fatalf("at the end of the window: %+v", res)
+			if closedOf(res, tc.alarm) || res.Messages != 0 || c.fake.Calls() != calls {
+				t.Fatalf("the doubt did not hold it: %+v", res)
+			}
+			c.doubt()
+			if res := c.pass(); !closedOf(res, tc.alarm) || res.Recovered != 1 {
+				t.Fatalf("without the doubt it should close: %+v", res)
+			}
+			if m := c.fake.Sent()[calls]; m.Kind != mail.KindRecovery {
+				t.Fatalf("message %q", m.Subject)
 			}
 		})
-	}
-	// An unknown start gives no settle window.
-	c := newCW(t)
-	c.mailed(crit("C01", gatewayDown))
-	c.show()
-	if res := c.pass(); len(res.Sync.Closed) != 1 {
-		t.Fatalf("without a known start: %+v", res)
-	}
-	// C04's own window is not shorter than the probe's grace and its first run's timeout.
-	if settleOf["C04"] < ConsoleSettle+time.Minute {
-		t.Fatalf("C04 settle %v", settleOf["C04"])
 	}
 }
 
 // A restart in the middle of a gateway outage: no recovery, no second alert, and the episode is the
-// same one when the probes count up again.
+// same one when the probes count up again. In the first minutes the new process has not run its probe
+// (the view says C01 is in doubt, whatever the interval); the banner returns; the real end closes it.
 func TestConsoleRestartMidOutage(t *testing.T) {
 	c := newCW(t)
 	c.mailed(crit("C01", gatewayDown))
 	calls := c.fake.Calls()
 	was := c.consoleEpisodes()[0]
 	c.clk.Advance(30 * time.Minute)
-	c.n.StartedAt = c.clk.Now() // a new Notifier in a new process
-	c.show()                    // the probe has failed no time yet: no banner at all
-	for i := 0; i < 2; i++ {
+	c.show() // the probe has failed no time yet: no banner at all, and the check says so
+	c.doubt(state.Doubt{ID: "C01"})
+	for i := 0; i < 20; i++ { // as long as an interval of 20 minutes
 		c.clk.Advance(time.Minute)
 		if res := c.pass(); len(res.Sync.Closed) != 0 || len(res.Sync.Opened) != 0 || c.fake.Calls() != calls {
 			t.Fatalf("minute %d after the restart: %+v", i+1, res)
@@ -475,7 +552,7 @@ func TestConsoleRestartMidOutage(t *testing.T) {
 	if now := c.consoleEpisodes(); len(now) != 1 || now[0].ID != was.ID || !now[0].OpenedAt.Equal(was.OpenedAt) {
 		t.Fatalf("episodes %+v, was %+v", now, was)
 	}
-	c.clk.Advance(ConsoleSettle)
+	c.clk.Advance(time.Minute)
 	c.show()
 	if res := c.pass(); res.Recovered != 1 || c.fake.Calls() != calls+1 {
 		t.Fatalf("the real end: %+v", res)
@@ -615,8 +692,8 @@ func TestConsoleRetryWithTheBannerGoneFromTheView(t *testing.T) {
 	if res := c.pass(); res.Failed != 1 {
 		t.Fatalf("pass %+v", res)
 	}
-	c.n.StartedAt = c.clk.Now() // the view lost the banner, the episode is kept open
-	c.show()
+	c.show() // the view lost the banner, but the condition is in doubt: the episode is kept open
+	c.doubt(state.Doubt{ID: "C01"})
 	c.clk.Advance(time.Minute)
 	if res := c.pass(); len(res.Sync.Closed) != 0 {
 		t.Fatalf("pass %+v", res)

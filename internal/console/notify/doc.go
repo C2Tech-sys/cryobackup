@@ -29,10 +29,14 @@
 // ConsoleMailAfter, as a first group named "Console", and one recovery notice follows. C03 and C06
 // open an episode and are never mailed (the relay that fails, the job that stalled); the heartbeat
 // ping, withheld while C03 stands, is how the outside monitor hears of them. Not knowing is no
-// recovery: an open console episode closes only when keepOpen finds that the view shows neither the
-// condition at any severity, nor its "not checked" twin, nor the condition that hides it, and the
-// console is past ConsoleSettle from its start (probe counts are in memory). A console alarm
-// cannot be acknowledged or snoozed, and a suspended customer does not mute it.
+// recovery: an open console episode closes only when the newest check of its condition passed, which
+// is what keepOpen asks of the view: it shows no banner of the condition at any severity, and
+// FleetView.InDoubt does not list it (the code that raises the banners lists the conditions it cannot
+// rule out: a check that has not run since the console started, that failed fewer times than its
+// banner needs, or that another condition hides). No timer is involved. A doubt is never shown, opens
+// no episode and mails nothing. A critical banner whose id does not fit the alarm type's shape is
+// mailed under a made-safe type (ConsoleAlarmType). A console alarm cannot be acknowledged or snoozed,
+// and a suspended customer does not mute it.
 //
 // A recovery notice follows only an alert that reached someone: an episode closes owing one when a
 // delivery row of its alert batch was sent. When every row of the batch failed for good or was

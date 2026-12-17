@@ -40,9 +40,6 @@ type Notifier struct {
 	// ConsoleURL is the console address (config admin_url, never public_url) for the link in a message; empty means no link.
 	// One that cannot be rendered is left out and logged once per pass with class console_link.
 	ConsoleURL string
-	// StartedAt is when this console process started; zero means unknown. For ConsoleSettle after it an
-	// open console episode is kept open whatever the view shows (ADR 0037 decision 3).
-	StartedAt time.Time
 	// SendBudget bounds the sends of one pass; zero means DefaultSendBudget.
 	SendBudget time.Duration
 	// Log receives a summary line per pass that did something (counts only); nil means logx.Default().
@@ -197,7 +194,7 @@ func (n *Notifier) Pass(ctx context.Context, v state.FleetView) (PassResult, err
 	if err != nil {
 		return res, err
 	}
-	keys = append(keys, consoleKeys(v, open, n.StartedAt)...)
+	keys = append(keys, consoleKeys(v, open)...)
 	if res.Sync, err = n.Store.SyncEpisodes(ctx, all, keys, v.ComputedAt); err != nil {
 		return res, err
 	}

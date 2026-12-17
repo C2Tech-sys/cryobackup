@@ -51,11 +51,15 @@ type Evaluator struct {
 	Extra func(now time.Time) []state.Banner
 	// WorkerMode supplies the banner that says the console and its maintenance worker disagree about
 	// drill mode (BannerWorkerMode, P22-R2b B7; serve wires it, fixtures mode and unit tests leave it
-	// nil). It is not Extra: Extra is the fixtures hook, which a real console must never carry.
-	WorkerMode func(now time.Time) []state.Banner
+	// nil), and the doubt that a mismatch cannot be ruled out (the worker did not answer, or does not say).
+	// It is not Extra: Extra is the fixtures hook, which a real console must never carry.
+	WorkerMode func(now time.Time) ([]state.Banner, []state.Doubt)
 	// HostStall supplies the banner of the host-stall detector (BannerHostStalled, PL-M; HostWatch.Banners). It is
 	// given the display zone the banner time is worded in. serve wires it, outside fixtures mode; nil raises nothing.
 	HostStall func(now time.Time, loc *time.Location) []state.Banner
+	// HostStallDoubts supplies the detector's doubt (HostWatch.Doubts): a stall it was not running to see.
+	// Wired with HostStall; nil leaves nothing in doubt.
+	HostStallDoubts func(now time.Time) []state.Doubt
 	// Probes is the probe source (the health-prober's Facts; FixtureProbes in
 	// fixtures mode). Set, the World is wired (probes.go assembles every check)
 	// and the engine derives C01-C03, C05 (gateway), C06, C07, C10-C12 and C14-C16;
@@ -138,11 +142,14 @@ func (e *Evaluator) fleet(ctx context.Context, scope store.Scope, page bool) (Fl
 	}
 
 	var extra []state.Banner
+	doubts := view.InDoubt
 	// C04, C05, C04b (ADR 0013): from the self-probe of the agent endpoint only.
 	// Devices being offline raise no console banner, however many and however
 	// long: each is its own UNSEEN/STALE row.
 	if e.Endpoint != nil {
-		extra = append(extra, EndpointBanners(e.Endpoint(), now)...)
+		st := e.Endpoint()
+		extra = append(extra, EndpointBanners(st, now)...)
+		doubts = state.MergeDoubts(doubts, EndpointDoubts(st, now))
 	}
 	wired := w.Probes.Wired
 	// Unwired only (pre-M3 callers and tests): C06 when an evaluator job exists and stopped.
@@ -153,12 +160,17 @@ func (e *Evaluator) fleet(ctx context.Context, scope store.Scope, page bool) (Fl
 					Text: fmt.Sprintf("Alerting is stalled: this view and notifications may be stale. Last evaluation %s.", j.LastFinishedAt.UTC().Format("15:04"))})
 			}
 		}
+		if jerr != nil {
+			doubts = state.MergeDoubts(doubts, []state.Doubt{{ID: "C06"}}) // the job rows could not be read
+		}
 	}
 	// Unwired only: C07, the maintenance worker did not answer its last probe.
 	if e.Maintain != nil && !wired {
 		if m := e.Maintain(); m.Known && !m.Reachable {
 			extra = append(extra, state.Banner{ID: "C07", Severity: state.SeverityCritical,
 				Text: "Maintenance worker is not running: retention, restore browsing and usage sampling are off."})
+		} else if !m.Known {
+			doubts = state.MergeDoubts(doubts, []state.Doubt{{ID: "C07"}}) // not probed yet
 		}
 	}
 	// Unwired only: C12, no master key.
@@ -168,13 +180,20 @@ func (e *Evaluator) fleet(ctx context.Context, scope store.Scope, page bool) (Fl
 	}
 	// ADR 0019: "Purge not finished", from the store on every evaluation (purge_adr19.go).
 	if e.PurgeBanner {
-		extra = append(extra, PurgeBanners(e.purgeFacts(ctx, scope, jobs, jerr), now)...)
+		pf := e.purgeFacts(ctx, scope, jobs, jerr)
+		extra = append(extra, PurgeBanners(pf, now)...)
+		doubts = state.MergeDoubts(doubts, PurgeDoubts(pf))
 	}
 	if e.Extra != nil {
 		extra = append(extra, e.Extra(now)...)
 	}
 	if e.WorkerMode != nil {
-		extra = append(extra, e.WorkerMode(now)...)
+		bs, ds := e.WorkerMode(now)
+		extra = append(extra, bs...)
+		doubts = state.MergeDoubts(doubts, ds)
+	}
+	if e.HostStallDoubts != nil {
+		doubts = state.MergeDoubts(doubts, e.HostStallDoubts(now))
 	}
 	if e.HostStall != nil {
 		loc := time.UTC
@@ -186,6 +205,7 @@ func (e *Evaluator) fleet(ctx context.Context, scope store.Scope, page bool) (Fl
 		extra = append(extra, e.HostStall(now, loc)...)
 	}
 	f.View.Banners = SortBanners(dedupe(append(append([]state.Banner(nil), view.Banners...), extra...)))
+	f.View.InDoubt = doubts
 	return f, nil
 }
 

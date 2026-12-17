@@ -46,6 +46,7 @@ import (
 // History is in memory: two bounded rings, one for stalls (hostRingSize) and one for clock steps
 // (hostStepRingSize), so a flapping clock can never push a stall out of the 24 h window. A console
 // restart forgets both, and the banner with it; the detector itself restarts with the console. Persisting it is out of scope.
+// Because of that a stall alarm that is open cannot be taken as over for the first HostStallWindow of a watch (Doubts).
 //
 // Cost: one goroutine and one reused timer; nothing is allocated per wake except when an event is logged.
 // Drill mode runs it (read-only, harmless: a drill copy that is being frozen is worth knowing); fixtures
@@ -122,8 +123,9 @@ type HostWatch struct {
 	Log *logx.Logger
 
 	mu     sync.Mutex
-	stalls hostRing // size hostRingSize
-	steps  hostRing // size hostStepRingSize
+	stalls hostRing  // size hostRingSize
+	steps  hostRing  // size hostStepRingSize
+	began  time.Time // the wall clock at the first wake of Run; zero before Run
 }
 
 // hostRing is a bounded history, oldest overwritten first. The zero value is empty; the slice is
@@ -223,6 +225,9 @@ func (w *HostWatch) Run(ctx context.Context) {
 	iv := w.interval()
 	prev := hostSample{}
 	prev.mono, prev.wall = now()
+	w.mu.Lock()
+	w.began = prev.wall.UTC()
+	w.mu.Unlock()
 	for wait(ctx, iv) {
 		var cur hostSample
 		cur.mono, cur.wall = now()
@@ -343,6 +348,21 @@ func (w *HostWatch) Banners(now time.Time, loc *time.Location) []state.Banner {
 		text += " Repeated stalls: ask the hypervisor or VPS provider."
 	}
 	return []state.Banner{{ID: BannerHostStalled, Severity: sev, Count: len(st), At: last.Start, Text: text}}
+}
+
+// Doubts is Evaluator.HostStallDoubts: the stall banner is in doubt until the watch has run for a whole
+// HostStallWindow (and always before it runs), because a stall that happened before it began, or while
+// the console was not running, is not in its history: a restart forgets every stall, and the banner with
+// it. An open console alarm of host_stalled therefore ends only 24 h after the watch began, or when the
+// view shows no stall after it has run that long (ADR 0037 decision 3).
+func (w *HostWatch) Doubts(now time.Time) []state.Doubt {
+	w.mu.Lock()
+	began := w.began
+	w.mu.Unlock()
+	if began.IsZero() || now.Sub(began) < HostStallWindow {
+		return []state.Doubt{{ID: BannerHostStalled}}
+	}
+	return nil
 }
 
 // Line is the host line for the System health page (the "host" row, PL-N): the same Status the banner

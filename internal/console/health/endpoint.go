@@ -80,6 +80,37 @@ func minutes(d time.Duration) int {
 
 const uncheckedTail = ", so a broken agent listener, certificate or DNS name would go unnoticed."
 
+// endpointRef is the time the self-probe's progress is measured from: its newest completed run, or its start.
+func endpointRef(st probe.Status) time.Time {
+	if st.Known {
+		return st.Last.At
+	}
+	return st.Started
+}
+
+// endpointStale reports whether the self-probe has stopped completing runs (C04b "has not completed").
+func endpointStale(st probe.Status, now time.Time) bool {
+	ref := endpointRef(st)
+	iv := st.Interval
+	return iv > 0 && !ref.IsZero() && now.Sub(ref) > time.Duration(EndpointStaleAfter)*iv+probe.TotalTimeout
+}
+
+// EndpointDoubts are the conditions the self-probe's newest evidence cannot rule out (ADR 0037
+// decision 3): C04 and the agent listener's C05 unless the newest run is known, recent and passed; and
+// C05 also when that run recorded no certificate expiry, unless the address is plain HTTP (there is no
+// certificate to expire, which C04b already says). A probe that cannot run, has not completed a run,
+// has failed fewer times than the banner needs, or has stopped completing, leaves both in doubt.
+func EndpointDoubts(st probe.Status, now time.Time) []state.Doubt {
+	both := []state.Doubt{{ID: BannerEndpointFailing}, {ID: BannerCertExpiring, Subject: state.SubjectAgentListener}}
+	if !st.Runs || !st.Known || !st.Last.OK || endpointStale(st, now) {
+		return both
+	}
+	if st.Last.NotAfter.IsZero() && st.Limit != probe.LimitPlainHTTP {
+		return both[1:]
+	}
+	return nil
+}
+
 // EndpointBanners turns a probe Status into the console banners of ADR 0013:
 // C04 (critical: the probe fails, naming the stage), C05 (the agent listener
 // certificate expires soon) and C04b (warning: the probe cannot run, runs
@@ -97,11 +128,8 @@ func EndpointBanners(st probe.Status, now time.Time) []state.Banner {
 		return append(out, state.Banner{ID: BannerEndpointUnchecked, Severity: state.SeverityAlarm, Text: text})
 	}
 	// One C04b at most: a probe that stopped completing outranks the plain-HTTP note.
-	ref := st.Started
-	if st.Known {
-		ref = st.Last.At
-	}
-	if iv := st.Interval; iv > 0 && !ref.IsZero() && now.Sub(ref) > time.Duration(EndpointStaleAfter)*iv+probe.TotalTimeout {
+	if endpointStale(st, now) {
+		ref := endpointRef(st)
 		out = append(out, state.Banner{ID: BannerEndpointUnchecked, Severity: state.SeverityAlarm, Count: minutes(now.Sub(ref)),
 			Text: fmt.Sprintf("Agent API self-check has not completed for %d min"+uncheckedTail, minutes(now.Sub(ref)))})
 	} else if st.Limit == probe.LimitPlainHTTP {

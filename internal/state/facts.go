@@ -374,6 +374,10 @@ type DatabaseFacts struct {
 	WorkerStoreFailures int
 	// WorkerStoreFailingSince is when that streak began; zero when there is none.
 	WorkerStoreFailingSince Millis
+	// WorkerStoreCheckedAt is when the newest storage probe read the worker's settings row cleanly; zero
+	// means none has since the console started (the streak above lives in memory, so until a clean read
+	// a zero streak says nothing, and C11 stays in doubt).
+	WorkerStoreCheckedAt Millis
 }
 
 // MasterKeyFacts is the console master key (C12).

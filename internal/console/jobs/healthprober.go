@@ -875,6 +875,7 @@ func (h *HealthProber) probeStorage(ctx context.Context) result {
 		h.db.WorkerStoreFailures++
 	case err == nil:
 		h.db.WorkerStoreFailures, h.db.WorkerStoreFailingSince = 0, 0
+		h.db.WorkerStoreCheckedAt = ms(end) // the streak is in memory: only a clean read says it is zero
 	}
 	if !probed {
 		// Not a run: the newest real result stays and ages into "not checked" (C02b); C07 names the worker.

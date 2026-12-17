@@ -96,10 +96,9 @@ func (a *App) addMonitorJobs(cfg config.Config, fleet *health.Evaluator) {
 		f, err := fleet.Alarms(ctx)
 		return f.View, err
 	}
-	started := a.clock().UTC() // this start of the console: the settle window of console alarms (ADR 0037) and the ping's grace share it
-	link := cfg.AdminLink()    // the e-mail link is admin_url, never public_url (the agent API serves no console page); unset: no link
+	link := cfg.AdminLink() // the e-mail link is admin_url, never public_url (the agent API serves no console page); unset: no link
 	n := &notify.Notifier{Store: a.Store, Dispatch: a.Dispatch, Configured: mail.SettingsFromConfig(cfg.SMTP).Configured(),
-		Loc: a.Display.Loc, ConsoleURL: link, StartedAt: started, Log: a.log}
+		Loc: a.Display.Loc, ConsoleURL: link, Log: a.log}
 	a.Notifier = n
 	a.Runner.Add((&jobs.AlarmEvaluator{Store: a.Store, View: view, Notify: jobs.NotifyStep(n)}).Job())
 	// The daily digest (ADR 0020 decision 8): its job, and its re-render for the retry job.
@@ -116,7 +115,7 @@ func (a *App) addMonitorJobs(cfg config.Config, fleet *health.Evaluator) {
 	// The outbound heartbeat ping (ADR 0020 decision 12): registered only with a URL; its facts feed
 	// banner C19 through the prober either way (no URL: not configured, nothing raised).
 	hp := cfg.HealthcheckPing
-	ping := jobs.NewHeartbeatPing(a.Store, hp.URL, hp.Method, time.Duration(hp.IntervalS)*time.Second, started)
+	ping := jobs.NewHeartbeatPing(a.Store, hp.URL, hp.Method, time.Duration(hp.IntervalS)*time.Second, a.clock().UTC())
 	a.Prober.Heartbeat = ping.Facts
 	jobs.RegisterHeartbeatPing(a.Runner, ping)
 }

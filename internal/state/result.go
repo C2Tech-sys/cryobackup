@@ -1,6 +1,9 @@
 package state
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 // AckView is how an acknowledgement or snooze looks at read time. The state
 // it sits on is unchanged; only notifications are muted (B43).
@@ -136,6 +139,13 @@ type Banner struct {
 	At time.Time
 }
 
+// Doubt names a console condition that the newest evidence cannot rule out although the view does not
+// show its banner: its check has not run since the console started, did not complete, or failed fewer
+// times than its banner needs; or another condition hides it (an unreachable gateway hides the
+// gateway's certificate). ID is the banner id of the condition ("C01"), not of its "not checked" twin;
+// Subject is set for C05 only, as on the banner.
+type Doubt struct{ ID, Subject string }
+
 // Banner subjects for the ids that cover more than one thing.
 const (
 	// SubjectGateway is the gateway half of C05 (raised here).
@@ -163,6 +173,34 @@ type FleetView struct {
 	Complete bool
 	// FirstRun is true for a fleet that has never enrolled a device: a neutral onboarding panel, not an alarm (C04).
 	FirstRun bool
+	// InDoubt are the console conditions the newest evidence cannot rule out (Doubt), filled by the code
+	// that raises the banners: Evaluate for the probe facts and the load, internal/console/health for
+	// the agent endpoint, the worker's drill mode, the host-stall watch and the purge. The alarm
+	// evaluator keeps an open console alarm open while its condition is in doubt (ADR 0037 decision 3).
+	// It is never shown: no page, API response or digest carries it, it opens no alarm and it does not
+	// affect AllClear. Sorted, without duplicates.
+	InDoubt []Doubt
+}
+
+// MergeDoubts is the sorted union of the doubts in lists, without duplicates.
+func MergeDoubts(lists ...[]Doubt) []Doubt {
+	seen := map[Doubt]bool{}
+	var out []Doubt
+	for _, l := range lists {
+		for _, d := range l {
+			if !seen[d] {
+				seen[d] = true
+				out = append(out, d)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ID != out[j].ID {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].Subject < out[j].Subject
+	})
+	return out
 }
 
 // AllClear reports whether nothing at all is wrong and the data is complete.

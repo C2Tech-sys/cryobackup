@@ -86,6 +86,16 @@ const (
 type bannerCtx struct {
 	now time.Time
 	loc *time.Location
+	// doubts collects the conditions this evaluation cannot rule out (FleetView.InDoubt). Nil (the
+	// tests of one rule) drops them.
+	doubts *[]Doubt
+}
+
+// doubt records that the newest evidence cannot rule out the condition id (and subject, for C05).
+func (c bannerCtx) doubt(id, subject string) {
+	if c.doubts != nil {
+		*c.doubts = append(*c.doubts, Doubt{ID: id, Subject: subject})
+	}
 }
 
 // clock renders t for banner text in the display zone, with the zone's own abbreviation at that instant
@@ -163,6 +173,11 @@ func judgeProbe(p *ProbeRun, failAfter int, interval time.Duration, now time.Tim
 	return probeOK, "", 0
 }
 
+// passed reports whether the newest run of p passed: judgeProbe found it fresh and without a failure
+// (verdict v), and no failure has been counted since the newest pass. A probe below its failure threshold
+// is not failing, and it has not passed either.
+func passed(v probeVerdict, p *ProbeRun) bool { return v == probeOK && p.ConsecutiveFailures == 0 }
+
 // notChecked is the "not checked" warning of a probe-driven condition.
 func notChecked(id, subject, consequence, why string, n int) Banner {
 	return Banner{ID: id, Severity: SeverityAlarm, Count: n, Text: subject + " not checked: " + why + ", so " + consequence + "."}
@@ -176,12 +191,14 @@ func (c bannerCtx) lastOK(m Millis, never string) (string, time.Time) {
 	return " " + never, time.Time{}
 }
 
-// probeBanners derives every probe-driven §4.6 banner from w.Probes. A nil
-// check raises nothing (doc.go "Probe banners"). The device-derived banners
-// (C01 from mass gateway deferral, C13) are added by Evaluate.
-func probeBanners(w World, now time.Time) []Banner {
+// probeBanners derives every probe-driven §4.6 banner from w.Probes, and the conditions the same
+// facts cannot rule out (every doubt the rules below record). A nil check raises nothing (doc.go
+// "Probe banners"). The device-derived banners (C01 from mass gateway deferral, C13) are added by
+// Evaluate.
+func probeBanners(w World, now time.Time) ([]Banner, []Doubt) {
 	p := &w.Probes
-	c := bannerCtx{now: now, loc: w.DisplayZone}
+	var doubts []Doubt
+	c := bannerCtx{now: now, loc: w.DisplayZone, doubts: &doubts}
 	if c.loc == nil {
 		c.loc = time.UTC
 	}
@@ -194,35 +211,39 @@ func probeBanners(w World, now time.Time) []Banner {
 		out = append(out, Banner{ID: "C00", Severity: SeverityAlarm,
 			Text: "Console self-checks are not wired: gateway, storage, e-mail and job health are not being monitored."})
 	}
-	// Each check: present, its rule; absent while Wired, its not-checked warning.
+	// Each check: present, its rule; absent while Wired, its not-checked warning and the conditions
+	// that warning leaves in doubt (a check the loader does not supply rules nothing out). C16 is a
+	// warning at most, so it has no condition an alarm episode could depend on.
 	type check struct {
 		present bool
 		run     func() []Banner
 		absent  Banner
+		doubts  []Doubt
 	}
 	checks := []check{
 		{p.Gateway != nil, func() []Banner { return gatewayBanners(p.Gateway, iv, c) },
-			unsupplied("C01b", "Gateway", "an unreachable gateway would go unnoticed")},
+			unsupplied("C01b", "Gateway", "an unreachable gateway would go unnoticed"),
+			[]Doubt{{ID: "C01"}, {ID: "C05", Subject: SubjectGateway}}},
 		{p.Storage != nil, func() []Banner { return storageBanners(p.Storage, iv, c) },
-			unsupplied("C02b", "Storage", "storage that cannot be reached from the admin path would go unnoticed")},
+			unsupplied("C02b", "Storage", "storage that cannot be reached from the admin path would go unnoticed"), []Doubt{{ID: "C02"}}},
 		{p.SMTP != nil, func() []Banner { return smtpBanners(p.SMTP, iv, c) },
-			unsupplied("C03b", "Alert e-mail", "alert e-mail that cannot be delivered would go unnoticed")},
+			unsupplied("C03b", "Alert e-mail", "alert e-mail that cannot be delivered would go unnoticed"), []Doubt{{ID: "C03"}}},
 		{p.Evaluator != nil, func() []Banner { return evaluatorBanners(p.Evaluator, p.StartedAt, c) },
-			unsupplied("C06b", "Alerting", "stalled alerting would go unnoticed")},
+			unsupplied("C06b", "Alerting", "stalled alerting would go unnoticed"), []Doubt{{ID: "C06"}}},
 		{p.Maintain != nil, func() []Banner { return maintainBanners(p.Maintain, p.StartedAt, iv, c) },
-			unsupplied("C07b", "Maintenance worker", "a stopped maintenance worker would go unnoticed")},
+			unsupplied("C07b", "Maintenance worker", "a stopped maintenance worker would go unnoticed"), []Doubt{{ID: "C07"}}},
 		{p.Database != nil, func() []Banner { return databaseBanners(p.Database, c) },
-			Banner{ID: "C11", Severity: SeverityAlarm, Count: 1, Text: "Console database needs attention: database health is not measured."}},
+			Banner{ID: "C11", Severity: SeverityAlarm, Count: 1, Text: "Console database needs attention: database health is not measured."}, []Doubt{{ID: "C11"}}},
 		{p.MasterKey != nil, func() []Banner { return masterKeyBanners(p.MasterKey) },
-			unsupplied("C12b", "Master key", "an unavailable master key would go unnoticed")},
+			unsupplied("C12b", "Master key", "an unavailable master key would go unnoticed"), []Doubt{{ID: "C12"}}},
 		{p.Digest != nil, func() []Banner { return digestBanners(p.Digest, c) },
-			unsupplied("C14b", "Daily digest", "a digest that is never sent would go unnoticed")},
+			unsupplied("C14b", "Daily digest", "a digest that is never sent would go unnoticed"), []Doubt{{ID: "C14"}}},
 		{p.Quota != nil, func() []Banner { return quotaBanners(p.Quota, c) },
-			unsupplied("C15b", "Storage quota", "a full quota would go unnoticed")},
+			unsupplied("C15b", "Storage quota", "a full quota would go unnoticed"), []Doubt{{ID: "C15"}}},
 		{p.Release != nil, func() []Banner { return releaseBanners(p.Release, c) },
-			unsupplied("C16b", "Release manifests", "a rejected manifest would go unnoticed")},
+			unsupplied("C16b", "Release manifests", "a rejected manifest would go unnoticed"), nil},
 		{p.LoginFile != nil, func() []Banner { return loginFileBanners(p.LoginFile, iv, c) },
-			unsupplied("C17b", "Gateway login removal", loginFileConsequence)},
+			unsupplied("C17b", "Gateway login removal", loginFileConsequence), []Doubt{{ID: "C17"}}},
 	}
 	for _, k := range checks {
 		switch {
@@ -230,6 +251,7 @@ func probeBanners(w World, now time.Time) []Banner {
 			out = append(out, k.run()...)
 		case p.Wired:
 			out = append(out, k.absent)
+			doubts = append(doubts, k.doubts...)
 		}
 	}
 	// The heartbeat ping is optional: no facts, or no URL, raise nothing (no "not checked" warning).
@@ -238,7 +260,7 @@ func probeBanners(w World, now time.Time) []Banner {
 	if p.View != nil {
 		out = append(out, viewBanners(p.View, w.LoadedAt, c)...)
 	}
-	return out
+	return out, doubts
 }
 
 // unsupplied is the not-checked warning of a check the loader did not supply although it is Wired.
@@ -249,7 +271,11 @@ func unsupplied(id, subject, consequence string) Banner {
 
 // storageBanners is C02 from the storage probe through the maintain RPC.
 func storageBanners(s *ProbeRun, iv time.Duration, c bannerCtx) []Banner {
-	switch v, why, n := judgeProbe(s, StorageFailuresToAlarm, iv, c.now); v {
+	v, why, n := judgeProbe(s, StorageFailuresToAlarm, iv, c.now)
+	if !passed(v, s) {
+		c.doubt("C02", "") // never run, stale, or failing at or below the threshold: not shown does not mean gone
+	}
+	switch v {
 	case probeFailing:
 		tail, at := c.lastOK(s.LastOKAt, "It has never answered a probe.")
 		return []Banner{{ID: "C02", Severity: SeverityCritical, Count: s.ConsecutiveFailures, At: at,
@@ -291,7 +317,14 @@ func releaseBanners(r *ReleaseFacts, c bannerCtx) []Banner {
 // The certificate is judged only while the probe passes: a failing probe is
 // already C01, and an unchecked one is already C01b.
 func gatewayBanners(g *ProbeRun, iv time.Duration, c bannerCtx) []Banner {
-	switch v, why, n := judgeProbe(g, GatewayFailuresToAlarm, iv, c.now); v {
+	v, why, n := judgeProbe(g, GatewayFailuresToAlarm, iv, c.now)
+	if !passed(v, g) {
+		// C01 may stand without its banner (a probe that has not run, is stale or has failed fewer times than
+		// the threshold), and the certificate is not judged at all while the probe does not pass.
+		c.doubt("C01", "")
+		c.doubt("C05", SubjectGateway)
+	}
+	switch v {
 	case probeFailing:
 		tail, at := c.lastOK(g.LastOKAt, "It has never answered a probe.")
 		return []Banner{{ID: "C01", Severity: SeverityCritical, Count: g.ConsecutiveFailures, At: at,
@@ -301,6 +334,7 @@ func gatewayBanners(g *ProbeRun, iv time.Duration, c bannerCtx) []Banner {
 	}
 	na, ok := g.CertNotAfter.Time()
 	if !ok {
+		c.doubt("C05", SubjectGateway) // the passing run recorded no expiry: the certificate was not judged
 		return []Banner{{ID: "C05b", Subject: SubjectGateway, Severity: SeverityAlarm,
 			Text: "Gateway certificate not checked: the gateway probe recorded no certificate expiry, so an expiring gateway certificate would go unnoticed."}}
 	}
@@ -356,6 +390,12 @@ const mailUndeliveredID = "C21"
 // smtpDeliveryBanners is the C03 / C03b half of smtpBanners.
 func smtpDeliveryBanners(s *SMTPFacts, iv time.Duration, c bannerCtx) []Banner {
 	v, why, n := judgeProbe(&s.Probe, SMTPFailuresToAlarm, iv, c.now)
+	// With a relay configured (the probe can run), C03 may stand unshown while the probe has not passed
+	// lately or the send facts could not be read. With none, there is nothing to deliver through and
+	// nothing in doubt: C03b says "not set up" and that does not question the condition (ADR 0037).
+	if s.Probe.Unconfigured == "" && (!passed(v, &s.Probe) || s.NotRead != "") {
+		c.doubt("C03", "")
+	}
 	sent, sentOK := recorded(s.LastSendOKAt, c.now)
 	recent := sentOK && c.now.Sub(sent) <= SMTPPendingWithoutSend
 	failing := s.ConsecutiveSendFailures >= SMTPFailuresToAlarm || s.LastTestFailed || v == probeFailing ||
@@ -417,6 +457,9 @@ func evaluatorBanners(j *JobFacts, startedAt Millis, c bannerCtx) []Banner {
 	}
 	stalled, notYet, garbled, last, hasLast := jobVerdict(j, EvaluatorStalledPeriods*period, startedAt, c.now)
 	const lead = "Alerting is stalled: this view and notifications may be stale."
+	if garbled || notYet {
+		c.doubt("C06", "")
+	}
 	switch {
 	case garbled:
 		return []Banner{notChecked("C06b", "Alerting", "stalled alerting would go unnoticed", "the evaluator's newest finish"+garbledWhy, 0)}
@@ -468,6 +511,9 @@ func maintainBanners(m *MaintainFacts, startedAt Millis, iv time.Duration, c ban
 			unchecked = &Banner{ID: "C07b", Severity: SeverityAlarm,
 				Text: "Maintenance worker not checked: the maintenance scheduler has not finished its first run, so a stopped maintenance worker would go unnoticed."}
 		}
+	}
+	if unchecked != nil {
+		c.doubt("C07", "") // some part of the worker's health was not judged
 	}
 	if down != nil {
 		return []Banner{*down}
@@ -562,6 +608,11 @@ func databaseBanners(d *DatabaseFacts, c bannerCtx) []Banner {
 	}
 	since, sinceOK := recorded(d.WorkerStoreFailingSince, c.now)
 	var at time.Time // the one clock time in the text, so a page can re-render it
+	// The worker's database reads count in memory: with fewer failures than the threshold, or with no
+	// clean read since the console started, the critical cause may stand unshown.
+	if n := d.WorkerStoreFailures; n != 0 && n < WorkerStoreFailuresToCritical || n == 0 && d.WorkerStoreCheckedAt == 0 {
+		c.doubt("C11", "")
+	}
 	switch n := d.WorkerStoreFailures; {
 	case n >= WorkerStoreFailuresToCritical:
 		cause := "the maintenance worker cannot read or write the console database"
@@ -767,19 +818,23 @@ func digestBanners(d *DigestFacts, c bannerCtx) []Banner {
 		return nil
 	}
 	if d.NotRead != "" {
+		c.doubt("C14", "")
 		return []Banner{{ID: "C14b", Severity: SeverityAlarm,
 			Text: "Daily digest not checked: " + d.NotRead + ", so a digest that is never sent would go unnoticed."}}
 	}
 	if d.MailNotSetUp {
+		// No relay: nothing can be delivered and nothing is in doubt (as C03b "not set up").
 		return []Banner{{ID: "C14b", Severity: SeverityAlarm,
 			Text: "Daily digest not sent: e-mail is not set up. Configure the smtp block of config.json, or turn the digest off."}}
 	}
 	if d.NoRecipient {
+		c.doubt("C14", "") // C20 replaces C14: the digest is still not delivered, it is only not judged
 		return []Banner{{ID: digestNoRecipientID, Severity: SeverityAlarm,
 			Text: "The daily digest has no recipient: it is not mailed to anyone."}}
 	}
 	hh, mm, ok := parseLocalTime(d.LocalTime)
 	if !ok {
+		c.doubt("C14", "")
 		return []Banner{{ID: "C14b", Severity: SeverityAlarm,
 			Text: "Daily digest not checked: digest_local_time is not set, so a digest that is never sent would go unnoticed."}}
 	}
@@ -789,6 +844,7 @@ func digestBanners(d *DigestFacts, c bannerCtx) []Banner {
 	dayStart := time.Date(y, mo, day, 0, 0, 0, 0, c.loc)
 	sent, sentOK := recorded(d.LastSentAt, c.now)
 	if d.LastSentAt != 0 && !sentOK {
+		c.doubt("C14", "")
 		return []Banner{{ID: "C14b", Severity: SeverityAlarm,
 			Text: "Daily digest not checked: the newest digest send" + garbledWhy + ", so a digest that is never sent would go unnoticed."}}
 	}
@@ -921,6 +977,7 @@ func quotaBanners(q *QuotaFacts, c bannerCtx) []Banner {
 	}
 	if missing := q.WithQuota - withQuota; missing > 0 && unmeasured == 0 {
 		// Targets with a quota whose usage the loader did not supply: never "within quota".
+		c.doubt("C15", "")
 		return append(out, Banner{ID: "C15b", Severity: SeverityAlarm, Count: missing,
 			Text: "Storage usage not checked: " + strconv.Itoa(missing) + " of " + strconv.Itoa(q.WithQuota) +
 				" targets with a quota have no usage figure, so a full quota would go unnoticed."})
@@ -928,6 +985,7 @@ func quotaBanners(q *QuotaFacts, c bannerCtx) []Banner {
 		unmeasured += missing
 	}
 	if unmeasured > 0 {
+		c.doubt("C15", "")
 		subject := "Storage usage"
 		if unmeasuredName != "" {
 			subject += " of " + unmeasuredName
@@ -954,6 +1012,7 @@ func loginFileBanners(f *LoginFileFacts, iv time.Duration, c bannerCtx) []Banner
 			Text: "The gateway login of a retired device is still in the gateway file: the gateway may still accept it until the sync succeeds."}}
 	}
 	unchecked := func(why string, n int) []Banner {
+		c.doubt("C17", "") // a retired device's login may still be in the file
 		return []Banner{notChecked("C17b", "Gateway login removal", loginFileConsequence, why, n)}
 	}
 	switch {
