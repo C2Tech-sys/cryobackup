@@ -23,15 +23,16 @@ A mail outage is the special case: it cannot be mailed.
    message per evaluator pass, the same delivery rows, retries, and one recovery notice when it ends. Device, customer and console
    alarms of one pass share one message. Warning-level banners stay on the board and in the digest.
 2. **Mail waits two minutes.** The episode opens at once; its alert is due when it has been open for two minutes and the
-   console still shows the condition as critical in that pass: rule 3 can hold an episode open after the condition has ended. One
-   that ends sooner is never mailed and owes no recovery notice (ADR 0020 decision 6 already says so). This keeps the restart of an
-   upgrade, and a single failed probe of the worker, out of the mailbox. With the probes' own thresholds an alert goes out about
+   console still shows the condition as critical in that pass. One that ends sooner is never mailed and owes no recovery notice
+   (ADR 0020 decision 6 already says so). This keeps the restart of an upgrade, and a single failed probe of the worker, out of
+   the mailbox. The two minutes start when the banner appears, after the probe's own threshold: an alert goes out about
    5 minutes after the gateway stops and about 3 minutes after the worker does.
-3. **Not knowing is no recovery.** An open console episode closes only when the console can see that the condition is gone. It
-   stays open while the same condition is shown at any severity, while its "not checked" banner is shown, while the condition
-   that hides it is shown (an unreachable gateway hides the gateway's certificate), and for the first five minutes after the
-   console starts (longer for two conditions that take longer to show again: C04, and the host stall, whose history is in memory),
-   because the probes' failure counts live in memory and start again from zero.
+3. **An alarm ends on evidence, never on the lack of it.** An open console episode closes only when the newest check of its
+   condition passed. The code that raises the banners also reports which conditions it cannot rule out (`FleetView.InDoubt`): a
+   check that has not run since the console started, that did not complete, or whose newest run failed without reaching the
+   threshold of its banner; and a condition that another one hides (an unreachable gateway hides the gateway's certificate). An
+   episode stays open while its condition is shown at any severity or is in doubt. No timer is involved, so the rule holds for
+   every probe interval and for a console that crashed. A doubt is not shown on the board: it opens nothing and mails nothing.
 4. **Two critical banners open an episode and are never mailed:** C03 (alert e-mail cannot be delivered), because the message
    would go through the relay that fails and each failed attempt would feed the same banner; and C06 (alerting is stalled),
    because the job that would mail it is the one that stalled. Both are the outside monitor's to report.
@@ -50,11 +51,16 @@ Schema 9 rebuilds `alarm_episodes` to accept the new subject (`0009_console_epis
   reviews to get right.
 - **Mailing at once, without the two minutes.** Each upgrade stops the worker for some seconds, and the first failed probe is
   already critical. Mail that arrives on every upgrade is mail nobody reads.
+- **Keeping alarms open for a fixed time after a start.** The first version did. The time has to cover the probe interval, the
+  threshold and the probe lease a crashed process leaves behind, and with default settings five minutes did not: a crash during a
+  gateway outage could mail "resolved" with the gateway still down.
 - **A "failure" call to the outside monitor.** It is a feature of one vendor. A missing ping works with all of them.
 
 ## Consequences
 
 - A customer outage that starts with the gateway now produces one early message about the gateway, and later the devices' own.
 - A condition that comes and goes slower than every two minutes mails an alert and a recovery each time.
+- An alert whose send and three retries all fail (about 20 minutes) is not sent again when the relay returns, as for device alarms
+  (ADR 0020 decision 9). C03 then stands, so the ping stays withheld and the outside monitor calls.
 - While the outside monitor is alarming about mail, it cannot also report that the console died. The operator is already called.
 - Going back to a console with schema 8 needs the database copy `cryo-upgrade.sh` made.
