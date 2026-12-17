@@ -48,7 +48,8 @@ configuration key.
   `host_stalled` is in doubt for 24 hours after a start, because a restart forgets every stall, so an open stall
   alarm ends 24 hours after the start at the earliest. A condition whose check cannot run (no `gateway_url`, no `public_url`) stays in
   doubt, and its alarm stays open, until it can. With no smtp block C03 is never raised, whatever failed before, so removing
-  the block ends an open C03 and the heartbeat ping is sent again.
+  the block ends an open C03 and the heartbeat ping is sent again. Failures from before count again when a block is put back,
+  until a message is accepted: send a test mail to a recipient after changing the relay.
 - **One exception: a gateway alarm raised by the devices alone.** When half of a fleet of five or more reports that it cannot reach the
   gateway while the console's own check passes, C01 ends when too few of them still report it, also when they went silent.
   Silent devices raise their own alarms.
@@ -61,9 +62,11 @@ configuration key.
   the relay that fails, and stalled alerting (C06) is the job that would mail it. They are the outside monitor's: the
   heartbeat ping (`healthcheck_ping.url`) is now **withheld while C03 has stood for 2 minutes** (job class
   `mail_failing` on the System page), as it already is while the evaluator is unhealthy, so the monitor reports the
-  missing ping. When sends have failed, C03 ends with the next message the relay accepts, and from this version a test mail
-  counts: send one from the e-mail settings page rather than wait for the next digest. An accepted connection check alone does
-  not end it. A test mail the relay refuses (a mistyped address, for example) raises C03 until a later message is accepted. With no ping URL, or a monitor that mails through the same relay, a mail outage is visible on
+  missing ping. When sends have failed, C03 ends with the next message the relay accepts for a configured recipient, and from
+  this version a test mail to a recipient's address counts: send one from the e-mail settings page rather than wait for the next
+  digest. A test to any other address, or a passing connection check, does not end it. An alert that still waits for a retry
+  can hold C03 for some minutes more. A test mail the relay refuses (a mistyped address, for example) raises C03 until a later
+  message is accepted. With no ping URL, or a monitor that mails through the same relay, a mail outage is visible on
   the board only.
 - **A long mail outage looks like a dead console to the outside monitor.** While it reports the missing ping it
   cannot also report that the console died; the operator is already called.

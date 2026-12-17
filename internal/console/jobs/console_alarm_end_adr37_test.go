@@ -421,8 +421,8 @@ func (v *alarmRig) loseAnAlert(ping func() error) {
 	v.status.Store(http.StatusNotFound) // the gateway answers again
 }
 
-// ADR 0037 decision 5: C03, and with it the withheld ping, ends with the next message the relay accepts, a
-// test mail included. The failure streak counts sends, so a passing probe of the relay does not end it.
+// ADR 0037 decision 5: C03, and with it the withheld ping, ends with the next message the relay accepts for a
+// recipient, a test mail included. A test to any other address does not end it: it does not show that alerts arrive. The failure streak counts sends, so a passing probe of the relay does not end it.
 func TestAlarmAnAcceptedTestMailEndsTheMailAlarm(t *testing.T) {
 	v, ping := mailRig(t)
 	v.loseAnAlert(ping)
@@ -430,6 +430,13 @@ func TestAlarmAnAcceptedTestMailEndsTheMailAlarm(t *testing.T) {
 	v.loop(10*time.Minute, v.retry)
 	if err := ping(); classOfErr(err) != ClassMailFailing {
 		t.Fatalf("no message was accepted yet: ping ended %v, want it withheld", err)
+	}
+	if !v.testMail("someone@example.test") {
+		t.Fatal("the test mail was refused")
+	}
+	v.loop(2*time.Minute, v.retry)
+	if err := ping(); classOfErr(err) != ClassMailFailing {
+		t.Fatalf("a test mail to an address that is no recipient: ping ended %v, want it withheld", err)
 	}
 	if !v.testMail("ops@example.test") {
 		t.Fatal("the test mail was refused")

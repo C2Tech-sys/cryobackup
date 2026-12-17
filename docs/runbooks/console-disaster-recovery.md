@@ -322,8 +322,10 @@ alarms of that pass. One recovery notice follows when it ends. Warnings stay on 
   heartbeat ping is withheld, so the outside monitor reports the missing ping (System page: `healthcheck-ping`,
   class `mail_failing`). Without `healthcheck_ping.url`, or with a monitor that mails through the same relay, a
   mail outage is visible on the board only. When sends have failed, C03 ends with the next message the relay
-  accepts, not with a passing connection check: send a test mail from the e-mail settings page
-  (`/settings/email`) rather than wait for the next digest. A test mail the relay refuses raises C03 itself,
+  accepts for a configured recipient, not with a passing connection check: from the e-mail settings page
+  (`/settings/email`) send a test mail **to an address that receives the alerts** rather than wait for the next
+  digest. A test to any other address does not end it. Do the same after changing the relay or putting a removed
+  smtp block back: failures from before still count until then. A test mail the relay refuses raises C03 itself,
   until a later message is accepted.
 - **After an upgrade or a restore of a production console**, conditions that already stand are mailed 2 minutes
   after the first pass: expect one message about them. A drill copy sends no mail.

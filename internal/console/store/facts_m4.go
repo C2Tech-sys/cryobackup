@@ -27,10 +27,11 @@ type TestResult struct {
 //
 // Test sends are not counted among the real ones: a test to a mistyped address says nothing about
 // whether alerts are delivered. They are reported on their own in LastTest. One thing a test does
-// say: a test the relay accepts ends the failure streak, because the relay takes messages again.
+// say: a test the relay accepts for a configured recipient ends the failure streak, because mail reaches a
+// recipient again.
 type SendFacts struct {
 	// ConsecutiveFailures is the number of failed send attempts (test sends excluded) since the last
-	// delivered message (a test included), whichever messages the attempts belonged to. The log keeps one row per
+	// message delivered to a recipient (a test to one included), whichever messages the attempts belonged to. The log keeps one row per
 	// message and cannot say how failures and deliveries of different messages interleaved, so the
 	// count is kept where it happens: MarkDeliveryFailed adds one, MarkDeliverySent resets it
 	// (SettingSMTPConsecutiveFailures).
@@ -170,8 +171,10 @@ func (s *Store) MailFacts(ctx context.Context, scope Scope, smtpProbe state.Prob
 		smtp.LastSendOKAt = millisOrZero(sf.LastSentAt)
 		smtp.PendingAlerts = sf.PendingAlerts
 		smtp.OldestPendingAt = millisOrZero(sf.OldestPendingAt)
-		// The newest message decides: a failed test counts until the relay accepts a later message of any kind.
-		smtp.LastTestFailed = sf.LastTest != nil && !sf.LastTest.OK && !sf.LastSentAt.After(sf.LastTest.At)
+		// The newest message decides: a failed test counts until a later test passes or a later message is delivered. A
+		// delivery time in the future (the clock was ahead and has been corrected) is not evidence of "later".
+		later := sf.LastTest != nil && sf.LastSentAt.After(sf.LastTest.At) && !sf.LastSentAt.After(s.Now().Add(state.FutureSkewAllowed))
+		smtp.LastTestFailed = sf.LastTest != nil && !sf.LastTest.OK && !later
 		digest.LastSentAt = millisOrZero(sf.LastDigestSentAt)
 		smtp.Undelivered24h = sf.Undelivered24h
 	}

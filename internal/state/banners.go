@@ -362,7 +362,7 @@ func gatewayBanners(g *ProbeRun, iv time.Duration, c bannerCtx) []Banner {
 }
 
 // smtpBanners is C03: three failed sends or probes in a row, a failed test (each until the
-// relay accepts a later message, a test included), or
+// relay accepts a later message: store.MailFacts), or
 // alerts pending (the oldest for at least SMTPPendingMinAge) with nothing delivered for a day. Recent successful delivery
 // is evidence too, so an unchecked probe is only a warning when nothing has
 // been delivered within the day. With no relay configured C03 is never raised: C03b says so. Beside it, C18 warns that a configured relay

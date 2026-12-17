@@ -185,6 +185,20 @@ func TestM4MailFactsFeedBannersC03AndC14(t *testing.T) {
 	if smtp, _, _ = w3.s.MailFacts(w3.ctx, all, probe); smtp.LastTestFailed {
 		t.Fatal("LastTestFailed still set after an alert was delivered")
 	}
+
+	// A tie does not show which came last, and neither does a delivery whose time is in the future (a clock that
+	// was ahead and has been corrected): the failed test stands.
+	for name, ahead := range map[string]time.Duration{"same millisecond": 0, "two hours ahead": 2 * time.Hour} {
+		w4 := seed(t)
+		a, b := enqueueM4(t, w4, DeliveryAlert, "alert:1"), enqueueM4(t, w4, DeliveryTest, "test:1")
+		w4.clk.Advance(ahead)
+		must[Delivery](t)(w4.s.MarkDeliverySent(w4.ctx, all, a.ID))
+		w4.clk.Advance(-ahead)
+		must[Delivery](t)(w4.s.MarkDeliveryFailed(w4.ctx, all, b.ID, "connect", nil))
+		if smtp, _, _ = w4.s.MailFacts(w4.ctx, all, probe); !smtp.LastTestFailed {
+			t.Fatalf("%s: a delivery that is not later cleared LastTestFailed", name)
+		}
+	}
 }
 
 // When the delivery log or the settings cannot be read, the facts say so and the banners are the
@@ -467,9 +481,9 @@ func TestM4ConsecutiveFailuresSurviveInterleavedDeliveries(t *testing.T) {
 	}
 }
 
-// A failed test does not add to the count (a mistyped address says nothing about alert delivery), and one the
-// relay accepts ends the streak: it takes messages again (ADR 0037 decision 5). Marking a delivered row sent
-// again changes nothing.
+// A failed test does not add to the count (a mistyped address says nothing about alert delivery). One the relay
+// accepts ends the streak when it went to a configured recipient, and leaves it when it went to any other address: that
+// says nothing about the recipients (ADR 0037 decision 5). Marking a delivered row sent again changes nothing.
 func TestM4TestSendsAndTheFailureCount(t *testing.T) {
 	w := seed(t)
 	all := ScopeAll()
@@ -480,8 +494,24 @@ func TestM4TestSendsAndTheFailureCount(t *testing.T) {
 		t.Fatalf("a failed test moved the count to %d, want 2", n)
 	}
 	sendM4(t, w, DeliveryTest, "test:2", 0, true)
+	if n := count(); n != 2 {
+		t.Fatalf("a test delivered to an address that is no recipient moved the count to %d, want 2", n)
+	}
+	adm := must[Admin](t)(w.s.CreateAdmin(w.ctx, Admin{Username: "mail-root", Email: "mail-root@example.test", Role: "owner", PasswordHash: "$argon2id$test"}))
+	rc := must[Recipient](t)(w.s.CreateRecipient(w.ctx, all, RecipientInput{Name: "Ops", Address: "ops@example.test", Alerts: true},
+		AuditActor{AdminID: adm.ID, Username: "mail-root", Method: "api"}))
+	toRecipient := func(key string) Delivery {
+		d, _, err := w.s.EnqueueDelivery(w.ctx, all, DeliveryInput{Kind: DeliveryTest, RuleID: rc.ID, DedupeKey: key, SubjectType: "console"})
+		ok(t, err)
+		return d
+	}
+	must[Delivery](t)(w.s.MarkDeliveryFailed(w.ctx, all, toRecipient("test:3").ID, "connect", nil))
+	if n := count(); n != 2 {
+		t.Fatalf("a failed test to a recipient moved the count to %d, want 2", n)
+	}
+	must[Delivery](t)(w.s.MarkDeliverySent(w.ctx, all, toRecipient("test:4").ID))
 	if n := count(); n != 0 {
-		t.Fatalf("after a delivered test the count is %d, want 0", n)
+		t.Fatalf("after a test delivered to a recipient the count is %d, want 0", n)
 	}
 	d := sendM4(t, w, DeliveryAlert, "alert:2", 0, true)
 	sendM4(t, w, DeliveryAlert, "alert:3", 1, false)

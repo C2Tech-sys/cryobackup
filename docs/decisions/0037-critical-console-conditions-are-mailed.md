@@ -38,9 +38,10 @@ A mail outage is the special case: it cannot be mailed.
    because the job that would mail it is the one that stalled. Both are the outside monitor's to report.
 5. **The heartbeat ping is withheld while C03 has stood for two minutes** (class `mail_failing`), as it already is while the
    evaluator is not healthy. The outside monitor then reports the missing ping. For C03 the newest message
-   decides. Once sends have failed, a passing connection check is not enough: C03 ends with the next message the relay accepts, of
-   any kind, so after a long mail outage a test mail ends it sooner than the next digest. A test mail the relay refuses raises C03
-   until a later message is accepted. Without a configured relay C03 is not raised, whatever failed before. Without a configured ping URL, or with a
+   decides. Once sends have failed, a passing connection check is not enough: C03 ends with the next message the relay accepts for a
+   configured recipient. A test mail to a recipient's address counts, so after a long mail outage it ends C03 sooner than the next
+   digest. A test to any other address does not: it would hide a recipient whose mail is still refused. A test mail the relay
+   refuses raises C03 until a later message is accepted. Without a configured relay C03 is not raised, whatever failed before. Without a configured ping URL, or with a
    monitor that sends its own alerts through the same relay, a mail outage is visible on the board only.
 6. **A console alarm cannot be acknowledged or snoozed** in this version. It is mailed once while it lasts.
 7. **A critical banner this code does not know is mailed** under its own text. Silence is the wrong default.

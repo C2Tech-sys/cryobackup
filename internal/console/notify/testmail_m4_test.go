@@ -163,3 +163,29 @@ func TestTestMailHangingSenderDoesNotHoldTheCaller(t *testing.T) {
 		t.Fatalf("a sender that ignores its context: %+v %v after %v", res, err, time.Since(start))
 	}
 }
+
+// A test to the address of a configured recipient is recorded for that recipient, whatever its letter case, so
+// the store can tell that mail reaches a recipient (ADR 0037 decision 5). Any other address is recorded for none.
+func TestTestMailIsRecordedForTheRecipientItWentTo(t *testing.T) {
+	ctx := context.Background()
+	tm, st, clk := testMailer(t, mail.NewFakeSender())
+	adm, err := st.CreateAdmin(ctx, store.Admin{Username: "root", Email: "root@example.test", Role: "owner", PasswordHash: "$argon2id$test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := st.CreateRecipient(ctx, store.ScopeAll(), store.RecipientInput{Name: "Digest only", Address: "Ops@example.com", Digest: true},
+		store.AuditActor{AdminID: adm.ID, Username: "root", Method: "api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ to, want string }{{"ops@example.com", rc.ID}, {"Ops@Example.com", rc.ID}, {"other@example.com", ""}} {
+		clk.Advance(time.Minute)
+		res, err := tm.Send(ctx, c.to, nil)
+		if err != nil || !res.Sent {
+			t.Fatalf("%s: %+v %v", c.to, res, err)
+		}
+		if res.Delivery.RuleID != c.want {
+			t.Errorf("a test to %s is recorded for recipient %q, want %q", c.to, res.Delivery.RuleID, c.want)
+		}
+	}
+}
