@@ -22,4 +22,6 @@ nothing at all after a power cut. A restore in the same situation writes 1021.
 ## Consequences
 
 - RMM rules that match 1010 to 1012 are unaffected. A rule for 1013 is optional.
+- The event follows the journal. When the journal could not take the end of a backup that was cancelled or failed (a disk error),
+  the next start finds the run open, records it as abandoned and writes 1013 for it, after the 1011 of a failed one.
 - The message table, the id list and the documentation table change together (`deploy/windows/README.md`).

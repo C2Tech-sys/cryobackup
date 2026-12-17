@@ -25,9 +25,9 @@ with it. No setting.
   backup that was cancelled writes none. An RMM rule that matches 1010 to 1012 is unaffected; add 1013 to a rule that
   should see interrupted backups. Nothing is lost: the schedule and catch-up try the run again.
 - **`--repair-acl` waits for a held file.** Moving an untrusted state directory aside used to stop at the first "Access is
-  denied", which a virus scanner or indexer that held a file in the tree for a moment caused. The move now retries that error
-  and "sharing violation" for about 5 seconds, scanning the tree for reparse points again before each retry; any other error, and
-  a file that stays held, fail as before, after those 5 seconds.
+  denied", which a virus scanner or indexer that holds a file in the tree for a moment can cause. It now retries that error
+  and "sharing violation" for about 5 seconds, scanning the tree for reparse points again before each try. A file that stays
+  held fails as before, after those 5 seconds; any other error fails at once.
 - **The service stops sooner after a restore was cut short.** The unlock that follows a stopped restore no longer reads the
   repository's locks while the service is stopping (on a slow gateway that could hold the stop for up to two minutes). The
   start that follows unlocks again and checks them.
