@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -167,6 +168,9 @@ type TestResultView struct {
 	Class      string
 	Hint       string
 	Temporary  bool
+	// NoRecipient: the message was accepted for an address that is none of the configured recipients, so it does not
+	// show that their mail arrives, and it does not end a C03 of refused alerts.
+	NoRecipient bool
 }
 
 // DigestView is the digest block: on or off, its time, preview and send-now.
@@ -991,12 +995,14 @@ func (s *Service) emailTest(w http.ResponseWriter, r *http.Request) {
 				res.Hint = one.Hint
 			}
 		}
-		s.renderEmail(w, r, http.StatusOK, set(func(t *TestMailView) {
-			t.Result = res
+		s.renderEmail(w, r, http.StatusOK, func(d *EmailPage) {
+			t := &d.Test
+			t.To, t.Result = to, res
+			res.NoRecipient = res.Sent && d.Rcpt.Err == nil && !slices.ContainsFunc(d.Rcpt.Rows, func(rc RecipientRow) bool { return strings.EqualFold(rc.Address, res.To) })
 			if tr.Recorded != nil && !*tr.Recorded {
 				t.Note = &Note{"warn", "The attempt is not in the delivery log.", "The console could not record it; check the console log and the database."}
 			}
-		}))
+		})
 	case http.StatusBadRequest:
 		msg := "Use one plain e-mail address such as name@example.com, without a display name."
 		for _, fe := range fieldErrors(resp) {

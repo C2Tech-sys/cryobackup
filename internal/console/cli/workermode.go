@@ -19,8 +19,10 @@ import (
 // refuses everything. The worker reports its mode in its ping (adminpath.PingResult.Drill); this
 // compares it with the console's and, when they differ, raises a critical banner on every page and
 // logs an error. Unreachable or unanswered is not a mismatch (banner C07 and the System page's
-// worker row say that). A worker too old to report the field is "unknown": a drill console treats it
-// as a mismatch (it cannot be shown to be in drill mode), a production console shows a warning.
+// worker row say that), but it is not a match either: the mismatch is then in doubt (FleetView.InDoubt),
+// so an open alarm about it does not end on a ping that failed. A worker too old to report the field is
+// "unknown": a drill console treats it as a mismatch (it cannot be shown to be in drill mode), a
+// production console shows a warning and keeps the mismatch in doubt.
 
 // Fixed sentences: no host, path or configuration value.
 const (
@@ -48,25 +50,33 @@ type workerMode struct {
 	mu     sync.Mutex
 	at     time.Time
 	banner state.Banner // the newest answer; the zero value is "no banner"
+	doubt  bool         // the newest answer cannot rule a mismatch out: it did not come, or does not say
 	logged string       // the text last logged, so a standing mismatch logs once
 }
 
-// Banners is health.Evaluator.WorkerMode: the mismatch (critical) or unknown-mode (warning) banner, or nothing.
-func (m *workerMode) Banners(now time.Time) []state.Banner {
-	b := m.check()
-	if b.ID == "" {
-		return nil
+// Banners is health.Evaluator.WorkerMode: the mismatch (critical) or unknown-mode (warning) banner, or
+// nothing, and the doubt of a mismatch when the newest ping failed or the worker does not say its mode.
+func (m *workerMode) Banners(now time.Time) ([]state.Banner, []state.Doubt) {
+	b, doubt := m.check()
+	var bs []state.Banner
+	if b.ID != "" {
+		bs = []state.Banner{b}
 	}
-	return []state.Banner{b}
+	var ds []state.Doubt
+	if doubt {
+		ds = []state.Doubt{{ID: health.BannerWorkerMode}}
+	}
+	return bs, ds
 }
 
-// check pings the worker unless a recent answer holds, and returns the banner it justifies.
-func (m *workerMode) check() state.Banner {
+// check pings the worker unless a recent answer holds, and returns the banner it justifies and whether
+// the answer leaves a mismatch in doubt. Both are cached together.
+func (m *workerMode) check() (state.Banner, bool) {
 	m.mu.Lock()
 	if now := m.clock(); !m.at.IsZero() && now.Sub(m.at) < workerModeTTL && !now.Before(m.at) {
-		b := m.banner
+		b, d := m.banner, m.doubt
 		m.mu.Unlock()
-		return b
+		return b, d
 	}
 	m.mu.Unlock()
 
@@ -74,8 +84,9 @@ func (m *workerMode) check() state.Banner {
 	pr, err := m.ping(ctx)
 	cancel()
 	var b state.Banner
+	doubt := err != nil || pr.Drill == nil
 	switch {
-	case err != nil: // not a mismatch: C07 and the worker row say the worker is down
+	case err != nil: // not a mismatch: C07 and the worker row say the worker is down; but not a match either
 	case pr.Drill == nil && m.drill: // cannot be shown to be in drill mode
 		b = state.Banner{ID: health.BannerWorkerMode, Severity: state.SeverityCritical, Count: 1, Text: workerModeDrillConsole}
 	case pr.Drill == nil:
@@ -88,7 +99,7 @@ func (m *workerMode) check() state.Banner {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.at, m.banner = m.clock(), b
+	m.at, m.banner, m.doubt = m.clock(), b, doubt
 	if b.Text != "" && b.Text != m.logged && m.log != nil {
 		if b.Severity >= state.SeverityCritical {
 			m.log.Error("the console and its maintenance worker disagree about drill mode", logx.Class("worker_drill_mismatch"))
@@ -97,5 +108,5 @@ func (m *workerMode) check() state.Banner {
 		}
 	}
 	m.logged = b.Text
-	return b
+	return b, doubt
 }

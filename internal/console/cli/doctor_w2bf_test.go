@@ -72,7 +72,7 @@ func TestDoctorDoesNotMigrateAnOlderDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prev := len(ms) - 2 // v0.3.0: migrations 0001 to 0006
+	prev := 6 // v0.3.0: migrations 0001 to 0006
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		_ = os.Remove(cfg.DBPath + suffix)
 	}
@@ -96,7 +96,7 @@ func TestDoctorDoesNotMigrateAnOlderDatabase(t *testing.T) {
 		t.Fatalf("schema version after doctor = %d (%v), want %d", v, err, prev)
 	}
 	_ = db.Close()
-	for _, want := range []string{"schema version 6", "migrates it to schema version 8", ms[prev].Name, ms[prev+1].Name,
+	for _, want := range []string{"schema version 6", "migrates it to schema version 9", ms[prev].Name, ms[prev+1].Name, ms[prev+2].Name,
 		"NOT CHECKED default policy", "NOT CHECKED storage target"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor lacks %q:\n%s", want, out)

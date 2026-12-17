@@ -557,22 +557,3 @@ func queryValues(v url.Values, keys ...string) url.Values {
 	}
 	return out
 }
-
-// bannerLabelsM3 names the conditions the shared strip had no label for: C00
-// (self-checks not wired) and the "b" not-checked warnings. Without a label the
-// strip prints "CONDITION C01b", which says nothing to an operator at 3 a.m.
-// They are added to bannerLabels only where it has no entry yet.
-var bannerLabelsM3 = map[string]string{
-	"C00": "SELF-CHECKS NOT WIRED", "C01b": "GATEWAY NOT CHECKED", "C02b": "STORAGE NOT CHECKED", "C03b": "EMAIL NOT CHECKED",
-	"C05b": "CERTIFICATE NOT CHECKED", "C06b": "ALERTING NOT CHECKED", "C07b": "MAINTENANCE WORKER NOT CHECKED", "C12b": "MASTER KEY NOT CHECKED",
-	"C14b": "DIGEST NOT CHECKED", "C15b": "STORAGE QUOTA NOT CHECKED", "C16b": "RELEASE MANIFEST NOT CHECKED",
-	"C17b": "GATEWAY LOGIN NOT CHECKED",
-}
-
-func init() {
-	for id, label := range bannerLabelsM3 {
-		if _, ok := bannerLabels[id]; !ok {
-			bannerLabels[id] = label
-		}
-	}
-}

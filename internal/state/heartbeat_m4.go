@@ -24,9 +24,10 @@ type HeartbeatFacts struct {
 	// LastFailureClass is the class word of the newest failed ping: timeout, dns, refused, tls,
 	// status_4xx, status_5xx, redirect, bad_config or other. Never a URL and never reply text.
 	LastFailureClass string
-	// Withheld is true when the newest pass sent nothing because the alarm-evaluator is not healthy.
-	// The missing ping is the alarm there, raised by the outside monitor, and the evaluator
-	// banners (C06) already say why, so this one stays quiet.
+	// Withheld is true when the newest pass sent nothing because the alarm-evaluator is not healthy
+	// or alert e-mail has not been deliverable for two minutes (C03, ADR 0037). The missing ping is
+	// the alarm there, raised by the outside monitor, and the evaluator and e-mail banners (C06, C03)
+	// already say why, so this one stays quiet.
 	Withheld bool
 }
 

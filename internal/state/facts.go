@@ -281,11 +281,13 @@ type JobFacts struct {
 type SMTPFacts struct {
 	// Probe is the connect + EHLO probe (no mail is sent).
 	Probe ProbeRun
-	// ConsecutiveSendFailures is the number of newest sends that failed in a row.
+	// ConsecutiveSendFailures is the number of newest sends that failed in a row. Failed test sends do not
+	// count; a message accepted for a recipient, a test to one included, ends the row.
 	ConsecutiveSendFailures int
 	// LastSendOKAt is when an alert e-mail was last delivered; zero means never.
 	LastSendOKAt Millis
-	// LastTestFailed is true when the newest test send (settings page) failed.
+	// LastTestFailed is true while a failed test send (settings page) stands: no message has been accepted since
+	// that shows the opposite (store.SendFacts.TestFailed).
 	LastTestFailed bool
 	// PendingAlerts counts notifications waiting to be delivered by e-mail.
 	PendingAlerts int
@@ -374,6 +376,10 @@ type DatabaseFacts struct {
 	WorkerStoreFailures int
 	// WorkerStoreFailingSince is when that streak began; zero when there is none.
 	WorkerStoreFailingSince Millis
+	// WorkerStoreCheckedAt is when the newest storage probe read the worker's settings row cleanly; zero
+	// means none has since the console started (the streak above lives in memory, so until a clean read
+	// a zero streak says nothing, and C11 stays in doubt).
+	WorkerStoreCheckedAt Millis
 }
 
 // MasterKeyFacts is the console master key (C12).

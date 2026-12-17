@@ -219,12 +219,18 @@ func TestP20W3B_TestMailOutcomesInline(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("test: %d", res.StatusCode)
 	}
-	mustContain(t, "sent", body, `class="testres ok"`, ">SENT<", "desk@example.test", "The relay accepted the message.")
+	const stranger = "This address is not one of the recipients"
+	mustContain(t, "sent", body, `class="testres ok"`, ">SENT<", "desk@example.test", "The relay accepted the message.", stranger)
 	if sent := e.mail.Sent(); len(sent) != 1 || sent[0].Kind != mail.KindTest || sent[0].To[0] != "desk@example.test" {
 		t.Fatalf("the FakeSender holds %+v", sent)
 	}
 	if len(e.auditRows("smtp.test", "")) != 1 {
 		t.Error("the test wrote no smtp.test audit row")
+	}
+	// a test to a recipient's address, in any letter case, proves what the note would question
+	e.advance(time.Minute)
+	if res, body = e.post("/ui/settings/email/test", url.Values{"to": {"OnCall@example.test"}}, false); !strings.Contains(body, ">SENT<") || strings.Contains(body, stranger) {
+		t.Fatalf("a test to a recipient: %d, the note about another address shows: %v", res.StatusCode, strings.Contains(body, stranger))
 	}
 	// a second test inside ten seconds: the console's limit, said plainly
 	res, body = e.post("/ui/settings/email/test", url.Values{"to": {"desk@example.test"}}, false)
@@ -245,6 +251,26 @@ func TestP20W3B_TestMailOutcomesInline(t *testing.T) {
 	res, body = e.post("/ui/settings/email/test", url.Values{"to": {"a@b"}}, false)
 	if res.StatusCode != http.StatusBadRequest || !strings.Contains(body, `id="test-to-err"`) || len(e.mail.Sent()) != n {
 		t.Fatalf("bad address: %d", res.StatusCode)
+	}
+}
+
+// With the recipients unreadable the page cannot say that an address is none of them, and does not.
+func TestTestMailResultSaysNothingAboutRecipientsItCannotRead(t *testing.T) {
+	t.Parallel()
+	e := newM4Env(t)
+	e.login()
+	e.mail.FailWhen(func(mail.Message) *mail.SendError { // the list breaks once the relay has the message
+		if err := e.st.Write(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`ALTER TABLE notification_rules RENAME COLUMN name TO name_gone`)
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+		return nil
+	})
+	res, body := e.post("/ui/settings/email/test", url.Values{"to": {"desk@example.test"}}, false)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, ">SENT<") || strings.Contains(body, "This address is not one of the recipients") {
+		t.Fatalf("%d, sent %v, note %v", res.StatusCode, strings.Contains(body, ">SENT<"), strings.Contains(body, "This address is not one of the recipients"))
 	}
 }
 

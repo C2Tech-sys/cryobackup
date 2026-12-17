@@ -34,15 +34,16 @@ func TestWorkerModeBanner(t *testing.T) {
 		err     error
 		want    string // "" none
 		wantSev state.Severity
+		doubt   bool // a mismatch cannot be ruled out: the ping failed, or the worker does not say
 	}{
-		{"production console, production worker", false, &no, nil, "", 0},
-		{"drill console, drill worker", true, &yes, nil, "", 0},
-		{"drill console, production worker", true, &no, nil, workerModeDrillConsole, state.SeverityCritical},
-		{"production console, drill worker", false, &yes, nil, workerModeProdConsole, state.SeverityCritical},
-		{"worker unreachable, production console", false, &no, errors.New("down"), "", 0},
-		{"worker unreachable, drill console", true, &no, errors.New("down"), "", 0},
-		{"production console, worker mode unknown (L2)", false, nil, nil, workerModeUnknown, state.SeverityAlarm},
-		{"drill console, worker mode unknown (L2)", true, nil, nil, workerModeDrillConsole, state.SeverityCritical},
+		{"production console, production worker", false, &no, nil, "", 0, false},
+		{"drill console, drill worker", true, &yes, nil, "", 0, false},
+		{"drill console, production worker", true, &no, nil, workerModeDrillConsole, state.SeverityCritical, false},
+		{"production console, drill worker", false, &yes, nil, workerModeProdConsole, state.SeverityCritical, false},
+		{"worker unreachable, production console", false, &no, errors.New("down"), "", 0, true},
+		{"worker unreachable, drill console", true, &no, errors.New("down"), "", 0, true},
+		{"production console, worker mode unknown (L2)", false, nil, nil, workerModeUnknown, state.SeverityAlarm, true},
+		{"drill console, worker mode unknown (L2)", true, nil, nil, workerModeDrillConsole, state.SeverityCritical, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
@@ -55,7 +56,10 @@ func TestWorkerModeBanner(t *testing.T) {
 				},
 				drill: c.console, clock: func() time.Time { return now }, log: logx.New(&logs, logx.LevelDebug),
 			}
-			b := m.Banners(now)
+			b, d := m.Banners(now)
+			if got := len(d) == 1 && d[0] == (state.Doubt{ID: health.BannerWorkerMode}); got != c.doubt || len(d) > 1 {
+				t.Fatalf("doubts = %+v, want a mismatch doubt: %v", d, c.doubt)
+			}
 			if c.want == "" {
 				if len(b) != 0 {
 					t.Fatalf("banners = %+v", b)
@@ -64,9 +68,12 @@ func TestWorkerModeBanner(t *testing.T) {
 				t.Fatalf("banners = %+v, want one %v banner %s with %q", b, c.wantSev, wantID, c.want)
 			}
 			now = now.Add(10 * time.Second)
-			m.Banners(now)
+			b2, d2 := m.Banners(now)
 			if pings != 1 {
 				t.Fatalf("%d pings inside the TTL, want 1", pings)
+			}
+			if len(b2) != len(b) || len(d2) != len(d) { // the cached answer carries its doubt too
+				t.Fatalf("cached answer: banners %+v doubts %+v, first answer %+v %+v", b2, d2, b, d)
 			}
 			now = now.Add(workerModeTTL + time.Second)
 			m.Banners(now)

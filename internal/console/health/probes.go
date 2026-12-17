@@ -188,7 +188,7 @@ func FixtureProbes(clock func() time.Time) func() state.ProbeFacts {
 			Evaluator: &state.JobFacts{LastFinishedAt: at(30 * time.Second), Period: EvaluatorPeriod},
 			Maintain:  &state.MaintainFacts{RPC: ok(), Scheduler: &state.JobFacts{LastFinishedAt: at(time.Minute), Period: maintain.DefaultTickEvery}},
 			Database: &state.DatabaseFacts{IntegrityCheckedAt: at(time.Hour), IntegrityOK: true, MeasuredAt: at(20 * time.Second),
-				FreeBytes: 80 << 30, TotalBytes: 100 << 30, WALBytes: 4 << 20,
+				FreeBytes: 80 << 30, TotalBytes: 100 << 30, WALBytes: 4 << 20, WorkerStoreCheckedAt: at(20 * time.Second),
 				// The self-backup wrote two hours ago and was verified two days ago (ADR 0029).
 				SelfBackup: &state.SelfBackupFacts{LastAt: at(2 * time.Hour), FirstBackupAt: at(90 * 24 * time.Hour),
 					VerifyAt: at(48 * time.Hour), VerifyAttemptAt: at(48 * time.Hour)}},

@@ -120,6 +120,25 @@ func Evaluate(w World, now time.Time) FleetView {
 	partial := !w.LoadComplete || w.LoadErrors > 0 || incomplete > 0 || emptyPoll
 
 	var banners []Banner
+	var doubts []Doubt
+	if partial {
+		// C08 and the fleet-wide half of C01 (devices deferring for the gateway) are judged from the
+		// devices of the load, and a partial load is not the fleet: while it is partial neither an
+		// empty fleet nor a gateway the devices cannot reach is ruled out. A complete load without any device is
+		// different for C01: no device is left to defer, so the console's own probe judges the gateway. It
+		// would otherwise hold C01 for the life of a process that saw its last device removed.
+		doubts = append(doubts, Doubt{ID: "C08"})
+		if !emptyPoll {
+			doubts = append(doubts, Doubt{ID: "C01"})
+		}
+	}
+	if len(w.Devices) == 0 && w.FleetEverEnrolled {
+		// C09's "the list came back empty after devices" is remembered in memory (PreviousDeviceCount): a
+		// console that has just started cannot tell it from an empty fleet, and an empty fleet that has
+		// enrolled is what C08 shows. Until devices are listed again the empty poll is not ruled out. The
+		// gateway is: the console's own probe judges it, and a fleet with no device left defers nothing.
+		doubts = append(doubts, Doubt{ID: "C09"})
+	}
 	// C08: an enrolled fleet with nothing active. Not raised when the load itself failed:
 	// zero rows are then a symptom, and C09 says so.
 	if (w.FleetEverEnrolled || w.PreviousDeviceCount > 0) && active == 0 && w.LoadComplete {
@@ -132,7 +151,9 @@ func Evaluate(w World, now time.Time) FleetView {
 	if partial {
 		banners = append(banners, partialBanner(w, incomplete, emptyPoll))
 	}
-	banners = append(banners, probeBanners(w, now)...)
+	pb, pd := probeBanners(w, now)
+	banners = append(banners, pb...)
+	doubts = append(doubts, pd...)
 	// C22: retired devices whose escrow verification fails (ADR 0030); their own rows stay quiet.
 	banners = append(banners, escrowVerifyBanners(w.EscrowVerify, now)...)
 	if b, ok := clockSuspectBanner(ReportingDevices(w, now)); ok {
@@ -162,6 +183,7 @@ func Evaluate(w World, now time.Time) FleetView {
 		LoadedAt:   w.LoadedAt,
 		Complete:   !partial,
 		FirstRun:   !w.FleetEverEnrolled && len(w.Devices) == 0 && !emptyPoll,
+		InDoubt:    MergeDoubts(doubts),
 	}
 }
 

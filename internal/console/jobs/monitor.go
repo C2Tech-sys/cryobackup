@@ -37,6 +37,10 @@ const (
 // healthping_m4.go).
 const ClassEvaluatorUnhealthy = "evaluator_unhealthy"
 
+// ClassMailFailing is healthcheck-ping's error class when it withheld the ping because alert e-mail
+// has not been deliverable for notify.ConsoleMailAfter (an open console episode C03; ADR 0037).
+const ClassMailFailing = "mail_failing"
+
 // AlarmEvaluator is the alarm-evaluator loop (architecture §5.7, "loop from
 // M3"): every 60 s it evaluates the whole fleet and records its run in
 // job_state, which is what banner C06 and healthcheck-ping read. Since M4

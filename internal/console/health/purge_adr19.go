@@ -64,6 +64,19 @@ type PurgeFacts struct {
 	// when it passed, has not run, or its row could not be read (the job rows' own banners cover
 	// an unreadable job table).
 	JobErrorClass string
+	// JobNotRead is set when the job rows could not be read: the job's failure, a part of the banner, is
+	// then not judged.
+	JobNotRead bool
+}
+
+// PurgeDoubts is the doubt the facts leave: the banner's condition cannot be ruled out while any part of
+// what it judges could not be read (the purging devices, or the device-purge job's row). With NotRead
+// the banner itself says so; the job's unreadable row is silent there, and this is where it is said.
+func PurgeDoubts(f PurgeFacts) []state.Doubt {
+	if f.NotRead || f.JobNotRead {
+		return []state.Doubt{{ID: BannerPurgeNotFinished}}
+	}
+	return nil
 }
 
 // PurgeBanners turns the facts into at most one banner, critical. It is pure: same facts and
@@ -160,6 +173,7 @@ func (e *Evaluator) purgeFacts(ctx context.Context, scope store.Scope, jobs []st
 		}
 		f.Devices = append(f.Devices, PurgeDevice{ID: d.ID, RequestedAt: d.PurgeRequestedAt.UTC(), LastAttemptAt: d.PurgeLastAttemptAt, LastErrorClass: d.PurgeLastErrorClass})
 	}
+	f.JobNotRead = jerr != nil
 	if jerr == nil {
 		for _, j := range jobs {
 			if j.Name == PurgeJob && j.LastStatus == "error" {

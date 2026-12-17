@@ -12,6 +12,68 @@ create the -shm file next to it, and doctor says so when it cannot. On a databas
 schema version, the version the first start will migrate it to and the pending migrations, and
 reports the checks that need the new schema as NOT CHECKED.
 
+## Critical console conditions are mailed (ADR 0037, schema 9)
+
+This build mails a critical condition of the console itself, and lets the heartbeat ping cover a mail outage
+([ADR 0037](decisions/0037-critical-console-conditions-are-mailed.md), which extends ADR 0020 decisions 4, 6 and 12). Before it,
+the gateway could be down and nothing went out until devices turned STALE or the daily digest listed it. No new
+configuration key.
+
+- **Schema 9.** `0009_console_episodes` rebuilds `alarm_episodes` so an alarm episode can belong to the console
+  (`subject_type` `console`, no device and no customer); existing rows are copied unchanged, with their indexes. The
+  first start of the new binary applies it. **Going back to a console with schema 8 needs the database copy
+  `cryo-upgrade.sh` made**; an older binary refuses a schema 9 database. Run `cryo-console doctor` first: it prints
+  the pending migration.
+- **What is mailed now.** Every critical banner except C03 and C06: gateway unreachable (C01), storage (C02), agent API
+  (C04), a certificate (C05), maintenance worker down (C07), no active devices (C08), partial data (C09), database
+  (C11), master key (C12), digest not delivered (C14), storage quota (C15), a retired gateway login (C17), the host
+  stall (`host_stalled`), purge (`purge_not_finished`), the worker's drill mode, and any critical banner a later build adds.
+  It goes to the recipients with the alerts switch **2 minutes after the banner appears**, in the same message as
+  device and customer alarms of that pass (a "Console" group first), and one recovery notice follows when it ends.
+  A condition that ends sooner sends nothing. Warnings are not mailed. A console alarm cannot be acknowledged or
+  snoozed, and a suspended customer does not mute it. Mail that carries only device or customer alarms is unchanged.
+- **The first pass after the upgrade mails conditions that already stand.** An episode opens for each critical banner
+  the console shows, so a condition that stood before the upgrade (a certificate in its last week, a quota over 90 %)
+  is mailed once, 2 minutes after the console's first evaluation. Clear or accept them on the board first if you
+  do not want that message. The upgrade's own restart does not mail: an alert goes out only while the condition is
+  still critical after 2 minutes. An alarm that was open before the restart is not closed and mailed as resolved
+  because the new process has not checked yet: it ends only when the newest check of its condition passed (next item).
+- **An alarm ends on evidence, not on a timer.** After a restart or a crash the console's probes start from zero and a
+  banner can be missing only because its probe has not run, has failed fewer times than the banner needs, or is held
+  up (a probe lease the dead process left behind blocks the new prober for up to 3 probe intervals). The code that
+  raises each banner therefore also says which conditions it cannot rule out, and an open console alarm stays open
+  while its banner shows at any severity or its condition is in doubt. It closes, with one recovery notice, at the
+  first pass that has a passing check. This holds for every `health_prober.interval_s` and `agent_probe.interval_s`.
+  A doubt is never shown on a page, opens nothing and mails nothing. One doubt lasts long by its nature:
+  `host_stalled` is in doubt for 24 hours after a start, because a restart forgets every stall, so an open stall
+  alarm ends 24 hours after the start at the earliest. A condition whose check cannot run (no `gateway_url`, no `public_url`) stays in
+  doubt, and its alarm stays open, until it can. With no smtp block C03 is never raised, whatever failed before, so removing
+  the block ends an open C03 and the heartbeat ping is sent again. Failures from before count again when a block is put back,
+  until a message is accepted: send a test mail to a recipient after changing the relay.
+- **One exception: a gateway alarm raised by the devices alone.** When half of a fleet of five or more reports that it cannot reach the
+  gateway while the console's own check passes, C01 ends when too few of them still report it, also when they went silent.
+  Silent devices raise their own alarms.
+- **An alert whose send and retries all fail is not sent again.** About 20 minutes of failed sends (the first and three
+  retries) leave the alert unmailed, as for a device alarm (ADR 0020 decision 9); the episode stays open and is not
+  re-mailed when the relay returns. C03 then stands, so the ping stays withheld and the outside monitor calls.
+- **A banner id this build does not know is still mailed**, under its own text; an id with characters outside letters, digits and
+  `_` is mailed under an alarm type with those characters replaced by `_` (cut at 40).
+- **C03 and C06 are not mailed, and C03 stops the ping.** Alert e-mail that cannot be delivered (C03) would travel through
+  the relay that fails, and stalled alerting (C06) is the job that would mail it. They are the outside monitor's: the
+  heartbeat ping (`healthcheck_ping.url`) is now **withheld while C03 has stood for 2 minutes** (job class
+  `mail_failing` on the System page), as it already is while the evaluator is unhealthy, so the monitor reports the
+  missing ping. When sends have failed, C03 ends with the next message the relay accepts for a configured recipient, and from
+  this version a test mail to a recipient's address counts: send one from the e-mail settings page rather than wait for the next
+  digest. A test to any other address, or a passing connection check, does not end it. An alert that still waits for a retry
+  can hold C03 for some minutes more. A test mail the relay refuses (a mistyped address, for example) raises C03 until a
+  message or test to a recipient is accepted; if the refused address was no recipient's, any accepted test clears it. The
+  result of a test says when its address is none of the recipients. With no ping URL, or a monitor that mails through the same relay, a mail outage is visible on
+  the board only.
+- **A long mail outage looks like a dead console to the outside monitor.** While it reports the missing ping it
+  cannot also report that the console died; the operator is already called.
+- **Slow conditions mail twice.** One that comes and goes slower than every 2 minutes sends an alert and a recovery each
+  time.
+
 ## Device retention now runs (ADR 0034)
 
 This build ends ruling C7 of ADR 0026: the maintenance worker now runs forget, prune and check on device repositories

@@ -129,6 +129,9 @@ func TestSystemHealthEachRowNeedsItsOwnEvidence(t *testing.T) {
 		{"smtp", statusNotChecked, "unconfigured", func(f *healthFacts) {
 			f.Probes.SMTP = &state.SMTPFacts{Probe: state.ProbeRun{Unconfigured: "SMTP is not configured"}}
 		}},
+		{"smtp", statusNotChecked, "unconfigured, with failures from before the smtp block was removed", func(f *healthFacts) {
+			f.Probes.SMTP = &state.SMTPFacts{Probe: state.ProbeRun{Unconfigured: "SMTP is not configured"}, ConsecutiveSendFailures: 4, LastTestFailed: true}
+		}},
 		{"smtp", statusWarn, "probe failing", func(f *healthFacts) {
 			f.Probes.SMTP = &state.SMTPFacts{Probe: state.ProbeRun{LastRunAt: long(10 * time.Second), ConsecutiveFailures: 2}}
 		}},

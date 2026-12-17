@@ -26,10 +26,12 @@ type TestResult struct {
 // SendFacts is what the delivery log says about sending.
 //
 // Test sends are not counted among the real ones: a test to a mistyped address says nothing about
-// whether alerts are delivered. They are reported on their own in LastTest.
+// whether alerts are delivered. They are reported on their own in LastTest. One thing a test does
+// say: a test the relay accepts for a configured recipient ends the failure streak, because mail reaches a
+// recipient again.
 type SendFacts struct {
-	// ConsecutiveFailures is the number of failed send attempts since the last delivered message
-	// (test sends excluded), whichever messages the attempts belonged to. The log keeps one row per
+	// ConsecutiveFailures is the number of failed send attempts (test sends excluded) since the last
+	// message delivered to a recipient (a test to one included), whichever messages the attempts belonged to. The log keeps one row per
 	// message and cannot say how failures and deliveries of different messages interleaved, so the
 	// count is kept where it happens: MarkDeliveryFailed adds one, MarkDeliverySent resets it
 	// (SettingSMTPConsecutiveFailures).
@@ -43,6 +45,8 @@ type SendFacts struct {
 	OldestPendingAt time.Time
 	// LastTest is the newest test send; nil when none was ever sent.
 	LastTest *TestResult
+	// TestFailed is true while a failed test stands (testFailedTx).
+	TestFailed bool
 	// LastDigestSentAt is when a daily digest was last delivered (a row keyed
 	// "digest:<local date>:<rule id>"); zero means never. A forced send-now ("digest-forced:")
 	// is not the day's digest and does not count (banner C14).
@@ -116,12 +120,32 @@ func (s *Store) LoadSendFacts(ctx context.Context, scope Scope) (SendFacts, erro
 		default:
 			f.LastTest = &TestResult{At: timeOf(at), OK: res == DeliverySent, ErrorClass: class.String}
 		}
-		return nil
+		f.TestFailed, err = testFailedTx(tx)
+		return err
 	})
 	if err != nil {
 		return SendFacts{}, err
 	}
 	return f, nil
+}
+
+// testFailedTx reports whether a failed test still stands. Later evidence clears it: a message or a test the relay
+// accepted for a recipient clears any failed test, and a test accepted for another address clears only a failed test to
+// an address that is no recipient's, because it does not show that the refused recipient gets mail (ADR 0037
+// decision 5). A tie is not later, and neither is a time in the future (the clock was ahead and has been corrected).
+func testFailedTx(tx *Tx) (bool, error) {
+	var okRecipient, okOther, failedRecipient, failedOther sql.NullInt64 // zero when there is none
+	latest := tx.nowMS() + state.FutureSkewAllowed.Milliseconds()
+	if err := tx.QueryRow(`SELECT
+			MAX(CASE WHEN result = 'sent' AND sent_at <= ?1 AND (kind <> 'test' OR rule_id IS NOT NULL) THEN sent_at END),
+			MAX(CASE WHEN result = 'sent' AND sent_at <= ?1 AND kind = 'test' AND rule_id IS NULL THEN sent_at END),
+			MAX(CASE WHEN result = 'failed' AND kind = 'test' AND rule_id IS NOT NULL THEN sent_at END),
+			MAX(CASE WHEN result = 'failed' AND kind = 'test' AND rule_id IS NULL THEN sent_at END)
+		FROM notification_log`, latest).Scan(&okRecipient, &okOther, &failedRecipient, &failedOther); err != nil {
+		return false, err
+	}
+	return failedRecipient.Valid && failedRecipient.Int64 >= okRecipient.Int64 ||
+		failedOther.Valid && failedOther.Int64 >= max(okRecipient.Int64, okOther.Int64), nil
 }
 
 func ptrTimeOrZero(v sql.NullInt64) time.Time {
@@ -169,7 +193,7 @@ func (s *Store) MailFacts(ctx context.Context, scope Scope, smtpProbe state.Prob
 		smtp.LastSendOKAt = millisOrZero(sf.LastSentAt)
 		smtp.PendingAlerts = sf.PendingAlerts
 		smtp.OldestPendingAt = millisOrZero(sf.OldestPendingAt)
-		smtp.LastTestFailed = sf.LastTest != nil && !sf.LastTest.OK
+		smtp.LastTestFailed = sf.TestFailed
 		digest.LastSentAt = millisOrZero(sf.LastDigestSentAt)
 		smtp.Undelivered24h = sf.Undelivered24h
 	}

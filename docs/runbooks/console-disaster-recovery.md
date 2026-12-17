@@ -256,7 +256,11 @@ clock.
 - **`HOST STALLED`, critical**: from the third stall in 24 hours ("3 stalls in 24 h"). Same banner,
   critical colour, listed as CRITICAL in the digest. The **Host** row reads FAILED and **Overall**
   reads FAILED, so a monitor that reads `overall` from `GET /api/v1/system/health` (the row is `host`
-  in `components`) sees it. Nothing is mailed at the moment of a stall.
+  in `components`) sees it. Nothing is mailed for a warning. The critical banner is mailed once, as a
+  console alarm (section 8), when it has stood for 2 minutes.
+- The history is in memory: a restart forgets every stall and the banner with it. An open `host_stalled`
+  console alarm is therefore in doubt, and stays open, until the watch has run for 24 hours; its recovery
+  notice goes out then if no stall showed.
 - A console started in fixtures mode runs no detector: its Host row reads NOT CHECKED ("the console does
   not supply the host-stall detector's state").
 - The console's own log carries one WARN line per stall ("the host stalled: ...", with `length_ms`,
@@ -286,3 +290,47 @@ provider, not CryoBackup, and restarting the console does not fix it. The thresh
 
 Several stalls in a day are a host problem to take to the provider (a different host, a different
 instance type, or a different provider), not a setting to raise.
+
+## 8. Console conditions are mailed (ADR 0037)
+
+A critical condition of the console itself (the banners C01 gateway unreachable, C02, C04, C05
+certificates, C07 worker down, C08, C09, C11, C12, C14, C15, C17, `host_stalled`, `purge_not_finished`,
+the drill-mode mismatch, and any critical banner a newer build adds) is mailed to the alert recipients
+2 minutes after the banner appears, under a "Console" heading, in the same message as device and customer
+alarms of that pass. One recovery notice follows when it ends. Warnings stay on the board and in the digest.
+
+- **A console alarm cannot be acknowledged or snoozed.** It is mailed once while it lasts.
+- **A condition that ends within 2 minutes sends nothing**, and no recovery. Restarting the console or the
+  worker for an upgrade stays out of the mailbox.
+- **No false "resolved".** An alarm ends only when the newest check of its condition passed. It stays open
+  while the same banner shows at any severity, and while the console cannot rule the condition out: its check
+  has not run since the console started (probes count in memory and start from zero, and a probe lease a
+  crashed process left behind delays the new prober by up to 3 probe intervals), failed fewer times than the
+  banner needs, or could not be read; or another condition hides it (an unreachable gateway hides the gateway
+  certificate). No timer is involved, so this holds for any probe interval. `host_stalled` is the one slow case:
+  the stall history is in memory, so its alarm ends 24 hours after the start at the earliest. A condition
+  whose check cannot run at all (no `gateway_url`, no `public_url`) keeps its alarm open until it can. With no
+  smtp block C03 is never raised, whatever failed before: removing the block ends an open C03 and the heartbeat
+  ping is sent again. Nothing about a doubt appears on a page. One exception: a C01 raised only by devices (half
+  of a fleet of five or more cannot reach the gateway while the console's own check passes) ends when too few of them still
+  report it, also when they went silent; those devices raise their own alarms.
+- **An alert whose send and three retries all fail** (about 20 minutes) is not sent again when the relay
+  returns, as for device alarms. The alarm stays open; if it is C03, the ping stays withheld and the outside
+  monitor calls.
+- **C03 (alert e-mail cannot be delivered) and C06 (alerting stalled) are never mailed**: the relay that fails
+  would carry the message, and the job that stalled would send it. While C03 has stood for 2 minutes the
+  heartbeat ping is withheld, so the outside monitor reports the missing ping (System page: `healthcheck-ping`,
+  class `mail_failing`). Without `healthcheck_ping.url`, or with a monitor that mails through the same relay, a
+  mail outage is visible on the board only. When sends have failed, C03 ends with the next message the relay
+  accepts for a configured recipient, not with a passing connection check: from the e-mail settings page
+  (`/settings/email`) send a test mail **to an address that receives the alerts** rather than wait for the next
+  digest. A test to any other address does not end it. Do the same after changing the relay or putting a removed
+  smtp block back: failures from before still count until then. A test mail the relay refuses raises C03
+  itself. A message or a test accepted for a recipient clears it; a test to any other address clears it only when
+  the refused address was no recipient's either. Deleting the recipient that cleared it, with no mail since, can
+  bring it back: send a test to a recipient. An alert that still waits for a retry
+  can hold C03 for some minutes more.
+- **After an upgrade or a restore of a production console**, conditions that already stand are mailed 2 minutes
+  after the first pass: expect one message about them. A drill copy sends no mail.
+- **Back to schema 8** (the release before this one) needs the database copy `cryo-upgrade.sh` made: schema 9
+  rebuilt `alarm_episodes`.

@@ -61,8 +61,9 @@ type PassResult struct {
 	// Rearmed counts alarms raised again because their snooze ended.
 	Rearmed int
 	// Alerted counts the episodes of the alert batch; Held the critical, unmailed episodes held back
-	// because they are acknowledged or their customer is suspended.
-	Alerted, Held int
+	// because they are acknowledged or their customer is suspended; Waiting the console episodes
+	// whose alert is not due: open for less than ConsoleMailAfter, or not critical now (consoleDue).
+	Alerted, Held, Waiting int
 	// Recovered counts the episodes of the recovery batch; RecoveryUnwanted those marked without a
 	// message because no recipient receives recoveries.
 	Recovered, RecoveryUnwanted int
@@ -166,12 +167,15 @@ func batchIDUsed(ctx context.Context, st *store.Store, id int64) (bool, error) {
 // Pass is the alerting step of one evaluator pass over the view v:
 //
 //  1. SyncEpisodes with every alarm in v that can be acknowledged (critical and alarm level, and
-//     every MISSING customer). A device whose facts could not be read (UNKNOWN) keeps its other
-//     open episodes: not knowing is no recovery.
+//     every MISSING customer), and every critical banner (the console's own conditions). A device
+//     whose facts could not be read (UNKNOWN) keeps its other open episodes, and a console episode
+//     stays open while the view cannot be taken to have resolved it (keepOpen): not knowing is no
+//     recovery.
 //  2. With mail configured and a recipient with the alerts switch: the snoozes that ended are
 //     re-armed (not those of a suspended customer: rearmScope), and the open, unmailed, critical
 //     episodes that are neither acknowledged nor of a suspended customer go to each such recipient
-//     as one message.
+//     as one message. A console episode (ADR 0037) goes in it once it has been open for
+//     ConsoleMailAfter, while its banner is critical (consoleDue); it can be neither acknowledged nor muted by a suspended customer.
 //  3. With mail configured: the closed episodes whose alert was delivered to someone go to each
 //     recipient with the recoveries switch as one notice (marked without a message when there is
 //     no such recipient, or when no alert of their batch was ever delivered; owedRecoveries).
@@ -190,6 +194,7 @@ func (n *Notifier) Pass(ctx context.Context, v state.FleetView) (PassResult, err
 	if err != nil {
 		return res, err
 	}
+	keys = append(keys, consoleKeys(v, open)...)
 	if res.Sync, err = n.Store.SyncEpisodes(ctx, all, keys, v.ComputedAt); err != nil {
 		return res, err
 	}
@@ -261,8 +266,20 @@ func (n *Notifier) alertBatch(ctx context.Context, v state.FleetView, to []store
 		return nil, err
 	}
 	var batch []store.Episode
+	at := v.ComputedAt
+	if at.IsZero() {
+		at = n.Store.Now()
+	}
 	for _, e := range unmailed {
 		switch {
+		case e.SubjectType == store.EpisodeConsole:
+			switch {
+			case !consoleMailed(e.AlarmType): // C03 and C06: the outside monitor's to report
+			case !consoleDue(e, v, at):
+				res.Waiting++
+			default:
+				batch = append(batch, e)
+			}
 		case !IsCritical(e.AlarmType):
 		case m.reason(e) != "":
 			res.Held++
@@ -693,6 +710,9 @@ func loadMutes(ctx context.Context, st *store.Store, v state.FleetView) (mutes, 
 
 // reason is the store's suppress reason that holds e back, or "" when it may be mailed.
 func (m mutes) reason(e store.Episode) string {
+	if e.SubjectType == store.EpisodeConsole {
+		return "" // not acknowledgeable, and no customer to suspend (ADR 0037 decision 6)
+	}
 	if t, ok := store.AckAlarmType(e.AlarmType); ok {
 		if r := m.acks[e.SubjectType+"/"+e.SubjectID+"/"+t]; r != "" {
 			return r

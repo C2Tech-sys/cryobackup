@@ -14,6 +14,7 @@ import (
 
 	"github.com/c2tech-sys/cryobackup/internal/buildinfo"
 	"github.com/c2tech-sys/cryobackup/internal/console/config"
+	"github.com/c2tech-sys/cryobackup/internal/console/notify"
 	"github.com/c2tech-sys/cryobackup/internal/console/store"
 	"github.com/c2tech-sys/cryobackup/internal/logx"
 	"github.com/c2tech-sys/cryobackup/internal/state"
@@ -48,12 +49,15 @@ const (
 //
 // WHEN A PING IS WITHHELD. A ping is sent only while the console is doing its job, which means the
 // newest pass of the alarm-evaluator ended ok and ended no longer ago than EvaluatorHealthyPeriods
-// (three) of the evaluator's periods (EvaluatorHealthy). In every other case no request is sent and
-// the run ends with the class evaluator_unhealthy: the evaluator never ran, its newest pass failed,
-// or its newest pass is older than that. The missing ping is the alarm, raised by the outside
-// monitor, because a console whose alerting has stopped cannot be trusted to say so. Right after
-// the console starts, while the evaluator has not yet finished its first pass and still has its
-// three periods to do it, the run is "skipped" instead: nothing is sent and nothing has failed.
+// (three) of the evaluator's periods (EvaluatorHealthy), and alert e-mail is not known to fail.
+// Otherwise no request is sent and the run ends with the class evaluator_unhealthy (the evaluator
+// never ran, its newest pass failed, or its newest pass is older than that) or mail_failing (an open
+// console episode of C03, alert e-mail cannot be delivered, that has been open for
+// notify.ConsoleMailAfter; ADR 0037). The missing ping is the alarm, raised by the outside monitor:
+// a console whose alerting has stopped cannot be trusted to say so, and one whose mail fails cannot
+// mail that. A read error of the evaluator's row or of the episodes withholds too. Right after the
+// console starts, while the evaluator has not yet finished its first pass and still has its three
+// periods to do it, the run is "skipped" instead: nothing is sent and nothing has failed.
 //
 // WHAT IS SENT. Exactly one request per run: the configured method (GET, HEAD or POST; GET when
 // empty), no body, no cookies, no credentials of its own, and the fixed User-Agent
@@ -217,6 +221,15 @@ func (j *HeartbeatPing) Run(ctx context.Context) error {
 		j.setWithheld(true)
 		return &ClassError{Class: ClassEvaluatorUnhealthy}
 	}
+	failing, err := j.mailFailing(ctx, now)
+	if err != nil {
+		j.setWithheld(true)
+		return err
+	}
+	if failing {
+		j.setWithheld(true)
+		return &ClassError{Class: ClassMailFailing}
+	}
 
 	method, target, ok := j.request()
 	if !ok {
@@ -270,6 +283,21 @@ func (j *HeartbeatPing) Run(ctx context.Context) error {
 		j.log().Info("heartbeat ping recovered", logx.Str("job", NameHealthcheckPing), logx.Count("failures", n))
 	}
 	return nil
+}
+
+// mailFailing reports whether an open console episode C03 (alert e-mail cannot be delivered) has
+// stood for notify.ConsoleMailAfter, the age at which any other console alarm would have been mailed.
+func (j *HeartbeatPing) mailFailing(ctx context.Context, now time.Time) (bool, error) {
+	open, err := j.Store.ListOpenEpisodes(ctx, store.ScopeAll())
+	if err != nil {
+		return false, err
+	}
+	for _, e := range open {
+		if e.SubjectType == store.EpisodeConsole && e.AlarmType == "C03" && !e.OpenedAt.Add(notify.ConsoleMailAfter).After(now) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // request validates the configured method and URL. ok is false for anything the job will not send.

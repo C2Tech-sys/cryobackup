@@ -160,7 +160,8 @@
 //	C01  gateway probe, 3 failures in a row: critical. Never completed, or not for 3 prober intervals: C01b warning.
 //	C02  storage probe, 2 failures in a row: critical. Never or stale: C02b warning.
 //	C03  3 failed sends, a failed test send, 3 failed probes, or alerts pending with no delivery in 24 h:
-//	     critical. Probe never or stale and no delivery in 24 h: C03b warning (a recent delivery is evidence).
+//	     critical. The failed sends count until the relay accepts a later message for a recipient (a
+//	     test to one included), a failed test until later evidence clears it (store.testFailedTx). No relay configured: C03b only, whatever the delivery log says. Probe never or stale and no delivery in 24 h: C03b warning (a recent delivery is evidence).
 //	C05  gateway certificate (the agent-listener half is health/endpoint.go, ADR 0013): under 21 d warning,
 //	     under 7 d or expired critical. Judged only while the gateway probe passes; no notAfter recorded by a
 //	     passing probe: C05b warning.
@@ -200,6 +201,18 @@
 //	     garbled or in the future; ADR 0030): alarm, with the count (the banner stands in for the retired
 //	     device's own ESCROW_UNVERIFIED alarm, which RETIRED suppresses). RETIRED keeps those devices' own rows quiet. World.EscrowVerify, not ProbeFacts: nil
 //	     raises nothing; keys that could not be read (NotRead) are C22b warning.
+//
+// # Conditions in doubt (ADR 0037 decision 3)
+//
+// A banner can be missing while its condition stands: its probe has not run since the console started
+// (the probe counts live in memory), has failed fewer times than the banner needs, is stale, or the load
+// that judges it was partial. Every rule above that can end in such a case also records a Doubt, in the same
+// place and from the same verdict as the banner or its "not checked" twin, and Evaluate returns them in
+// FleetView.InDoubt (internal/console/health adds those of the agent endpoint, the worker's drill mode, the
+// host-stall watch and the purge). The alarm evaluator keeps an open console alarm open while its banner shows
+// or it is in doubt. A doubt is never shown, opens no alarm and does not affect AllClear. A "not checked"
+// twin that does not question the condition (C03b "not set up", C04b "plain HTTP" after a passing run, C14b
+// "e-mail not set up") leaves nothing in doubt.
 //
 // # Not in this build
 //

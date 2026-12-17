@@ -265,7 +265,7 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 		fleet.WorkerMode = (&workerMode{ping: a.Backend.Ping, drill: drill, clock: a.clock, log: a.log}).Banners
 		// PL-M: a host that stops scheduling the console is a banner (health/hoststall_pl_m.go).
 		a.HostWatch = health.NewHostWatch(cfg.HostStall.ThresholdS, a.log)
-		fleet.HostStall = a.HostWatch.Banners
+		fleet.HostStall, fleet.HostStallDoubts = a.HostWatch.Banners, a.HostWatch.Doubts
 	}
 	idle := time.Duration(cfg.Session.IdleH) * time.Hour
 	abs := time.Duration(cfg.Session.AbsoluteH) * time.Hour

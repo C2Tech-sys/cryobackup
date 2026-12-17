@@ -46,7 +46,7 @@ const (
 )
 
 // SettingSMTPConsecutiveFailures is the settings key that counts failed send attempts since the
-// last delivered message (test sends excluded). It is kept by MarkDeliveryFailed and
+// last delivered message (failed test sends are not counted; one accepted for a recipient ends the streak). It is kept by MarkDeliveryFailed and
 // MarkDeliverySent in the transaction of the row change, because the log holds one row per
 // message and cannot say how failures and deliveries of different messages interleaved. It is not
 // a registered setting (settingDefs): the settings page does not list it and SetSettingsAudited
@@ -99,7 +99,7 @@ type Delivery struct {
 // DeliveryInput is a message to record.
 type DeliveryInput struct {
 	Kind string
-	// RuleID is the recipient rule the message is for; empty for a message with none (a test to an address typed by hand).
+	// RuleID is the recipient rule the message is for; empty for a message with none (a test to an address that is no recipient's).
 	RuleID    string
 	DedupeKey string
 	// SubjectType is device, customer or console; SubjectID must be set for the first two.
@@ -210,9 +210,9 @@ func (s *Store) EnqueueDelivery(ctx context.Context, scope Scope, in DeliveryInp
 
 // MarkDeliverySent records that the message was delivered: result 'sent', sent_at now, no error
 // class, no retry. A row that failed before counts the retry (attempt + 1). A final row (delivered,
-// or failed with no retry left) accepts no further mark: ErrConflict, nothing changes. Unless it is a test
-// send, the consecutive-failure counter (SettingSMTPConsecutiveFailures) is set to zero in the
-// same transaction. A row that is already
+// or failed with no retry left) accepts no further mark: ErrConflict, nothing changes. The
+// consecutive-failure counter (SettingSMTPConsecutiveFailures) is set to zero in the same
+// transaction; a test send does so only when it went to a recipient's address (ADR 0037 decision 5). A row that is already
 // sent is returned unchanged; a suppressed row is ErrInvalid (it was never to be sent).
 func (s *Store) MarkDeliverySent(ctx context.Context, scope Scope, id string) (Delivery, error) {
 	return s.finishDelivery(ctx, scope, id, DeliverySent, "", nil)
@@ -280,16 +280,17 @@ func (s *Store) finishDelivery(ctx context.Context, scope Scope, id, result, cla
 			result, nullStr(class), attempt, nullTime(next), now, now, id); err != nil {
 			return err
 		}
-		if cur.Kind != DeliveryTest { // a test to a mistyped address says nothing about alert delivery
-			switch result {
-			case DeliveryFailed:
-				if err := bumpFailureCount(tx, now); err != nil {
-					return err
-				}
-			case DeliverySent:
-				if err := resetFailureCount(tx, now); err != nil {
-					return err
-				}
+		test := cur.Kind == DeliveryTest
+		switch {
+		// A message the relay accepts for a recipient ends the streak, a test included (RuleID: the test went to a
+		// recipient's address). A test to any other address does not show that alerts arrive (ADR 0037 decision 5).
+		case result == DeliverySent && (!test || cur.RuleID != ""):
+			if err := resetFailureCount(tx, now); err != nil {
+				return err
+			}
+		case result == DeliveryFailed && !test: // a failed test to a mistyped address says nothing about alert delivery
+			if err := bumpFailureCount(tx, now); err != nil {
+				return err
 			}
 		}
 		out, err = one(tx, `SELECT `+deliveryCols+` FROM notification_log WHERE id = ?`, []any{id}, scanDelivery)
