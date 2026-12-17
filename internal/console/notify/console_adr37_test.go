@@ -92,6 +92,51 @@ func (c *cw) subjects() []string {
 	return s
 }
 
+// Decision 2: an alert says what is wrong now. An upgrade starts the console before the worker, so the
+// first pass can see the worker down; the settle window then keeps that episode open although the
+// worker answers, and it must not be mailed when it reaches two minutes.
+func TestConsoleConditionGoneInTheSettleWindowIsNotMailed(t *testing.T) {
+	c := newCW(t)
+	c.n.StartedAt = c.clk.Now()
+	c.show(crit("C07", "Maintenance worker is not running."))
+	c.pass()
+	c.show() // the worker is up one pass later
+	for i := 0; i < 8; i++ {
+		c.clk.Advance(time.Minute)
+		if res := c.pass(); res.Alerted != 0 || res.Messages != 0 {
+			t.Fatalf("minute %d: mailed a condition that had ended: %+v", i+1, res)
+		}
+	}
+	if eps := c.consoleEpisodes(); len(eps) != 0 {
+		t.Fatalf("the episode outlived the settle window: %+v", eps)
+	}
+	if s := c.subjects(); len(s) != 0 {
+		t.Fatalf("messages: %q, want none", s)
+	}
+}
+
+// The same rule for what keeps an unmailed episode open besides the settle window: the alert waits
+// while the condition is only a warning or "not checked", and goes out when it is critical again.
+func TestConsoleAlertWaitsUntilTheConditionIsCriticalAgain(t *testing.T) {
+	for name, other := range map[string]state.Banner{"warning": warn("C11", "Database needs attention."), "not checked": warn("C11b", "Database not checked.")} {
+		t.Run(name, func(t *testing.T) {
+			c := newCW(t)
+			c.show(crit("C11", "Database: integrity check failed."))
+			c.pass()
+			c.show(other)
+			c.clk.Advance(ConsoleMailAfter + time.Minute)
+			if res := c.pass(); res.Alerted != 0 || res.Waiting != 1 {
+				t.Fatalf("not critical now: %+v, want it waiting", res)
+			}
+			c.show(crit("C11", "Database: integrity check failed."))
+			c.clk.Advance(time.Minute)
+			if res := c.pass(); res.Alerted != 1 || res.Sent != 1 {
+				t.Fatalf("critical again: %+v, want one alert", res)
+			}
+		})
+	}
+}
+
 // Decision 2: the episode opens at once and the alert is due at two minutes: 1:59 no, 2:00 yes.
 func TestConsoleAlertIsDueAfterTwoMinutes(t *testing.T) {
 	c := newCW(t)

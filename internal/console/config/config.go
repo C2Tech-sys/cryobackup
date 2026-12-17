@@ -131,7 +131,8 @@ type HealthProber struct {
 // HealthcheckPing configures the healthcheck-ping job (architecture §5.7, ADR 0020 decision 12):
 // an outbound request to an external dead-man's switch (a healthchecks-style monitor of the
 // operator's choosing), sent every IntervalS seconds (default 300, 60 to 86400) only while the
-// alarm-evaluator is healthy, so the monitor alerts when the console's alerting stops. It is off
+// alarm-evaluator is healthy and alert e-mail is not failing (ADR 0037), so the monitor alerts when
+// the console's alerting or its mail stops. It is off
 // while URL is empty, the default: nothing is sent anywhere unless the operator names a URL. The
 // URL must be https (http only for a loopback host), with no user name or password, no white space
 // around it and a port, when it names one, between 1 and 65535. Method is GET (default), HEAD or

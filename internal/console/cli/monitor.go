@@ -97,7 +97,7 @@ func (a *App) addMonitorJobs(cfg config.Config, fleet *health.Evaluator) {
 		return f.View, err
 	}
 	started := a.clock().UTC() // this start of the console: the settle window of console alarms (ADR 0037) and the ping's grace share it
-	link := cfg.AdminLink() // the e-mail link is admin_url, never public_url (the agent API serves no console page); unset: no link
+	link := cfg.AdminLink()    // the e-mail link is admin_url, never public_url (the agent API serves no console page); unset: no link
 	n := &notify.Notifier{Store: a.Store, Dispatch: a.Dispatch, Configured: mail.SettingsFromConfig(cfg.SMTP).Configured(),
 		Loc: a.Display.Loc, ConsoleURL: link, StartedAt: started, Log: a.log}
 	a.Notifier = n

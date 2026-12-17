@@ -22,14 +22,16 @@ A mail outage is the special case: it cannot be mailed.
 1. **A critical banner opens an alarm episode of a new subject, `console`,** and is mailed through the existing batches: one
    message per evaluator pass, the same delivery rows, retries, and one recovery notice when it ends. Device, customer and console
    alarms of one pass share one message. Warning-level banners stay on the board and in the digest.
-2. **Mail waits two minutes.** The episode opens at once; its alert is due when it has been open for two minutes. One that ends
-   sooner is never mailed and owes no recovery notice (ADR 0020 decision 6 already says so). This keeps the restart of an
+2. **Mail waits two minutes.** The episode opens at once; its alert is due when it has been open for two minutes and the
+   console still shows the condition as critical in that pass: rule 3 can hold an episode open after the condition has ended. One
+   that ends sooner is never mailed and owes no recovery notice (ADR 0020 decision 6 already says so). This keeps the restart of an
    upgrade, and a single failed probe of the worker, out of the mailbox. With the probes' own thresholds an alert goes out about
    5 minutes after the gateway stops and about 3 minutes after the worker does.
 3. **Not knowing is no recovery.** An open console episode closes only when the console can see that the condition is gone. It
    stays open while the same condition is shown at any severity, while its "not checked" banner is shown, while the condition
    that hides it is shown (an unreachable gateway hides the gateway's certificate), and for the first five minutes after the
-   console starts, because the probes' failure counts live in memory and start again from zero.
+   console starts (longer for two conditions that take longer to show again: C04, and the host stall, whose history is in memory),
+   because the probes' failure counts live in memory and start again from zero.
 4. **Two critical banners open an episode and are never mailed:** C03 (alert e-mail cannot be delivered), because the message
    would go through the relay that fails and each failed attempt would feed the same banner; and C06 (alerting is stalled),
    because the job that would mail it is the one that stalled. Both are the outside monitor's to report.

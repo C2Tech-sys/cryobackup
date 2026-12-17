@@ -153,9 +153,20 @@ func consoleMailed(alarm string) bool {
 	return consoleClassOf(base) == consoleMails
 }
 
-// consoleDue reports whether the episode has been open long enough to be mailed at at.
-func consoleDue(e store.Episode, at time.Time) bool {
-	return !e.OpenedAt.Add(ConsoleMailAfter).After(at)
+// consoleDue reports whether the alert of the open episode e may go out in a pass at at: it has been
+// open for ConsoleMailAfter, and v shows its banner as critical now. The second half matters because
+// keepOpen holds an episode open without its critical banner: the first pass after an upgrade can see
+// the worker down, and the settle window then keeps that episode open after the worker answered.
+func consoleDue(e store.Episode, v state.FleetView, at time.Time) bool {
+	if e.OpenedAt.Add(ConsoleMailAfter).After(at) {
+		return false
+	}
+	for _, b := range v.Banners {
+		if b.Severity >= state.SeverityCritical && ConsoleAlarmType(b) == e.AlarmType {
+			return true
+		}
+	}
+	return false
 }
 
 // consoleText is the text of the banner of a console alarm in v: the one with its id (and, for C05,

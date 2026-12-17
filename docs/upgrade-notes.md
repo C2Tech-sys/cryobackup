@@ -35,8 +35,8 @@ configuration key.
 - **The first pass after the upgrade mails conditions that already stand.** An episode opens for each critical banner
   the console shows, so a condition that stood before the upgrade (a certificate in its last week, a quota over 90 %)
   is mailed once, 2 minutes after the console's first evaluation. Clear or accept them on the board first if you
-  do not want that message. The upgrade's own restart does not mail: the worker's stop and the first probes stay under
-  2 minutes, and an alarm opened before the restart is kept open for the first 5 minutes after the start (7 for C04,
+  do not want that message. The upgrade's own restart does not mail: an alert goes out only while the condition is
+  still critical after 2 minutes, and an alarm opened before the restart is kept open for the first 5 minutes after the start (7 for C04,
   24 hours for `host_stalled`) rather than closed and mailed as resolved.
 - **C03 and C06 are not mailed, and C03 stops the ping.** Alert e-mail that cannot be delivered (C03) would travel through
   the relay that fails, and stalled alerting (C06) is the job that would mail it. They are the outside monitor's: the
