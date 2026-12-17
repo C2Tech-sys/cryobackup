@@ -201,6 +201,18 @@
 //	     device's own ESCROW_UNVERIFIED alarm, which RETIRED suppresses). RETIRED keeps those devices' own rows quiet. World.EscrowVerify, not ProbeFacts: nil
 //	     raises nothing; keys that could not be read (NotRead) are C22b warning.
 //
+// # Conditions in doubt (ADR 0037 decision 3)
+//
+// A banner can be missing while its condition stands: its probe has not run since the console started
+// (the probe counts live in memory), has failed fewer times than the banner needs, is stale, or the load
+// that judges it was partial. Every rule above that can end in such a case also records a Doubt, in the same
+// place and from the same verdict as the banner or its "not checked" twin, and Evaluate returns them in
+// FleetView.InDoubt (internal/console/health adds those of the agent endpoint, the worker's drill mode, the
+// host-stall watch and the purge). The alarm evaluator keeps an open console alarm open while its banner shows
+// or it is in doubt. A doubt is never shown, opens no alarm and does not affect AllClear. A "not checked"
+// twin that does not question the condition (C03b "not set up", C04b "plain HTTP" after a passing run, C14b
+// "e-mail not set up") leaves nothing in doubt.
+//
 // # Not in this build
 //
 // One policy for checks whose producer is a later milestone: the loader never
