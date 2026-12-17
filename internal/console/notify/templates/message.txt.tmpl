@@ -4,10 +4,15 @@ Polled {{.Polled}}
 {{.Customer}}
 {{range .Lines}}{{if $.Recovery}}  [RESOLVED] {{if .Host}}{{.Host}}: {{end}}{{.State}} since {{.Since}},
       ended {{.Ended}}{{if .Now}}; now {{.Now}}{{end}}
+{{else if .Console}}  [{{.State}}] since {{.Since}}{{if .Text}}
+      {{.Text}}{{end}}
 {{else}}  [{{.State}}] {{if .Host}}{{.Host}}{{else}}no active device{{end}} since {{.Since}}{{if .Class}}
       error class: {{.Class}}{{end}}
 {{end}}{{end}}{{end}}
-{{if .Recovery}}These alarms have ended. No further mail is sent about them.{{else}}Each alarm is mailed once while it lasts. Acknowledge or snooze it in the
+{{if .Recovery}}These alarms have ended. No further mail is sent about them.{{else if .OnlyConsole}}Each alarm is mailed once while it lasts; a recovery notice follows when it
+ends. An alarm of the console cannot be acknowledged or snoozed.{{else if .HasConsole}}Each alarm is mailed once while it lasts. Acknowledge or snooze a device or
+customer alarm in the console to mute it; an alarm of the console cannot be
+muted. A recovery notice follows when it ends.{{else}}Each alarm is mailed once while it lasts. Acknowledge or snooze it in the
 console to mute it; a recovery notice follows when it ends.{{end}}
 {{if .ConsoleURL}}
 Open the console: {{.ConsoleURL}}

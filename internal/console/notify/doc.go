@@ -21,6 +21,19 @@
 // (DH10), is held back while that lasts; a snooze that ends while the alarm persists raises it
 // again (store.RearmLapsedSnoozes).
 //
+// # The console's own conditions (ADR 0037)
+//
+// A critical banner of the console (the gateway is unreachable, the worker is down) opens an
+// episode of the subject "console", whose alarm type is the banner id ("C05.gateway" for the
+// certificate of the gateway). It is mailed in the same batch once it has been open for
+// ConsoleMailAfter, as a first group named "Console", and one recovery notice follows. C03 and C06
+// open an episode and are never mailed (the relay that fails, the job that stalled); the heartbeat
+// ping, withheld while C03 stands, is how the outside monitor hears of them. Not knowing is no
+// recovery: an open console episode closes only when keepOpen finds that the view shows neither the
+// condition at any severity, nor its "not checked" twin, nor the condition that hides it, and the
+// console is past ConsoleSettle from its start (probe counts are in memory). A console alarm
+// cannot be acknowledged or snoozed, and a suspended customer does not mute it.
+//
 // A recovery notice follows only an alert that reached someone: an episode closes owing one when a
 // delivery row of its alert batch was sent. When every row of the batch failed for good or was
 // suppressed, the recovery is settled without a message; while a row is still in retry, it waits.

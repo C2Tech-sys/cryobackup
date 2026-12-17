@@ -141,7 +141,12 @@ type line struct {
 	Since string // when the alarm began, in the display zone
 	Ended string // recovery only: when it ended
 	Class string // the newest run's error class word, when there is one
-	rank  int
+	// Console marks the line of a condition of the console itself (ADR 0037): State is its title, Text
+	// the banner's own words ("" when the view no longer has the banner), and Since the time the
+	// episode opened.
+	Console bool
+	Text    string
+	rank    int
 }
 
 // group is one customer's lines.
@@ -149,6 +154,7 @@ type group struct {
 	Customer string
 	Lines    []line
 	missing  bool
+	console  bool // the group of the console's own conditions: always first
 }
 
 // Muted is false: a suspended customer is never alerted. The shell's customer heading (shared with
@@ -162,6 +168,9 @@ type page struct {
 	Polled     string
 	Groups     []group
 	ConsoleURL string
+	// HasConsole is true when a line is a console condition, OnlyConsole when every line is: the
+	// closing sentence must not say a console alarm can be acknowledged.
+	HasConsole, OnlyConsole bool
 }
 
 // RenderAlert renders the alert for a batch of critical episodes, as the state is in v. One
@@ -195,7 +204,32 @@ func render(v state.FleetView, eps []store.Episode, o Options, recovery bool) (C
 	}
 	byCustomer := map[string]*group{}
 	var order []*group
+	nConsole := 0
+	var firstConsole string // the alarm type of the first console episode
 	for _, e := range eps {
+		if e.SubjectType == store.EpisodeConsole {
+			base, _ := splitConsoleAlarm(e.AlarmType)
+			l := line{State: state.BannerTitle(base), Since: when(e.OpenedAt, loc), Console: true, rank: len(criticalAlarms)}
+			if recovery {
+				l.Ended = "an unknown time"
+				if e.ClosedAt != nil {
+					l.Ended = when(*e.ClosedAt, loc)
+				}
+			} else {
+				l.Text = consoleText(v, e.AlarmType)
+			}
+			g := byCustomer[consoleGroupKey]
+			if g == nil {
+				g = &group{Customer: "Console", console: true}
+				byCustomer[consoleGroupKey] = g
+				order = append(order, g)
+			}
+			g.Lines = append(g.Lines, l)
+			if nConsole++; nConsole == 1 {
+				firstConsole = e.AlarmType
+			}
+			continue
+		}
 		l := line{State: e.AlarmType, Since: when(e.StateSince, loc), rank: rankOf(e.AlarmType)}
 		custID := e.CustomerID
 		if e.SubjectType == store.EpisodeDevice {
@@ -235,6 +269,9 @@ func render(v state.FleetView, eps []store.Episode, o Options, recovery bool) (C
 		g.Lines = append(g.Lines, l)
 	}
 	sort.SliceStable(order, func(i, j int) bool {
+		if order[i].console != order[j].console {
+			return order[i].console
+		}
 		if order[i].missing != order[j].missing {
 			return order[i].missing
 		}
@@ -246,17 +283,30 @@ func render(v state.FleetView, eps []store.Episode, o Options, recovery bool) (C
 			if g.Lines[i].rank != g.Lines[j].rank {
 				return g.Lines[i].rank < g.Lines[j].rank
 			}
-			return strings.ToLower(g.Lines[i].Host) < strings.ToLower(g.Lines[j].Host)
+			if hi, hj := strings.ToLower(g.Lines[i].Host), strings.ToLower(g.Lines[j].Host); hi != hj {
+				return hi < hj
+			}
+			return g.Lines[i].State < g.Lines[j].State // the console's lines have no host
 		})
 		p.Groups = append(p.Groups, *g)
 	}
 	n, c := len(eps), len(order)
+	if nConsole > 0 {
+		c-- // the console group is not a customer
+	}
 	kind := mail.KindAlert
 	if recovery {
 		kind = mail.KindRecovery
-		p.Title = count(n, "alarm", "alarms") + " resolved at " + count(c, "customer", "customers")
+	}
+	if nConsole == 0 {
+		if recovery {
+			p.Title = count(n, "alarm", "alarms") + " resolved at " + count(c, "customer", "customers")
+		} else {
+			p.Title = count(n, "new alarm", "new alarms") + " at " + count(c, "customer", "customers")
+		}
 	} else {
-		p.Title = count(n, "new alarm", "new alarms") + " at " + count(c, "customer", "customers")
+		p.HasConsole, p.OnlyConsole = true, nConsole == n
+		p.Title = consoleTitle(recovery, n, nConsole, c, firstConsole)
 	}
 	var text, html bytes.Buffer
 	if err := textTmpl.Execute(&text, p); err != nil {
@@ -268,6 +318,42 @@ func render(v state.FleetView, eps []store.Episode, o Options, recovery bool) (C
 	// The subject is counts only: fixed words and two numbers fit the sender's limit at any fleet size,
 	// and no customer or host name rides in a header.
 	return Content{Kind: kind, Subject: "[CryoBackup] " + p.Title, Text: text.String(), HTML: html.String(), Inline: markInline()}, nil
+}
+
+// consoleGroupKey is the key of the console's group among the customers' (no customer id has a NUL).
+const consoleGroupKey = "\x00console"
+
+// consoleTitle is the title, and with it the subject, of a message that carries console conditions:
+// the condition's own title when it is the only alarm, else fixed words and numbers
+// ("3 new alarms: 1 on the console, 2 at 1 customer"), so no host or customer name rides in a header.
+func consoleTitle(recovery bool, total, nConsole, customers int, first string) string {
+	base, _ := splitConsoleAlarm(first)
+	switch {
+	case total == 1 && recovery:
+		return "Resolved: " + lowerFirst(state.BannerTitle(base))
+	case total == 1:
+		return state.BannerTitle(base)
+	}
+	word, words := "new alarm", "new alarms"
+	if recovery {
+		word, words = "alarm", "alarms"
+	}
+	head := count(total, word, words)
+	if recovery {
+		head += " resolved"
+	}
+	if nConsole == total {
+		return head + " on the console"
+	}
+	return head + ": " + strconv.Itoa(nConsole) + " on the console, " + strconv.Itoa(total-nConsole) + " at " + count(customers, "customer", "customers")
+}
+
+// lowerFirst lowercases the first letter of a title, unless it opens with an acronym ("API").
+func lowerFirst(s string) string {
+	if len(s) > 1 && s[1] >= 'A' && s[1] <= 'Z' {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
 }
 
 // when is t in the display zone with the zone named; "unknown" for a zero time.
