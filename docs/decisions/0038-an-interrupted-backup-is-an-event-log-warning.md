@@ -17,7 +17,8 @@ nothing at all after a power cut. A restore in the same situation writes 1021.
 3. One interrupted run writes one 1013. The process that closes the run in the journal writes the event: the stopping agent when
    it could close the run, otherwise the next start.
 4. A backup that was cancelled (by the console or by the agent's own rules) still writes no event: somebody asked for it, and the
-   run record says so.
+   run record says so. The one exception follows from point 3: when the journal could not take that end, the run is on record as
+   abandoned, and the next start writes 1013 for it (see Consequences).
 
 ## Consequences
 

@@ -391,9 +391,9 @@ func moveAside(dir, target string) (secureErr, err error) {
 }
 
 // retryableMoveErr reports whether err, from scanForReparse or from the open
-// or the rename of moveAside, is the sign of a file or directory held for a moment by a virus
-// scanner or indexer: ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION. No other
-// error is retried.
+// or the rename of moveAside, is the sign of a file or directory held for a
+// moment by a virus scanner or indexer: ERROR_ACCESS_DENIED or
+// ERROR_SHARING_VIOLATION. No other error is retried.
 func retryableMoveErr(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }

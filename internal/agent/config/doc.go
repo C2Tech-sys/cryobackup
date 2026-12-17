@@ -46,9 +46,10 @@
 // ERROR_SHARING_VIOLATION is retried with growing waits, about five seconds in
 // all, every try with a fresh scan for reparse points and without using up a
 // name; the last error is then returned as it came. The quarantine's top
-// directory then gets the owner Administrators and an admin-only DACL with SetKernelObjectSecurity (no
-// propagation into the tree, best effort). Quarantines lists them by
-// "<stamp>-<suffix>" (the stamp alone for the pre-FIX10 shape).
+// directory then gets the owner Administrators and an admin-only DACL with
+// SetKernelObjectSecurity (no propagation into the tree, best effort).
+// Quarantines lists them by "<stamp>-<suffix>" (the stamp alone for the
+// pre-FIX10 shape).
 //
 // The untrusted-repair-required verdict (Verdict, ReadVerdict, WriteVerdict,
 // ClearVerdict) records an elevated refusal until a successful quarantine
