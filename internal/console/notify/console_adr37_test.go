@@ -438,9 +438,10 @@ func TestConsoleRestartMidOutage(t *testing.T) {
 }
 
 // Console and device alarms of one pass share one message; the subject counts only.
+// The console group comes first even when a customer sorts before the word "Console".
 func TestConsoleAndDeviceInOneMessage(t *testing.T) {
 	c := newCW(t)
-	site := c.site("Summit Eye Care", 2)
+	site := c.site("Acme Dental", 2)
 	c.show(crit("C01", gatewayDown))
 	c.pass()
 	c.clk.Advance(ConsoleMailAfter)
@@ -453,15 +454,15 @@ func TestConsoleAndDeviceInOneMessage(t *testing.T) {
 	if m.Subject != "[CryoBackup] 3 new alarms: 1 on the console, 2 at 1 customer" {
 		t.Fatalf("subject %q", m.Subject)
 	}
-	if i, j := strings.Index(m.Text, "\nConsole\n"), strings.Index(m.Text, "\nSummit Eye Care\n"); i < 0 || j < 0 || i > j {
+	if i, j := strings.Index(m.Text, "\nConsole\n"), strings.Index(m.Text, "\nAcme Dental\n"); i < 0 || j < 0 || i > j {
 		t.Fatalf("the console group should come first:\n%s", m.Text)
 	}
-	for _, want := range []string{"[Gateway unreachable] since ", gatewayDown, "[FAILED] SUM-PC-01", "Acknowledge or snooze a device or", "an alarm of the console cannot be"} {
+	for _, want := range []string{"[Gateway unreachable] since ", gatewayDown, "[FAILED] ACM-PC-01", "Acknowledge or snooze a device or", "an alarm of the console cannot be"} {
 		if !strings.Contains(m.Text, want) {
 			t.Errorf("text lacks %q:\n%s", want, m.Text)
 		}
 	}
-	if strings.Contains(m.Subject, "Summit") || strings.Contains(m.Subject, "SUM-PC") {
+	if strings.Contains(m.Subject, "Acme") || strings.Contains(m.Subject, "ACM-PC") {
 		t.Errorf("a name in the subject: %q", m.Subject)
 	}
 	// Both end: one recovery notice for the three.
