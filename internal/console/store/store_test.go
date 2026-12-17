@@ -92,8 +92,8 @@ func TestOpenAppliesMigrationsAndReopenIsNoop(t *testing.T) {
 	s, err := Open(ctx, Options{Path: path, Clock: clk.Now})
 	ok(t, err)
 	tables, indexes := countObjects(t, s)
-	if tables != 36 || indexes != 113 {
-		t.Fatalf("schema has %d tables and %d indexes, want 36 and 113 (same as replica/schema_test.py)", tables, indexes)
+	if tables != 36 || indexes != 114 {
+		t.Fatalf("schema has %d tables and %d indexes, want 36 and 114 (same as replica/schema_test.py)", tables, indexes)
 	}
 	if v := must[int](t)(s.SchemaVersion(ctx)); v != 9 {
 		t.Fatalf("SchemaVersion = %d, want 9", v)
@@ -131,7 +131,7 @@ func TestOpenAppliesMigrationsAndReopenIsNoop(t *testing.T) {
 	if created2 != created {
 		t.Fatalf("re-open re-applied the migration (created_at %d -> %d)", created, created2)
 	}
-	if tb, ix := countObjects(t, s2); tb != 36 || ix != 113 {
+	if tb, ix := countObjects(t, s2); tb != 36 || ix != 114 {
 		t.Fatalf("after re-open: %d tables, %d indexes", tb, ix)
 	}
 }
