@@ -1,9 +1,13 @@
 package restic
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// lockIDRE is a repository lock id as "list locks" prints it.
+var lockIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // RestoreOptions describes one "restic restore" run (architecture §6.3, engine §1.12).
 type RestoreOptions struct {
@@ -257,6 +261,31 @@ func CatConfig(c Common) (Command, error) {
 		return Command{}, err
 	}
 	return Command{Kind: KindCatConfig, Args: c.tail([]string{"cat", "config"})}, nil
+}
+
+// ListLocks builds "list locks --no-lock": the ids of the locks in the
+// repository, one per line, which the agent reads after an unlock (PL-F). It
+// runs with --no-lock because reading the locks must not add one. It keeps
+// KindUnlock: it is a step of the unlock check, and the supervisor captures the
+// stdout of that kind.
+func ListLocks(c Common) (Command, error) {
+	if err := c.validate(); err != nil {
+		return Command{}, err
+	}
+	return Command{Kind: KindUnlock, Args: c.tail([]string{"list", "locks", "--no-lock"})}, nil
+}
+
+// CatLock builds "cat lock ID --no-lock": one lock object as JSON. id must be
+// 64 lowercase hex digits, the form "list locks" prints; anything else could be
+// read as a flag, so it is an error.
+func CatLock(id string, c Common) (Command, error) {
+	if err := c.validate(); err != nil {
+		return Command{}, err
+	}
+	if !lockIDRE.MatchString(id) {
+		return Command{}, invalid("cat lock: id must be 64 lowercase hex digits")
+	}
+	return Command{Kind: KindUnlock, Args: c.tail([]string{"cat", "lock", id, "--no-lock"})}, nil
 }
 
 // StatsMode is a value of "restic stats --mode". "debug" is deliberately not

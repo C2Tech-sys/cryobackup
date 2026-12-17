@@ -123,8 +123,6 @@ func without(ids, drop []string) []string {
 // maxLocksChecked bounds the locks verifyUnlock reads one by one.
 const maxLocksChecked = 64
 
-var lockIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
 // verifyUnlock reads the locks left in the repository after an unlock that
 // succeeded ("restic list locks", then "restic cat lock" for each, both
 // --no-lock) and returns the entries of ids whose lock is still there. An
@@ -144,7 +142,11 @@ func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 	if err != nil {
 		return ids
 	}
-	list, err := a.resticDocument(ctx, []string{"list", "locks", "--no-lock"})
+	listCmd, err := restic.ListLocks(restic.Common{})
+	if err != nil {
+		return ids
+	}
+	list, err := a.resticDocument(ctx, listCmd)
 	if err != nil {
 		return ids
 	}
@@ -157,11 +159,15 @@ func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 		if id == "" {
 			continue
 		}
-		if !lockIDRE.MatchString(id) || checked == maxLocksChecked {
+		if checked == maxLocksChecked {
 			return ids
 		}
 		checked++
-		b, err := a.resticDocument(ctx, []string{"cat", "lock", id, "--no-lock"})
+		catCmd, err := restic.CatLock(id, restic.Common{}) // refuses anything but a lock id
+		if err != nil {
+			return ids
+		}
+		b, err := a.resticDocument(ctx, catCmd)
 		if err != nil {
 			return ids
 		}
@@ -187,11 +193,12 @@ func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 	return kept
 }
 
-// resticDocument runs one read-only restic command of the unlock check and
-// returns its stdout; a run that does not exit 0 is an error. It runs as kind
-// unlock, a step of the unlock (the supervisor captures an unlock's stdout).
-func (a *Agent) resticDocument(ctx context.Context, args []string) ([]byte, error) {
-	spec, err := a.baseSpec(restic.Command{Kind: restic.KindUnlock, Args: args})
+// resticDocument runs one read-only restic command of the unlock check
+// (restic.ListLocks, restic.CatLock) and returns its stdout; a run that does
+// not exit 0 is an error. Those builders give kind unlock, a step of the
+// unlock (the supervisor captures an unlock's stdout).
+func (a *Agent) resticDocument(ctx context.Context, cmd restic.Command) ([]byte, error) {
+	spec, err := a.baseSpec(cmd)
 	if err != nil {
 		return nil, err
 	}

@@ -18,8 +18,8 @@
 //
 // # Building commands
 //
-// Backup, Restore, Snapshots, Ls, Find, Dump, Unlock, CatConfig, Stats,
-// Version, Forget, Prune and Check return a Command: a Kind and the argument
+// Backup, Restore, Snapshots, Ls, Find, Dump, Unlock, CatConfig, ListLocks,
+// CatLock, Stats, Version, Forget, Prune and Check return a Command: a Kind and the argument
 // vector after the program name. A builder validates every option and returns
 // an error that wraps ErrInvalidOption (never containing the offending value)
 // instead of producing a command line restic would reject or, worse, accept.
