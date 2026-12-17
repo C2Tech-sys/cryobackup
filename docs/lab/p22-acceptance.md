@@ -43,15 +43,17 @@ repositories) ends on day 45, and continuing needs a new ADR.
 | `cryo-maintain` stopped | 2026-12-16 21:11:03 to 21:13:46 | C07, critical, and C02b, warning | by 21:13:33 (first failed probe 21:11:07); clear after the probe of 21:14:03 | none | board: no; mail: **yes** |
 | `rclone-gateway` stopped, repeated on the build of ADR 0037 (98ffd12) | 2026-12-17 15:18:38 to 15:24:34 | C01, critical | alarm opened 15:20:42 (board not looked at), closed 15:25:55 | alert 15:23:46, resolved 15:25:56 | no |
 | `cryo-maintain` stopped, repeated on 98ffd12 | 2026-12-17 15:27:29 to 15:31:45 | C07, critical | alarm opened 15:27:56 (board not looked at), closed 15:32:56 | alert 15:30:52, resolved 15:32:58 | no |
-| mail relay unreachable (port 587 dropped), repeated on 98ffd12 | 2026-12-17 15:34:54 to 15:48:14 | C03, critical | alarm opened 15:37:58 (board not looked at), closed 15:48:59 | none by design; the heartbeat ping was withheld at 15:41:19 and 15:46:25 and sent again at 15:51:36 (15 min 36 s between two pings) | no, if the outside monitor called: to be confirmed by the operator |
+| mail relay unreachable (port 587 dropped), repeated on 98ffd12 | 2026-12-17 15:34:54 to 15:48:14 | C03, critical | alarm opened 15:37:58 (board not looked at), closed 15:48:59 | none by design; the heartbeat ping was withheld at 15:41:19 and 15:46:25 and sent again at 15:51:36 (15 min 36 s between two pings) | yes: the outside monitor sent nothing, its check (period 5 min, grace 15 min) allowed 20 minutes without a ping |
+| mail relay unreachable (port 587 dropped), monitor set to period 5 min and grace 10 min | 2026-12-17 17:02:06 to 17:23:59 | C03, critical | alarm opened 17:04:44 (board not looked at), closed 17:24:38 | none by design; the heartbeat ping was withheld at 17:11:05, 17:15:51 and 17:21:16 and sent again at 17:26:24 (20 min 4 s between two pings); the operator got the monitor's "down" and "up" mails | no |
 | agent service stopped on the pilot PC | | | | | |
 | pilot PC asleep past a scheduled run | | | | | |
 
 The first three rows (2026-12-16) found that a console condition (C01, C03, C07 and the like) was shown on the board and in
 the next daily digest but never mailed when it started. [ADR 0037](../decisions/0037-critical-console-conditions-are-mailed.md)
 changed that, and the 2026-12-17 rows repeat the same outages on the build that carries it: one alert and one recovery mail
-each for C01 and C07, and a withheld ping for C03. Open against criterion 1: the operator's confirmation that the outside
-monitor alerted during the mail outage, through a channel that does not use the same relay, and the two pilot PC rows.
+each for C01 and C07 (the operator confirmed they arrived), and a withheld ping for C03. The outside monitor did not alert on that
+missing ping the first time, because its check allowed 20 minutes; with the grace time cut to 10 minutes the repeat was alerted and
+resolved, by e-mail the monitor sends itself, not through our relay. Open against criterion 1: the two pilot PC rows.
 
 SLA tally over the pilot: scheduled runs ____ , in SLA ____ , device-off windows excluded ____ , result ____ %.
 

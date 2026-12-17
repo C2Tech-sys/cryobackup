@@ -320,8 +320,9 @@ alarms of that pass. One recovery notice follows when it ends. Warnings stay on 
 - **C03 (alert e-mail cannot be delivered) and C06 (alerting stalled) are never mailed**: the relay that fails
   would carry the message, and the job that stalled would send it. While C03 has stood for 2 minutes the
   heartbeat ping is withheld, so the outside monitor reports the missing ping (System page: `healthcheck-ping`,
-  class `mail_failing`). Without `healthcheck_ping.url`, or with a monitor that mails through the same relay, a
-  mail outage is visible on the board only. When sends have failed, C03 ends with the next message the relay
+  class `mail_failing`). Without `healthcheck_ping.url`, with a monitor that mails through the same relay, or with a
+  check on the monitor that allows a longer gap than the outage (set period 5 minutes, grace 10 minutes for the default
+  interval), a mail outage is visible on the board only. When sends have failed, C03 ends with the next message the relay
   accepts for a configured recipient, not with a passing connection check: from the e-mail settings page
   (`/settings/email`) send a test mail **to an address that receives the alerts** rather than wait for the next
   digest. A test to any other address does not end it. Do the same after changing the relay or putting a removed

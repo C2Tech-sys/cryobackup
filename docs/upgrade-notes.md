@@ -332,8 +332,14 @@ to 65535. A refused URL stops the console from starting, with a message that nam
 never repeats the URL (it usually carries the monitor's token). `cryo-console doctor` shows the
 problem before the upgrade is applied. The ping stays off while the URL is empty, the default.
 
-Two things to know about the ping:
+Three things to know about the ping:
 
+- **Set the period and the grace time of the check on the monitor's side**; the console cannot see them, and they
+  decide whether an outage is reported at all. For the default interval of 300 seconds use a period of 5 minutes and a
+  grace time of 10 minutes.
+  The interval varies by 10 %, so one lost ping or a restart of the console can leave about 12 minutes between two pings;
+  15 minutes without one is a real outage. For another interval: period = the interval, grace = twice the interval. Then
+  test it: the monitor's alert has to arrive, through a channel that does not use the console's mail relay.
 - The proxy environment variables (`HTTPS_PROXY`, `NO_PROXY`) are honoured. An https ping goes
   through the proxy as a tunnel, so the proxy sees the monitor's host name, never the path, the
   query or the token in them.
