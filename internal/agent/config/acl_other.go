@@ -65,6 +65,10 @@ func moveAside(dir, target string) (secureErr, err error) {
 	return fmt.Errorf("%w: no ACL to restrict the quarantine with on this platform", ErrACLNotApplied), nil
 }
 
+// retryableMoveErr is false off Windows: rename(2) has no counterpart of a
+// scanner's handle blocking a directory rename.
+func retryableMoveErr(err error) bool { return false }
+
 // ReadOwnerAndDACL has no meaning off Windows: it reports ErrACLNotApplied.
 func ReadOwnerAndDACL(path string) (string, error) {
 	return "", fmt.Errorf("%w: no SYSTEM/Administrators ACL on this platform", ErrACLNotApplied)

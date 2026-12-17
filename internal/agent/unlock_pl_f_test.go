@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -239,8 +240,11 @@ func TestFailedUnlockKeepsTheIntent(t *testing.T) {
 	waitFor(t, "every attempt", 20*time.Second, func() bool { return calls.Load() >= 5 })
 	time.Sleep(200 * time.Millisecond)
 	run.stop()
-	if v := plfKV(t, o.StateDir, journal.KVUnlockIntent); v != plbRestoreID {
-		t.Fatalf("unlock intent after a failed unlock = %q, want %q", v, plbRestoreID)
+	// The agent also ran its scheduled backup; on a loaded PC the stop may have to kill that
+	// restic, which rightly adds an entry of its own. This test is about the restore's.
+	has := func(v string) bool { return slices.Contains(strings.Split(v, ","), plbRestoreID) }
+	if v := plfKV(t, o.StateDir, journal.KVUnlockIntent); !has(v) {
+		t.Fatalf("unlock intent after a failed unlock = %q, want %q in it", v, plbRestoreID)
 	}
 	calls.Store(0)
 	o.startUnlockRun = func(context.Context, []string) (unlockResult, error) {
@@ -251,8 +255,8 @@ func TestFailedUnlockKeepsTheIntent(t *testing.T) {
 	waitFor(t, "the retry on the next start", 20*time.Second, func() bool { return calls.Load() >= 1 })
 	time.Sleep(200 * time.Millisecond)
 	run.stop()
-	if v := plfKV(t, o.StateDir, journal.KVUnlockIntent); v != "" {
-		t.Errorf("unlock intent after the next start's success = %q, want none", v)
+	if v := plfKV(t, o.StateDir, journal.KVUnlockIntent); has(v) {
+		t.Errorf("unlock intent after the next start's success = %q, want %q gone", v, plbRestoreID)
 	}
 }
 

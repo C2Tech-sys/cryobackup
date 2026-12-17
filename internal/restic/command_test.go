@@ -10,6 +10,9 @@ import (
 
 const snapID = "3ed466cdb2f1a8bb7a1d5c5d2d5b1d2f0f0a1b2c3d4e5f60718293a4b5c6d7e8"
 
+// lockID is a well-formed repository lock id: 64 lowercase hex digits.
+const lockID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 func argsOf(t *testing.T, c Command, err error) []string {
 	t.Helper()
 	if err != nil {
@@ -426,6 +429,10 @@ func TestReadOnlyCommandsGolden(t *testing.T) {
 		{"unlock remove-all", func() (Command, error) { return Unlock(true, common) }, KindUnlock, cat([]string{"unlock", "--remove-all"}, tail)},
 		{"cat config", func() (Command, error) { return CatConfig(Common{}) }, KindCatConfig, []string{"cat", "config"}},
 		{"cat config common", func() (Command, error) { return CatConfig(common) }, KindCatConfig, cat([]string{"cat", "config"}, tail)},
+		{"list locks", func() (Command, error) { return ListLocks(Common{}) }, KindUnlock, []string{"list", "locks", "--no-lock"}},
+		{"list locks common", func() (Command, error) { return ListLocks(common) }, KindUnlock, cat([]string{"list", "locks", "--no-lock"}, tail)},
+		{"cat lock", func() (Command, error) { return CatLock(lockID, Common{}) }, KindUnlock, []string{"cat", "lock", lockID, "--no-lock"}},
+		{"cat lock common", func() (Command, error) { return CatLock(lockID, common) }, KindUnlock, cat([]string{"cat", "lock", lockID, "--no-lock"}, tail)},
 		{"stats raw", func() (Command, error) { return Stats(StatsRawData, "", Common{}) }, KindStats, []string{"stats", "--json", "--mode", "raw-data"}},
 		{"stats restore-size host", func() (Command, error) { return Stats(StatsRestoreSize, "dev-1", common) }, KindStats, cat([]string{"stats", "--json", "--mode", "restore-size", "--host", "dev-1"}, tail)},
 		{"stats files-by-contents", func() (Command, error) { return Stats(StatsFilesByContents, "", Common{}) }, KindStats, []string{"stats", "--json", "--mode", "files-by-contents"}},
@@ -471,6 +478,14 @@ func TestReadOnlyCommandsErrors(t *testing.T) {
 		{"dump file bad common", func() (Command, error) { return DumpFileStdout(snapID, "/x", Common{LimitUpload: -1}) }},
 		{"unlock bad common", func() (Command, error) { return Unlock(false, Common{RetryLock: -1}) }},
 		{"cat config bad common", func() (Command, error) { return CatConfig(Common{LimitUpload: -1}) }},
+		{"list locks bad common", func() (Command, error) { return ListLocks(Common{RetryLock: -1}) }},
+		{"cat lock bad common", func() (Command, error) { return CatLock(lockID, Common{LimitUpload: -1}) }},
+		{"cat lock empty id", func() (Command, error) { return CatLock("", Common{}) }},
+		{"cat lock flag-like id", func() (Command, error) { return CatLock("--remove-all", Common{}) }},
+		{"cat lock short id", func() (Command, error) { return CatLock(lockID[:63], Common{}) }},
+		{"cat lock long id", func() (Command, error) { return CatLock(lockID+"a", Common{}) }},
+		{"cat lock upper-case id", func() (Command, error) { return CatLock(strings.ToUpper(lockID), Common{}) }},
+		{"cat lock id with newline", func() (Command, error) { return CatLock(lockID[:63]+"\n", Common{}) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -522,6 +537,10 @@ func allCommands(extra []string) map[string]Command {
 	add("unlock remove-all", c, err)
 	c, err = CatConfig(common)
 	add("cat config", c, err)
+	c, err = ListLocks(common)
+	add("list locks", c, err)
+	c, err = CatLock(lockID, common)
+	add("cat lock", c, err)
 	for _, m := range []StatsMode{StatsRestoreSize, StatsFilesByContents, StatsBlobsPerFile, StatsRawData} {
 		c, err = Stats(m, "h", common)
 		add("stats "+string(m), c, err)
@@ -605,15 +624,17 @@ func TestExtraRejectsForbiddenFlags(t *testing.T) {
 		"restore": func(c Common) (Command, error) {
 			return Restore(RestoreOptions{Common: c, SnapshotID: snapID, Target: "t"})
 		},
-		"snapshots": func(c Common) (Command, error) { return Snapshots("", c) },
-		"ls":        func(c Common) (Command, error) { return Ls(snapID, "/", c) },
-		"find":      func(c Common) (Command, error) { return Find(FindOptions{Common: c, Pattern: "p"}) },
-		"dump":      func(c Common) (Command, error) { return Dump(snapID, "/p", "t", c) },
-		"dump tar":  func(c Common) (Command, error) { return DumpTarStdout(snapID, "/p", c) },
-		"dump file": func(c Common) (Command, error) { return DumpFileStdout(snapID, "/p", c) },
-		"unlock":    func(c Common) (Command, error) { return Unlock(false, c) },
-		"cat":       func(c Common) (Command, error) { return CatConfig(c) },
-		"stats":     func(c Common) (Command, error) { return Stats(StatsRawData, "", c) },
+		"snapshots":  func(c Common) (Command, error) { return Snapshots("", c) },
+		"ls":         func(c Common) (Command, error) { return Ls(snapID, "/", c) },
+		"find":       func(c Common) (Command, error) { return Find(FindOptions{Common: c, Pattern: "p"}) },
+		"dump":       func(c Common) (Command, error) { return Dump(snapID, "/p", "t", c) },
+		"dump tar":   func(c Common) (Command, error) { return DumpTarStdout(snapID, "/p", c) },
+		"dump file":  func(c Common) (Command, error) { return DumpFileStdout(snapID, "/p", c) },
+		"unlock":     func(c Common) (Command, error) { return Unlock(false, c) },
+		"cat":        func(c Common) (Command, error) { return CatConfig(c) },
+		"list locks": func(c Common) (Command, error) { return ListLocks(c) },
+		"cat lock":   func(c Common) (Command, error) { return CatLock(lockID, c) },
+		"stats":      func(c Common) (Command, error) { return Stats(StatsRawData, "", c) },
 		"forget": func(c Common) (Command, error) {
 			return Forget(ForgetOptions{Common: c, Host: "h", KeepWithin: "1d"})
 		},

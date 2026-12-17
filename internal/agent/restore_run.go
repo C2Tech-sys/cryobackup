@@ -222,6 +222,14 @@ func (a *Agent) endedByStop(res supervisor.Result) bool {
 // success clears the unlock intent it was started for (the stopped restore's
 // run among them when its restic had to be killed); a failure is logged and
 // keeps the intent for the next start.
+//
+// While the agent is stopping, this runs inside the service stop, so it does
+// the unlock alone: the lock check (a list and one read per lock) can take
+// minutes on a slow gateway, so verifyUnlock reads nothing more once the stop
+// has come, before the check or in the middle of it. The intent is then kept
+// whole, and the next start's startUnlock unlocks again and verifies. When the
+// agent is not stopping (a restore cancelled while the service goes on) no
+// start is coming, so the check and the clearing happen here.
 func (a *Agent) restoreUnlock(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -232,6 +240,11 @@ func (a *Agent) restoreUnlock(id string) {
 		return
 	}
 	a.clearUnlockIntent(ctx, without(ids, r.kept))
+	if len(r.kept) > 0 && a.isStopping() {
+		a.log.Info("restic unlock after the stopped restore ran; the unlock intent is kept and the next agent start checks the locks it left",
+			"restore", id, "runs", len(r.kept))
+		return
+	}
 	if len(r.kept) > 0 {
 		a.log.Warn("restic unlock after the stopped restore ran but a lock of a stopped run remains; the next agent start tries again",
 			"restore", id, "runs_left", len(r.kept))
@@ -259,9 +272,10 @@ const startUnlockTimeout = 2 * time.Minute
 // (journal.KVRestoreEventSent) gets none here. A backup or restore also means
 // a restic child died with the process: backup and restore both take a
 // repository lock, and a killed restic leaves it, so the run joins the
-// persisted unlock intent that Run works off (startUnlock). A run closed by a
-// graceful stop was closed by that process, not by this start, so it is not
-// here.
+// persisted unlock intent that Run works off (startUnlock). A backup also gets
+// the Event Log 1013 of ADR 0038, whichever of interrupted and abandoned it was
+// closed as. A run closed by a graceful stop was closed by that process, not by
+// this start, so it is not here.
 func (a *Agent) noteClosedAtStart(ctx context.Context, r api.RunRecord) {
 	switch r.Kind {
 	case restic.KindRestore:
@@ -274,6 +288,11 @@ func (a *Agent) noteClosedAtStart(ctx context.Context, r api.RunRecord) {
 		}
 		a.addUnlockIntent(ctx, r.ID)
 	case restic.KindBackup:
+		// Interrupted or abandoned: the run was closed by this start, so this
+		// start writes its one 1013. It follows the journal: a backup that was
+		// cancelled or failed, but whose end the journal could not take, is on
+		// record as abandoned and gets one too.
+		a.eventLog("warning", eventBackupInterrupted, backupInterruptedMessage(r.Outcome))
 		a.addUnlockIntent(ctx, r.ID)
 	}
 }

@@ -183,6 +183,7 @@ Wrapper exit codes:
 | 1010 | information | a backup finished (success or partial) |
 | 1011 | error | a backup failed, with its error class |
 | 1012 | warning | a backup was deferred, with the reason |
+| 1013 | warning | a backup was interrupted: the agent stopped or the machine shut down or lost power while it ran (ADR 0038); it is tried again by the normal schedule. One per run, written by the process that closes the run. A cancelled backup writes none |
 | 1020 | information | a restore to this device finished (restored, or restored with errors; ADR 0027) |
 | 1021 | error | a restore to this device failed, was cancelled or interrupted, with its class (or a restore record or side folder that could not be secured) |
 

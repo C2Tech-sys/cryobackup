@@ -40,6 +40,13 @@ const (
 	// none. "unlock" does not remove them (a lock restic did not see as
 	// stale).
 	Locks = "CRYO_FAKE_LOCKS"
+	// Snapshots changes what "snapshots" does: "hang" waits for the interrupt
+	// and exits 130, "fail" exits 1 with a network error, "fail_quiet" exits 1
+	// with no output at all; unset, it lists the fixture's snapshots.
+	Snapshots = "CRYO_FAKE_SNAPSHOTS"
+	// Gate, "<command>|<file>", holds the first word's command ("unlock",
+	// "cat") back until the file exists, so a test can act while it runs.
+	Gate = "CRYO_FAKE_GATE"
 )
 
 // Dir is the fixture directory of restic 0.19.1.
@@ -98,6 +105,23 @@ func MaybeRun() {
 		replay(os.Stdout, "version.json", 0)
 		os.Exit(0)
 	case "snapshots":
+		switch os.Getenv(Snapshots) {
+		case "hang":
+			// Until the interrupt, like a restic reading a slow repository: exit 130.
+			c := make(chan os.Signal, 1)
+			signal.Notify(c, os.Interrupt)
+			select {
+			case <-c:
+				os.Exit(130)
+			case <-time.After(time.Minute):
+				os.Exit(0)
+			}
+		case "fail":
+			fmt.Fprintln(os.Stderr, `{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at rest:https://gateway.example/dev/: dial tcp 10.0.0.9:443: connect: connection refused"}`)
+			os.Exit(1)
+		case "fail_quiet":
+			os.Exit(1)
+		}
 		replay(os.Stdout, "snapshots.json", 0)
 		os.Exit(0)
 	case "backup":
@@ -113,6 +137,7 @@ func MaybeRun() {
 		}
 		os.Exit(2)
 	case "cat":
+		waitAtGate("cat")
 		if len(args) > 2 && args[1] == "lock" {
 			for _, l := range fakeLocks() {
 				if l[0] == args[2] {
@@ -125,12 +150,30 @@ func MaybeRun() {
 		}
 		os.Exit(2)
 	case "unlock":
+		waitAtGate("unlock")
 		if n := os.Getenv(UnlockRemoved); n != "" {
 			fmt.Println("successfully removed " + n + " locks")
 		}
 		os.Exit(0)
 	}
 	os.Exit(2)
+}
+
+// waitAtGate waits for the file of Gate when it names cmd; after a minute it
+// ends the fake with an error instead of hanging the test.
+func waitAtGate(cmd string) {
+	name, file, ok := strings.Cut(os.Getenv(Gate), "|")
+	if !ok || name != cmd {
+		return
+	}
+	for i := 0; i < 1200; i++ {
+		if _, err := os.Stat(file); err == nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	fmt.Fprintln(os.Stderr, "fake restic: the gate file never came")
+	os.Exit(1)
 }
 
 // fakeLocks parses Locks into [id, hostname, pid] triples.

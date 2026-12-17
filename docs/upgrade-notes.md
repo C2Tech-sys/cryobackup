@@ -12,6 +12,32 @@ create the -shm file next to it, and doctor says so when it cannot. On a databas
 schema version, the version the first start will migrate it to and the pending migrations, and
 reports the checks that need the new schema as NOT CHECKED.
 
+## The next agent release: Event Log 1013, a calmer service stop, a patient `--repair-acl`
+
+Install the new MSI over the old one, as for any agent release ([`deploy/windows/README.md`](../deploy/windows/README.md)). The
+console is not involved: no wire format, journal schema or recorded outcome changes, and a console of any version in use works
+with it. No setting.
+
+- **A backup that the agent's stop interrupted writes Event Log 1013, a warning** ([ADR 0038](decisions/0038-an-interrupted-backup-is-an-event-log-warning.md)):
+  the service stopped, the machine shut down, or the power went while a backup ran. The text is `backup interrupted:`
+  and how the run ended (`interrupted`, or `abandoned` for a run the next start finds open after a power cut), never a path. It is
+  one event per run, written by the process that closes the run in the journal, so after a power cut it appears at the next start. A
+  backup that was cancelled writes none. An RMM rule that matches 1010 to 1012 is unaffected; add 1013 to a rule that
+  should see interrupted backups. Nothing is lost: the schedule and catch-up try the run again.
+- **`--repair-acl` waits for a held file.** Moving an untrusted state directory aside used to stop at the first "Access is
+  denied", which a virus scanner or indexer that holds a file in the tree for a moment can cause. It now retries that error
+  and "sharing violation" for about 5 seconds, scanning the tree for reparse points again before each try. A file that stays
+  held fails as before, after those 5 seconds; any other error fails at once.
+- **The service stops sooner after a restore was cut short.** The unlock that follows a stopped restore no longer reads the
+  repository's locks while the service is stopping (on a slow gateway that could hold the stop for up to two minutes). The
+  start that follows unlocks again and checks them.
+- **The unlock check no longer loses a lock to a reused process id.** An entry the agent keeps for a restic it killed stays
+  until that process's lock is gone from the repository, even when Windows has given the same process id to a restic that
+  runs now.
+- **`agent.log`:** a service stop that cuts the snapshot listing after a backup is one INFO line
+  (`snapshot list was cut short by the service stop`, class `interrupted`); it was a WARN with an empty class. The WARN for any
+  other failure now always carries a class.
+
 ## Critical console conditions are mailed (ADR 0037, schema 9)
 
 This build mails a critical condition of the console itself, and lets the heartbeat ping cover a mail outage

@@ -32,7 +32,9 @@ func TestProgressSurvivesSideRuns(t *testing.T) {
 			}()
 			deadline := time.Now().Add(20 * time.Second)
 			for {
-				if _, ok := sup.Progress(); ok {
+				// Progress is "ok" as soon as the child runs, before its first status line is read:
+				// wait for that line, or a loaded PC compares against an empty progress.
+				if p, ok := sup.Progress(); ok && p.FilesDone == 1 {
 					break
 				}
 				if time.Now().After(deadline) {

@@ -4,7 +4,22 @@ import (
 	"fmt"
 
 	"github.com/c2tech-sys/cryobackup/internal/agent/service"
+	"github.com/c2tech-sys/cryobackup/internal/restic"
 )
+
+// eventBackupInterrupted is Event Log 1013, a warning (ADR 0038): a backup that
+// the agent's stop, a shutdown or a power cut ended. One run writes one. The
+// process that closes the run in the journal writes it: the stopping agent, or
+// the next start for a run the stop could not close or nothing stopped
+// gracefully. A cancelled backup writes none.
+const eventBackupInterrupted = 1013
+
+// backupInterruptedMessage is the path-free text of 1013: how the run ended
+// (interrupted, or abandoned when the next start found it open without a stop
+// marker). The same words whichever process writes it.
+func backupInterruptedMessage(o restic.Outcome) string {
+	return "backup interrupted: " + string(o)
+}
 
 // eventSink writes one Event Log line and reports the failure. The running
 // agent drops a failed write (it has its own log); "install" and "enroll" must

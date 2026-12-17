@@ -279,6 +279,7 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 	}
 	if stoppedWaiting {
 		a.journalStoppedBeforeStart(ctx, jctx, &rec)
+		a.noteStoppedBeforeStart(rec)
 		return
 	}
 	// The plan that started this run was made when the machine woke, against
@@ -317,6 +318,9 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 	// The fleet start lease (lease.go, ADR 0005): granted, bypassed (fail
 	// open) or not required starts restic; a refusal does not.
 	lease, verdict := a.acquireLease(ctx, jctx, &rec)
+	if verdict == leaseAbort {
+		a.noteStoppedBeforeStart(rec)
+	}
 	if verdict != leaseStart {
 		return
 	}
@@ -389,8 +393,9 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 		// the stop was pending keeps that code's outcome.
 		rec.Outcome, rec.DeferredReason, rec.ErrorClass = restic.OutcomeDeferred, restic.DeferredGateway, restic.ClassNetwork
 	}
-	if err := a.jr.FinishRun(jctx, rec); err != nil {
-		a.log.Error("run could not be closed in the journal", "run", id, "err", err.Error())
+	finishErr := a.jr.FinishRun(jctx, rec)
+	if finishErr != nil {
+		a.log.Error("run could not be closed in the journal", "run", id, "err", finishErr.Error())
 	}
 	a.log.Info("backup finished", "run", id, "outcome", string(rec.Outcome), "class", string(rec.ErrorClass),
 		"exit", exitOf(rec), "files_failed", rec.Stats.FailedFiles, "cancel_mode", res.CancelMode)
@@ -401,12 +406,32 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 		a.eventLog("error", 1011, "backup failed, class "+string(rec.ErrorClass))
 	case restic.OutcomeDeferred:
 		a.eventLog("warning", 1012, "backup deferred: "+string(rec.DeferredReason))
+	case restic.OutcomeInterrupted:
+		// The run is still open when the journal could not close it: the next
+		// start closes it and writes the 1013 (noteClosedAtStart), so one run
+		// never writes two. (A cancelled backup, the console's or the agent's
+		// own rule, writes none.)
+		if finishErr == nil {
+			a.eventLog("warning", eventBackupInterrupted, backupInterruptedMessage(rec.Outcome))
+		}
 	}
 	_ = emptyDir(a.layout.TempDir())
 
 	if (rec.Outcome == restic.OutcomeSuccess || rec.Outcome == restic.OutcomePartial) && rec.SnapshotID != "" && ctx.Err() == nil {
 		a.clearRunning(id)
 		a.uploadSnapshots(ctx, id, spec)
+	}
+}
+
+// noteStoppedBeforeStart writes the Event Log 1013 of a backup that the service
+// stop ended before restic started (journalStoppedBeforeStart: while it waited
+// for its start lease or for the console after a resume); a cancel writes none.
+// The run was inserted already closed, so when the journal could not take it no
+// open run is left for the next start to close and write the event: this is
+// the only chance, and it is taken.
+func (a *Agent) noteStoppedBeforeStart(rec api.RunRecord) {
+	if rec.Outcome == restic.OutcomeInterrupted {
+		a.eventLog("warning", eventBackupInterrupted, backupInterruptedMessage(rec.Outcome))
 	}
 }
 
@@ -632,8 +657,10 @@ const maxSnapshotsUploaded = 2000
 // uploadSnapshots refreshes the console's snapshot-list cache after a
 // successful backup (§6.3 "snapshots", §5.1): "restic snapshots --json --host
 // <device>", the account name blanked, roots only in Paths. A failure is
-// logged by class and does not affect the run. runID is the backup's: a
-// snapshots restic the supervisor had to kill joins the unlock intent under it.
+// logged by class (never empty) and does not affect the run; a listing that
+// the service stop cut short is an INFO line, class interrupted, not a storage
+// WARN. runID is the backup's: a snapshots restic the supervisor had to kill
+// joins the unlock intent under it.
 func (a *Agent) uploadSnapshots(ctx context.Context, runID string, backupSpec supervisor.Spec) {
 	cmd, err := restic.Snapshots(a.cfg.DeviceID, restic.Common{RetryLock: 2 * time.Minute})
 	if err != nil {
@@ -646,7 +673,16 @@ func (a *Agent) uploadSnapshots(ctx context.Context, runID string, backupSpec su
 	spec.StallAfter, spec.OnProgress = 0, nil
 	res, err := a.runRestic(ctx, runID, spec)
 	if err != nil || res.ExitCode != 0 {
-		a.log.Warn("snapshot list could not be read", "class", string(res.Restic.ErrorClass))
+		if a.snapshotListCutByStop(ctx, res, err) {
+			// The stop ended it: restic was interrupted, the repository did not fail.
+			a.log.Info("snapshot list was cut short by the service stop", "class", string(restic.OutcomeInterrupted))
+			return
+		}
+		class := res.Restic.ErrorClass
+		if class == "" {
+			class = restic.ClassInternal // an error from the supervisor has no class of restic's
+		}
+		a.log.Warn("snapshot list could not be read", "class", string(class))
 		return
 	}
 	snaps, err := restic.DecodeSnapshots(bytes.NewReader(res.Stdout))
@@ -678,6 +714,27 @@ func (a *Agent) uploadSnapshots(ctx context.Context, runID string, backupSpec su
 	if a.consoleWasDown() {
 		a.consoleBack(callSnapshots) // an answer after a failed call: wake the uplink loops (ADR 0018)
 	}
+}
+
+// isStopping reports whether the agent's stop has begun (Run sets the flag
+// before it cancels the runs).
+func (a *Agent) isStopping() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.stopping
+}
+
+// snapshotListCutByStop reports whether the agent's stop (the service stopping,
+// not a cancel and not a limit of the run) ended the snapshot listing: restic
+// was interrupted by it, or the stop came before the child existed.
+func (a *Agent) snapshotListCutByStop(ctx context.Context, res supervisor.Result, err error) bool {
+	if !a.isStopping() && !errors.Is(context.Cause(ctx), supervisor.ErrServiceStop) {
+		return false
+	}
+	if err != nil {
+		return errors.Is(err, supervisor.ErrCancelledBeforeStart)
+	}
+	return a.endedByStop(res)
 }
 
 // parseSize reads restic's size syntax (bytes, or k, m, g, t suffix, 1024-based).

@@ -18,11 +18,12 @@
 //
 // # Building commands
 //
-// Backup, Restore, Snapshots, Ls, Find, Dump, Unlock, CatConfig, Stats,
-// Version, Forget, Prune and Check return a Command: a Kind and the argument
-// vector after the program name. A builder validates every option and returns
-// an error that wraps ErrInvalidOption (never containing the offending value)
-// instead of producing a command line restic would reject or, worse, accept.
+// Backup, Restore, Snapshots, Ls, Find, Dump, Unlock, CatConfig, ListLocks,
+// CatLock, Stats, Version, Forget, Prune and Check return a Command: a Kind
+// and the argument vector after the program name. A builder validates every
+// option and returns an error that wraps ErrInvalidOption (never containing
+// the offending value) instead of producing a command line restic would
+// reject or, worse, accept.
 //
 // The repository location and password never appear in argv. They travel in
 // the environment (Env.Environ), together with the cache directory, the temp

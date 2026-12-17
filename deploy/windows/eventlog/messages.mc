@@ -8,7 +8,8 @@
 ;   1003 agent stopped            1010 backup finished
 ;   1004 state directory refused  1011 backup failed
 ;   1005 lab flag in use          1012 backup deferred
-;   1006 state directory tampered 1020 restore finished
+;   1006 state directory tampered 1013 backup interrupted
+;                                1020 restore finished
 ;                                1021 restore failed
 ;
 ; deploy/windows/eventlog/build-messages.ps1 compiles this file (MinGW windmc
@@ -94,6 +95,12 @@ Language=English
 
 MessageId=1012
 SymbolicName=CRYO_EVENT_1012
+Language=English
+%1%0
+.
+
+MessageId=1013
+SymbolicName=CRYO_EVENT_1013
 Language=English
 %1%0
 .

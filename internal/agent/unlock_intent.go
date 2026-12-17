@@ -123,28 +123,38 @@ func without(ids, drop []string) []string {
 // maxLocksChecked bounds the locks verifyUnlock reads one by one.
 const maxLocksChecked = 64
 
-var lockIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
 // verifyUnlock reads the locks left in the repository after an unlock that
 // succeeded ("restic list locks", then "restic cat lock" for each, both
 // --no-lock) and returns the entries of ids whose lock is still there. An
 // unlock can succeed and keep a lock: restic treats a lock of this host as
 // stale only once its process is gone, and a killed process can linger for a
 // moment (supervisor.Result.Killed). A lock counts as left by an entry when it
-// is this host's and its pid is the entry's; an entry without a pid (the
-// previous process's restic) is kept while any lock of this host remains whose
-// pid is not a restic this agent is running now. When the locks cannot be read
-// nothing is proven, and every entry is kept. Only the lock's host name and
-// pid are read; nothing of a lock is logged.
+// is this host's and its pid is the entry's, whether or not a restic of this
+// agent has that pid now: Windows reuses a killed restic's pid, and skipping
+// the lock because a new restic runs under the same number would drop the entry
+// with the stale lock still there. An entry without a pid (the previous
+// process's restic) is kept while any lock of this host remains whose pid is
+// not a restic this agent is running now; it has no pid to tell a stale lock
+// from a live one by. When the locks cannot be read nothing is proven, and
+// every entry is kept; the same when the agent is stopping, because the reads
+// would hold the service stop and the next start checks anyway. Only the
+// lock's host name and pid are read; nothing of a lock is logged.
 func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 	if len(ids) == 0 {
 		return nil
+	}
+	if a.isStopping() {
+		return ids
 	}
 	host, err := os.Hostname()
 	if err != nil {
 		return ids
 	}
-	list, err := a.resticDocument(ctx, []string{"list", "locks", "--no-lock"})
+	listCmd, err := restic.ListLocks(restic.Common{})
+	if err != nil {
+		return ids
+	}
+	list, err := a.resticDocument(ctx, listCmd)
 	if err != nil {
 		return ids
 	}
@@ -157,11 +167,15 @@ func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 		if id == "" {
 			continue
 		}
-		if !lockIDRE.MatchString(id) || checked == maxLocksChecked {
+		if checked == maxLocksChecked || a.isStopping() {
 			return ids
 		}
 		checked++
-		b, err := a.resticDocument(ctx, []string{"cat", "lock", id, "--no-lock"})
+		catCmd, err := restic.CatLock(id, restic.Common{}) // refuses anything but a lock id
+		if err != nil {
+			return ids
+		}
+		b, err := a.resticDocument(ctx, catCmd)
 		if err != nil {
 			return ids
 		}
@@ -172,11 +186,13 @@ func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 		if err := json.Unmarshal(b, &l); err != nil {
 			return ids
 		}
-		if !strings.EqualFold(l.Hostname, host) || live[l.PID] {
-			continue // another host's lock, or a restic of this agent's that is running
+		if !strings.EqualFold(l.Hostname, host) {
+			continue // another host's lock
 		}
 		left[l.PID] = true
-		stranger = true
+		if !live[l.PID] {
+			stranger = true // not a restic of this agent's that is running
+		}
 	}
 	var kept []string
 	for _, e := range ids {
@@ -187,11 +203,12 @@ func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 	return kept
 }
 
-// resticDocument runs one read-only restic command of the unlock check and
-// returns its stdout; a run that does not exit 0 is an error. It runs as kind
-// unlock, a step of the unlock (the supervisor captures an unlock's stdout).
-func (a *Agent) resticDocument(ctx context.Context, args []string) ([]byte, error) {
-	spec, err := a.baseSpec(restic.Command{Kind: restic.KindUnlock, Args: args})
+// resticDocument runs one read-only restic command of the unlock check
+// (restic.ListLocks, restic.CatLock) and returns its stdout; a run that does
+// not exit 0 is an error. Those builders give kind unlock, a step of the
+// unlock (the supervisor captures an unlock's stdout).
+func (a *Agent) resticDocument(ctx context.Context, cmd restic.Command) ([]byte, error) {
+	spec, err := a.baseSpec(cmd)
 	if err != nil {
 		return nil, err
 	}
