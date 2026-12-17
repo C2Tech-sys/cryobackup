@@ -1,0 +1,58 @@
+# ADR 0037 - Critical console conditions are mailed, and the heartbeat ping covers mail itself
+
+**Date:** 2026-12-16 - **Status:** Accepted (operator, 2026-12-16) - **Decider:** the operator
+
+This ADR extends [ADR 0020](0020-m4-alerting-and-the-daily-digest.md) decision 4 (what is mailed at once), decision 6 (what an
+alarm episode can belong to) and decision 12 (when the heartbeat ping is withheld). ADR 0020 is not edited, and every other
+ruling in it stands.
+
+## Context
+
+ADR 0020 mails when a **device** or a **customer** becomes critical. A condition of the console itself (a banner: the gateway is
+unreachable, the maintenance worker is down) is shown on every page and in the next daily digest, and is never mailed when it
+starts. The pilot's outage tests on 2026-12-16 showed what that means (`docs/lab/p22-acceptance.md`, exit criteria): the gateway
+was stopped, the board said "no agent can back up", and no message went out. Devices turn STALE only after their SLA time, and
+the digest goes out once a day and lists only what is still wrong at that moment, so an outage at 8:00 could stay unmailed for
+most of a day. Pilot exit criterion 1 asks for a mail about every outage.
+
+A mail outage is the special case: it cannot be mailed.
+
+## Decision
+
+1. **A critical banner opens an alarm episode of a new subject, `console`,** and is mailed through the existing batches: one
+   message per evaluator pass, the same delivery rows, retries, and one recovery notice when it ends. Device, customer and console
+   alarms of one pass share one message. Warning-level banners stay on the board and in the digest.
+2. **Mail waits two minutes.** The episode opens at once; its alert is due when it has been open for two minutes. One that ends
+   sooner is never mailed and owes no recovery notice (ADR 0020 decision 6 already says so). This keeps the restart of an
+   upgrade, and a single failed probe of the worker, out of the mailbox. With the probes' own thresholds an alert goes out about
+   5 minutes after the gateway stops and about 3 minutes after the worker does.
+3. **Not knowing is no recovery.** An open console episode closes only when the console can see that the condition is gone. It
+   stays open while the same condition is shown at any severity, while its "not checked" banner is shown, while the condition
+   that hides it is shown (an unreachable gateway hides the gateway's certificate), and for the first five minutes after the
+   console starts, because the probes' failure counts live in memory and start again from zero.
+4. **Two critical banners open an episode and are never mailed:** C03 (alert e-mail cannot be delivered), because the message
+   would go through the relay that fails and each failed attempt would feed the same banner; and C06 (alerting is stalled),
+   because the job that would mail it is the one that stalled. Both are the outside monitor's to report.
+5. **The heartbeat ping is withheld while C03 has stood for two minutes** (class `mail_failing`), as it already is while the
+   evaluator is not healthy. The outside monitor then reports the missing ping. C03 ends with the next message the relay accepts,
+   so after a long mail outage a test mail ends it sooner than the next digest. Without a configured ping URL, or with a
+   monitor that sends its own alerts through the same relay, a mail outage is visible on the board only.
+6. **A console alarm cannot be acknowledged or snoozed** in this version. It is mailed once while it lasts.
+7. **A critical banner this code does not know is mailed** under its own text. Silence is the wrong default.
+
+Schema 9 rebuilds `alarm_episodes` to accept the new subject (`0009_console_episodes.sql`); existing rows are copied unchanged.
+
+## Rejected
+
+- **A separate table and sender for console conditions.** It would copy the batch, retry and recovery rules, which took several
+  reviews to get right.
+- **Mailing at once, without the two minutes.** Each upgrade stops the worker for some seconds, and the first failed probe is
+  already critical. Mail that arrives on every upgrade is mail nobody reads.
+- **A "failure" call to the outside monitor.** It is a feature of one vendor. A missing ping works with all of them.
+
+## Consequences
+
+- A customer outage that starts with the gateway now produces one early message about the gateway, and later the devices' own.
+- A condition that comes and goes slower than every two minutes mails an alert and a recovery each time.
+- While the outside monitor is alarming about mail, it cannot also report that the console died. The operator is already called.
+- Going back to a console with schema 8 needs the database copy `cryo-upgrade.sh` made.
