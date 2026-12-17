@@ -171,6 +171,20 @@ func TestM4MailFactsFeedBannersC03AndC14(t *testing.T) {
 	if smtp.LastTestFailed {
 		t.Fatal("LastTestFailed still set after a passing test")
 	}
+
+	// The newest message decides: an alert the relay accepts after a failed test clears it too, one it accepted before does not.
+	w3 := seed(t)
+	sendM4(t, w3, DeliveryAlert, "alert:1", 0, true)
+	w3.clk.Advance(time.Minute)
+	sendM4(t, w3, DeliveryTest, "test:1", 1, false)
+	if smtp, _, _ = w3.s.MailFacts(w3.ctx, all, probe); !smtp.LastTestFailed {
+		t.Fatal("an alert delivered before the test cleared LastTestFailed")
+	}
+	w3.clk.Advance(time.Minute)
+	sendM4(t, w3, DeliveryAlert, "alert:2", 0, true)
+	if smtp, _, _ = w3.s.MailFacts(w3.ctx, all, probe); smtp.LastTestFailed {
+		t.Fatal("LastTestFailed still set after an alert was delivered")
+	}
 }
 
 // When the delivery log or the settings cannot be read, the facts say so and the banners are the
@@ -453,8 +467,10 @@ func TestM4ConsecutiveFailuresSurviveInterleavedDeliveries(t *testing.T) {
 	}
 }
 
-// Test sends neither add to the count nor reset it; marking a delivered row sent again changes nothing.
-func TestM4TestSendsDoNotMoveTheFailureCount(t *testing.T) {
+// A failed test does not add to the count (a mistyped address says nothing about alert delivery), and one the
+// relay accepts ends the streak: it takes messages again (ADR 0037 decision 5). Marking a delivered row sent
+// again changes nothing.
+func TestM4TestSendsAndTheFailureCount(t *testing.T) {
 	w := seed(t)
 	all := ScopeAll()
 	count := func() int { return must[SendFacts](t)(w.s.LoadSendFacts(w.ctx, all)).ConsecutiveFailures }
@@ -464,8 +480,8 @@ func TestM4TestSendsDoNotMoveTheFailureCount(t *testing.T) {
 		t.Fatalf("a failed test moved the count to %d, want 2", n)
 	}
 	sendM4(t, w, DeliveryTest, "test:2", 0, true)
-	if n := count(); n != 2 {
-		t.Fatalf("a delivered test moved the count to %d, want 2", n)
+	if n := count(); n != 0 {
+		t.Fatalf("after a delivered test the count is %d, want 0", n)
 	}
 	d := sendM4(t, w, DeliveryAlert, "alert:2", 0, true)
 	sendM4(t, w, DeliveryAlert, "alert:3", 1, false)

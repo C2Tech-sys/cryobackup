@@ -26,10 +26,11 @@ type TestResult struct {
 // SendFacts is what the delivery log says about sending.
 //
 // Test sends are not counted among the real ones: a test to a mistyped address says nothing about
-// whether alerts are delivered. They are reported on their own in LastTest.
+// whether alerts are delivered. They are reported on their own in LastTest. One thing a test does
+// say: a test the relay accepts ends the failure streak, because the relay takes messages again.
 type SendFacts struct {
-	// ConsecutiveFailures is the number of failed send attempts since the last delivered message
-	// (test sends excluded), whichever messages the attempts belonged to. The log keeps one row per
+	// ConsecutiveFailures is the number of failed send attempts (test sends excluded) since the last
+	// delivered message (a test included), whichever messages the attempts belonged to. The log keeps one row per
 	// message and cannot say how failures and deliveries of different messages interleaved, so the
 	// count is kept where it happens: MarkDeliveryFailed adds one, MarkDeliverySent resets it
 	// (SettingSMTPConsecutiveFailures).
@@ -169,7 +170,8 @@ func (s *Store) MailFacts(ctx context.Context, scope Scope, smtpProbe state.Prob
 		smtp.LastSendOKAt = millisOrZero(sf.LastSentAt)
 		smtp.PendingAlerts = sf.PendingAlerts
 		smtp.OldestPendingAt = millisOrZero(sf.OldestPendingAt)
-		smtp.LastTestFailed = sf.LastTest != nil && !sf.LastTest.OK
+		// The newest message decides: a failed test counts until the relay accepts a later message of any kind.
+		smtp.LastTestFailed = sf.LastTest != nil && !sf.LastTest.OK && !sf.LastSentAt.After(sf.LastTest.At)
 		digest.LastSentAt = millisOrZero(sf.LastDigestSentAt)
 		smtp.Undelivered24h = sf.Undelivered24h
 	}

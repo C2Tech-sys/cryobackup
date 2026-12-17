@@ -184,3 +184,32 @@ func TestEndpointDoubtsFollowTheBanners(t *testing.T) {
 		}
 	}
 }
+
+// The evaluator carries the purge doubt to the view: with the job rows unreadable the device-purge job's
+// failure is not judged, so an open purge alarm may not end.
+func TestPurgeDoubtReachesTheView(t *testing.T) {
+	ctx := context.Background()
+	ev, st := adr19Evaluator(t, true)
+	want := state.Doubt{ID: BannerPurgeNotFinished}
+	has := func() bool {
+		f, err := ev.Alarms(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.View.InDoubt {
+			if d == want {
+				return true
+			}
+		}
+		return false
+	}
+	if has() {
+		t.Fatal("in doubt although the job rows can be read")
+	}
+	if err := st.Write(ctx, func(tx *store.Tx) error { _, err := tx.Exec(`DROP TABLE job_state`); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if !has() {
+		t.Fatal("the job rows cannot be read and the purge is not in doubt")
+	}
+}

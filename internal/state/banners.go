@@ -361,10 +361,11 @@ func gatewayBanners(g *ProbeRun, iv time.Duration, c bannerCtx) []Banner {
 	return nil
 }
 
-// smtpBanners is C03: three failed sends or probes in a row, a failed test, or
+// smtpBanners is C03: three failed sends or probes in a row, a failed test (each until the
+// relay accepts a later message, a test included), or
 // alerts pending (the oldest for at least SMTPPendingMinAge) with nothing delivered for a day. Recent successful delivery
 // is evidence too, so an unchecked probe is only a warning when nothing has
-// been delivered within the day. Beside it, C18 warns that a configured relay
+// been delivered within the day. With no relay configured C03 is never raised: C03b says so. Beside it, C18 warns that a configured relay
 // has no recipient with the alerts switch (ADR 0020 decision 10), and C21 that
 // messages failed for good in the last 24 hours.
 func smtpBanners(s *SMTPFacts, iv time.Duration, c bannerCtx) []Banner {
@@ -389,11 +390,15 @@ const mailUndeliveredID = "C21"
 
 // smtpDeliveryBanners is the C03 / C03b half of smtpBanners.
 func smtpDeliveryBanners(s *SMTPFacts, iv time.Duration, c bannerCtx) []Banner {
+	const consequence = "alert e-mail that cannot be delivered would go unnoticed"
+	if s.Probe.Unconfigured != "" {
+		// No relay: nothing is left to fail, whatever the delivery log says about the sends before the smtp
+		// block was removed, and no earlier delivery is evidence. C03b says so and nothing is in doubt (ADR 0037).
+		return []Banner{notChecked("C03b", "Alert e-mail", consequence, s.Probe.Unconfigured, 0)}
+	}
 	v, why, n := judgeProbe(&s.Probe, SMTPFailuresToAlarm, iv, c.now)
-	// With a relay configured (the probe can run), C03 may stand unshown while the probe has not passed
-	// lately or the send facts could not be read. With none, there is nothing to deliver through and
-	// nothing in doubt: C03b says "not set up" and that does not question the condition (ADR 0037).
-	if s.Probe.Unconfigured == "" && (!passed(v, &s.Probe) || s.NotRead != "") {
+	// C03 may stand unshown while the probe has not passed lately or the send facts could not be read.
+	if !passed(v, &s.Probe) || s.NotRead != "" {
 		c.doubt("C03", "")
 	}
 	sent, sentOK := recorded(s.LastSendOKAt, c.now)
@@ -412,10 +417,10 @@ func smtpDeliveryBanners(s *SMTPFacts, iv time.Duration, c bannerCtx) []Banner {
 		return []Banner{b}
 	}
 	if s.NotRead != "" {
-		return []Banner{notChecked("C03b", "Alert e-mail", "alert e-mail that cannot be delivered would go unnoticed", s.NotRead, 0)}
+		return []Banner{notChecked("C03b", "Alert e-mail", consequence, s.NotRead, 0)}
 	}
 	if v == probeUnchecked && !recent {
-		return []Banner{notChecked("C03b", "Alert e-mail", "alert e-mail that cannot be delivered would go unnoticed", why, n)}
+		return []Banner{notChecked("C03b", "Alert e-mail", consequence, why, n)}
 	}
 	return nil
 }

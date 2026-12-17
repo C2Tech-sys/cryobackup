@@ -37,8 +37,10 @@ A mail outage is the special case: it cannot be mailed.
    would go through the relay that fails and each failed attempt would feed the same banner; and C06 (alerting is stalled),
    because the job that would mail it is the one that stalled. Both are the outside monitor's to report.
 5. **The heartbeat ping is withheld while C03 has stood for two minutes** (class `mail_failing`), as it already is while the
-   evaluator is not healthy. The outside monitor then reports the missing ping. C03 ends with the next message the relay accepts,
-   so after a long mail outage a test mail ends it sooner than the next digest. Without a configured ping URL, or with a
+   evaluator is not healthy. The outside monitor then reports the missing ping. For C03 the newest message
+   decides. Once sends have failed, a passing connection check is not enough: C03 ends with the next message the relay accepts, of
+   any kind, so after a long mail outage a test mail ends it sooner than the next digest. A test mail the relay refuses raises C03
+   until a later message is accepted. Without a configured relay C03 is not raised, whatever failed before. Without a configured ping URL, or with a
    monitor that sends its own alerts through the same relay, a mail outage is visible on the board only.
 6. **A console alarm cannot be acknowledged or snoozed** in this version. It is mailed once while it lasts.
 7. **A critical banner this code does not know is mailed** under its own text. Silence is the wrong default.
@@ -62,5 +64,8 @@ Schema 9 rebuilds `alarm_episodes` to accept the new subject (`0009_console_epis
 - A condition that comes and goes slower than every two minutes mails an alert and a recovery each time.
 - An alert whose send and three retries all fail (about 20 minutes) is not sent again when the relay returns, as for device alarms
   (ADR 0020 decision 9). C03 then stands, so the ping stays withheld and the outside monitor calls.
+- The gateway banner has a second source: in a fleet of five devices or more, half of them report that they cannot reach the gateway.
+  An alarm raised by them alone, while the console's own check of the gateway passes, can end because too few of them still
+  report. Holding it would keep a gateway alarm open forever on a small fleet. Devices that go silent raise their own alarms.
 - While the outside monitor is alarming about mail, it cannot also report that the console died. The operator is already called.
 - Going back to a console with schema 8 needs the database copy `cryo-upgrade.sh` made.

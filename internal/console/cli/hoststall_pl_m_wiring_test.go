@@ -11,6 +11,7 @@ import (
 
 	"github.com/c2tech-sys/cryobackup/internal/console/config"
 	"github.com/c2tech-sys/cryobackup/internal/console/fixtures"
+	"github.com/c2tech-sys/cryobackup/internal/console/health"
 	"github.com/c2tech-sys/cryobackup/internal/logx"
 )
 
@@ -154,4 +155,20 @@ func TestRunStopsTheHostWatchWithItsContext(t *testing.T) {
 			t.Fatalf("%s did not stop with the context", c.name)
 		}
 	}
+}
+
+// Build also hands the detector's doubt to the evaluator (ADR 0037 decision 3): a console that has just
+// started cannot rule out a stall it has no history of, so an open host_stalled alarm is not resolved by a restart.
+func TestHostStallDoubtIsWiredInServe(t *testing.T) {
+	app := hostStallServeApp(t)
+	f, err := app.Admin.Fleet.Alarms(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range f.View.InDoubt {
+		if d.ID == health.BannerHostStalled {
+			return
+		}
+	}
+	t.Fatalf("a console that has just started does not doubt host_stalled: %v", f.View.InDoubt)
 }

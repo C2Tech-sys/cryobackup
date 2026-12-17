@@ -334,3 +334,167 @@ func TestAlarmPingIsSentAgainWhenTheSMTPBlockIsRemoved(t *testing.T) {
 		t.Fatalf("the relay is still down after a restart: open episodes %v, want C03", got)
 	}
 }
+
+// relayUp is a listener that greets and answers EHLO, so the real SMTP probe passes while the fake sender
+// decides what becomes of a message.
+func relayUp(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_, _ = c.Write([]byte("220 relay ESMTP\r\n"))
+				b := make([]byte, 512)
+				for {
+					n, err := c.Read(b)
+					if err != nil || n == 0 {
+						return
+					}
+					if strings.HasPrefix(string(b[:n]), "QUIT") {
+						_, _ = c.Write([]byte("221 bye\r\n"))
+						return
+					}
+					_, _ = c.Write([]byte("250 relay\r\n"))
+				}
+			}()
+		}
+	}()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// mailRig is a console with a relay that answers its probe, and the ping to the outside monitor.
+func mailRig(t *testing.T) (*alarmRig, func() error) {
+	t.Helper()
+	v := newAlarmRig(t, time.Minute)
+	v.hp.SMTP = probe.SMTPSettings{Host: "127.0.0.1", Port: relayUp(t), Security: "none"}
+	srv, _ := hbServer(t, func(http.ResponseWriter, *http.Request) {})
+	j := NewHeartbeatPing(v.st, secretURL(srv.URL), "", 0, v.t0.Add(-time.Hour))
+	ping := func() error { return j.Run(v.ctx) }
+	v.loop(3*time.Minute, nil)
+	if err := ping(); err != nil {
+		t.Fatalf("healthy console: %v", err)
+	}
+	return v, ping
+}
+
+// retry is the notification-retry job's pass.
+func (v *alarmRig) retry(time.Duration) {
+	v.t.Helper()
+	r := &notify.Retrier{Store: v.st, Dispatch: v.n.Dispatch, Log: v.hp.Log,
+		View: func(ctx context.Context) (state.FleetView, error) { f, err := v.ev.Alarms(ctx); return f.View, err }}
+	if _, err := r.Run(v.ctx); err != nil {
+		v.t.Fatal(err)
+	}
+}
+
+func (v *alarmRig) testMail(to string) bool {
+	v.t.Helper()
+	r, err := (&notify.TestMailer{Dispatch: v.n.Dispatch, Configured: true, Log: v.hp.Log}).Send(v.ctx, to, nil)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	return r.Sent
+}
+
+// loseAnAlert: the relay refuses every message for 35 minutes while the gateway is down, so one alert
+// gives up after its retries. The probe of the relay passes all the while.
+func (v *alarmRig) loseAnAlert(ping func() error) {
+	v.t.Helper()
+	v.status.Store(http.StatusBadGateway)
+	v.fake.FailWith(&mail.SendError{Stage: mail.StageConnect, Class: mail.ClassTimeout, Temporary: true})
+	v.loop(35*time.Minute, v.retry)
+	if got := strings.Join(openConsoleEpisodes(v.t, v), ","); got != "C01,C03" {
+		v.t.Fatalf("open episodes %q, want C01 and C03", got)
+	}
+	if err := ping(); classOfErr(err) != ClassMailFailing {
+		v.t.Fatalf("with C03 open the ping ended %v, want it withheld", err)
+	}
+	v.status.Store(http.StatusNotFound) // the gateway answers again
+}
+
+// ADR 0037 decision 5: C03, and with it the withheld ping, ends with the next message the relay accepts, a
+// test mail included. The failure streak counts sends, so a passing probe of the relay does not end it.
+func TestAlarmAnAcceptedTestMailEndsTheMailAlarm(t *testing.T) {
+	v, ping := mailRig(t)
+	v.loseAnAlert(ping)
+	v.fake.FailWith(nil) // the relay takes messages again, and nothing is left to send
+	v.loop(10*time.Minute, v.retry)
+	if err := ping(); classOfErr(err) != ClassMailFailing {
+		t.Fatalf("no message was accepted yet: ping ended %v, want it withheld", err)
+	}
+	if !v.testMail("ops@example.test") {
+		t.Fatal("the test mail was refused")
+	}
+	v.loop(2*time.Minute, v.retry)
+	if got := openConsoleEpisodes(t, v); len(got) != 0 {
+		t.Fatalf("open episodes after an accepted test mail: %v", got)
+	}
+	if err := ping(); err != nil {
+		t.Fatalf("after an accepted test mail: %v, want the ping sent", err)
+	}
+}
+
+// Removing the smtp block ends the alarm although sends had failed: no relay is left to fail.
+func TestAlarmRemovingTheSMTPBlockEndsTheMailAlarmAfterFailedSends(t *testing.T) {
+	v, ping := mailRig(t)
+	v.loseAnAlert(ping)
+	v.restart(0)
+	v.hp.SMTP = probe.SMTPSettings{}
+	v.wire(false)
+	v.loop(5*time.Minute, nil)
+	if got := openConsoleEpisodes(t, v); len(got) != 0 {
+		t.Fatalf("open episodes after the smtp block was removed: %v", got)
+	}
+	if err := ping(); err != nil {
+		t.Fatalf("after the smtp block was removed: %v, want the ping sent", err)
+	}
+}
+
+// A refused test mail is C03 too, and any later message the relay accepts ends it, an alert as well as a test.
+func TestAlarmADeliveredAlertEndsTheAlarmOfAFailedTestMail(t *testing.T) {
+	v, ping := mailRig(t)
+	v.fake.FailNext(1, &mail.SendError{Stage: mail.StageRecipient, Class: mail.ClassRecipientRejected})
+	if v.testMail("typo@example.test") {
+		t.Fatal("the test mail was accepted")
+	}
+	v.loop(5*time.Minute, nil)
+	if err := ping(); classOfErr(err) != ClassMailFailing {
+		t.Fatalf("after a refused test mail the ping ended %v, want it withheld", err)
+	}
+	v.status.Store(http.StatusBadGateway)
+	v.loop(8*time.Minute, nil)
+	v.want("the gateway alert", mailGatewayDown)
+	if got := strings.Join(openConsoleEpisodes(t, v), ","); got != "C01" {
+		t.Fatalf("open episodes after a delivered alert %q, want C01 only", got)
+	}
+	if err := ping(); err != nil {
+		t.Fatalf("after a delivered alert: %v, want the ping sent", err)
+	}
+}
+
+// A gateway outage on a console that has enrolled devices and has none left ends when the gateway answers.
+func TestAlarmGatewayOutageEndsWithAnEmptyFleet(t *testing.T) {
+	v := newAlarmRig(t, time.Minute)
+	if err := v.st.Write(v.ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE settings SET value = 'true' WHERE key = 'fleet_ever_enrolled'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v.status.Store(http.StatusBadGateway)
+	v.loop(8*time.Minute, nil)
+	v.status.Store(http.StatusNotFound)
+	v.loop(4*time.Minute, nil)
+	if got := strings.Join(openConsoleEpisodes(t, v), ","); got != "C08" {
+		t.Fatalf("open episodes after the gateway came back %q, want C08 only (no active device)", got)
+	}
+}

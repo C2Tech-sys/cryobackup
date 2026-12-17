@@ -577,6 +577,9 @@ func (f healthFacts) smtpAttempts() []attempt {
 		a = attempt{Result: passed, At: sent, MaxAge: smtpSendEvidence, What: "the latest alert e-mail delivery"}
 	}
 	out := []attempt{a}
+	if sm.Probe.Unconfigured != "" {
+		return out // no relay: sends that failed before the smtp block was removed say nothing now (as C03b)
+	}
 	bad := func(why string) { out = append(out, attempt{Result: failed, At: f.Now, Why: why}) }
 	if sm.ConsecutiveSendFailures > 0 {
 		bad("the latest alert e-mail send failed")

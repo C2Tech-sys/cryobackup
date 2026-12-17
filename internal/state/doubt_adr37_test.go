@@ -233,7 +233,7 @@ func TestDoubtFleet(t *testing.T) {
 		{"the load did not complete", func(_ *ProbeFacts, w *World) { w.LoadComplete = false }, []Doubt{d("C01"), d("C08")}},
 		{"an enrolled fleet whose list is empty, first load of this process", func(_ *ProbeFacts, w *World) {
 			w.Devices, w.PreviousDeviceCount = nil, -1
-		}, []Doubt{d("C01"), d("C09")}},
+		}, []Doubt{d("C09")}}, // not C01: the console's own probe judges the gateway, and no device is left to defer
 		{"an enrolled fleet whose list is empty after devices (C09 and C08 are shown)", func(_ *ProbeFacts, w *World) {
 			w.Devices, w.PreviousDeviceCount = nil, 6
 		}, []Doubt{d("C01"), d("C08"), d("C09")}},

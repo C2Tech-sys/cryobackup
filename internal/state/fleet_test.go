@@ -620,6 +620,13 @@ func TestC09C10SMTP(t *testing.T) {
 		{name: "C09_smtp_not_configured_is_not_checked", mod: func(p *ProbeFacts, _ *World) {
 			p.SMTP.Probe, p.SMTP.LastSendOKAt = ProbeRun{Unconfigured: "SMTP is not configured"}, 0
 		}, want: []string{"C03b/alarm"}, contains: "Alert e-mail not checked: SMTP is not configured, so alert e-mail that cannot be delivered would go unnoticed."},
+		{name: "C09_smtp_not_configured_after_failed_sends_is_not_checked", mod: func(p *ProbeFacts, _ *World) { // the block was removed: nothing is left to fail
+			p.SMTP.Probe, p.SMTP.ConsecutiveSendFailures, p.SMTP.LastTestFailed = ProbeRun{Unconfigured: "SMTP is not configured"}, 4, true
+			p.SMTP.PendingAlerts, p.SMTP.OldestPendingAt, p.SMTP.LastSendOKAt = 1, ago(2*hour), ago(26*hour)
+		}, want: []string{"C03b/alarm"}, contains: "SMTP is not configured"},
+		{name: "C09_smtp_not_configured_after_a_recent_delivery_is_not_checked", mod: func(p *ProbeFacts, _ *World) {
+			p.SMTP.Probe, p.SMTP.LastSendOKAt = ProbeRun{Unconfigured: "SMTP is not configured"}, ago(time.Minute)
+		}, want: []string{"C03b/alarm"}},
 		{name: "C09_smtp_failing_banner", mod: func(p *ProbeFacts, _ *World) {
 			p.SMTP.ConsecutiveSendFailures, p.SMTP.LastSendOKAt = 3, ago(26*hour)
 		}, want: []string{"C03/critical"}, contains: "Alert e-mail cannot be delivered: alarms may go unnoticed. Last send Wed 21 Oct 10:00 AM UTC."},

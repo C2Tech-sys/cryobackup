@@ -130,9 +130,9 @@ func Evaluate(w World, now time.Time) FleetView {
 	if len(w.Devices) == 0 && w.FleetEverEnrolled {
 		// C09's "the list came back empty after devices" is remembered in memory (PreviousDeviceCount): a
 		// console that has just started cannot tell it from an empty fleet, and an empty fleet that has
-		// enrolled is what C08 shows. Until devices are listed again the empty poll is not ruled out, and
-		// with no device to judge from neither is the gateway's derived C01.
-		doubts = append(doubts, Doubt{ID: "C09"}, Doubt{ID: "C01"})
+		// enrolled is what C08 shows. Until devices are listed again the empty poll is not ruled out. The
+		// gateway is: the console's own probe judges it, and a fleet with no device left defers nothing.
+		doubts = append(doubts, Doubt{ID: "C09"})
 	}
 	// C08: an enrolled fleet with nothing active. Not raised when the load itself failed:
 	// zero rows are then a symptom, and C09 says so.

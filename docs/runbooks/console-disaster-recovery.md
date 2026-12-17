@@ -310,8 +310,10 @@ alarms of that pass. One recovery notice follows when it ends. Warnings stay on 
   certificate). No timer is involved, so this holds for any probe interval. `host_stalled` is the one slow case:
   the stall history is in memory, so its alarm ends 24 hours after the start at the earliest. A condition
   whose check cannot run at all (no `gateway_url`, no `public_url`) keeps its alarm open until it can. With no
-  smtp block the alert e-mail check is not in doubt: removing the block ends an open C03 and the heartbeat
-  ping is sent again. Nothing about a doubt appears on a page.
+  smtp block C03 is never raised, whatever failed before: removing the block ends an open C03 and the heartbeat
+  ping is sent again. Nothing about a doubt appears on a page. One exception: a C01 raised only by devices (half
+  of a fleet of five or more cannot reach the gateway while the console's own check passes) ends when too few of them still
+  report it, also when they went silent; those devices raise their own alarms.
 - **An alert whose send and three retries all fail** (about 20 minutes) is not sent again when the relay
   returns, as for device alarms. The alarm stays open; if it is C03, the ping stays withheld and the outside
   monitor calls.
@@ -319,8 +321,10 @@ alarms of that pass. One recovery notice follows when it ends. Warnings stay on 
   would carry the message, and the job that stalled would send it. While C03 has stood for 2 minutes the
   heartbeat ping is withheld, so the outside monitor reports the missing ping (System page: `healthcheck-ping`,
   class `mail_failing`). Without `healthcheck_ping.url`, or with a monitor that mails through the same relay, a
-  mail outage is visible on the board only. C03 ends with the next message the relay accepts: send a test mail
-  from the e-mail settings page (`/settings/email`) rather than wait for the next digest.
+  mail outage is visible on the board only. When sends have failed, C03 ends with the next message the relay
+  accepts, not with a passing connection check: send a test mail from the e-mail settings page
+  (`/settings/email`) rather than wait for the next digest. A test mail the relay refuses raises C03 itself,
+  until a later message is accepted.
 - **After an upgrade or a restore of a production console**, conditions that already stand are mailed 2 minutes
   after the first pass: expect one message about them. A drill copy sends no mail.
 - **Back to schema 8** (the release before this one) needs the database copy `cryo-upgrade.sh` made: schema 9

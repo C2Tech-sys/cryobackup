@@ -281,11 +281,12 @@ type JobFacts struct {
 type SMTPFacts struct {
 	// Probe is the connect + EHLO probe (no mail is sent).
 	Probe ProbeRun
-	// ConsecutiveSendFailures is the number of newest sends that failed in a row.
+	// ConsecutiveSendFailures is the number of newest sends that failed in a row. Failed test sends do not
+	// count; any accepted message, a test included, ends the row.
 	ConsecutiveSendFailures int
 	// LastSendOKAt is when an alert e-mail was last delivered; zero means never.
 	LastSendOKAt Millis
-	// LastTestFailed is true when the newest test send (settings page) failed.
+	// LastTestFailed is true when the newest test send (settings page) failed and no message was delivered since.
 	LastTestFailed bool
 	// PendingAlerts counts notifications waiting to be delivered by e-mail.
 	PendingAlerts int
