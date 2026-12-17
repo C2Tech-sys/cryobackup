@@ -129,11 +129,15 @@ const maxLocksChecked = 64
 // unlock can succeed and keep a lock: restic treats a lock of this host as
 // stale only once its process is gone, and a killed process can linger for a
 // moment (supervisor.Result.Killed). A lock counts as left by an entry when it
-// is this host's and its pid is the entry's; an entry without a pid (the
-// previous process's restic) is kept while any lock of this host remains whose
-// pid is not a restic this agent is running now. When the locks cannot be read
-// nothing is proven, and every entry is kept. Only the lock's host name and
-// pid are read; nothing of a lock is logged.
+// is this host's and its pid is the entry's, whether or not a restic of this
+// agent has that pid now: Windows reuses a killed restic's pid, and skipping
+// the lock because a new restic runs under the same number would drop the entry
+// with the stale lock still there. An entry without a pid (the previous
+// process's restic) is kept while any lock of this host remains whose pid is
+// not a restic this agent is running now; it has no pid to tell a stale lock
+// from a live one by. When the locks cannot be read nothing is proven, and
+// every entry is kept. Only the lock's host name and pid are read; nothing of
+// a lock is logged.
 func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 	if len(ids) == 0 {
 		return nil
@@ -178,11 +182,13 @@ func (a *Agent) verifyUnlock(ctx context.Context, ids []string) []string {
 		if err := json.Unmarshal(b, &l); err != nil {
 			return ids
 		}
-		if !strings.EqualFold(l.Hostname, host) || live[l.PID] {
-			continue // another host's lock, or a restic of this agent's that is running
+		if !strings.EqualFold(l.Hostname, host) {
+			continue // another host's lock
 		}
 		left[l.PID] = true
-		stranger = true
+		if !live[l.PID] {
+			stranger = true // not a restic of this agent's that is running
+		}
 	}
 	var kept []string
 	for _, e := range ids {
