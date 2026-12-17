@@ -41,7 +41,12 @@
 // when anything in the tree is a reparse point (scanned before the rename). A
 // name that is already taken is retried with a fresh suffix, up to
 // QuarantineAttempts (5) renames, and only then is the result
-// ErrQuarantineExists. The quarantine's top directory then gets the owner
+// ErrQuarantineExists. A rename or open that a scanner or indexer holding a
+// file in the tree makes fail with ERROR_ACCESS_DENIED or
+// ERROR_SHARING_VIOLATION is retried with growing waits, about five seconds
+// in all and the tree scanned for reparse points again before each retry,
+// without using up a name; the last error is then returned as it came. The
+// quarantine's top directory then gets the owner
 // Administrators and an admin-only DACL with SetKernelObjectSecurity (no
 // propagation into the tree, best effort). Quarantines lists them by
 // "<stamp>-<suffix>" (the stamp alone for the pre-FIX10 shape).
