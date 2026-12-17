@@ -28,7 +28,7 @@ configuration key.
   (C04), a certificate (C05), maintenance worker down (C07), no active devices (C08), partial data (C09), database
   (C11), master key (C12), digest not delivered (C14), storage quota (C15), a retired gateway login (C17), the host
   stall (`host_stalled`), purge (`purge_not_finished`), the worker's drill mode, and any critical banner a later build adds.
-  It goes to the recipients with the alerts switch **2 minutes after the condition began**, in the same message as
+  It goes to the recipients with the alerts switch **2 minutes after the banner appears**, in the same message as
   device and customer alarms of that pass (a "Console" group first), and one recovery notice follows when it ends.
   A condition that ends sooner sends nothing. Warnings are not mailed. A console alarm cannot be acknowledged or
   snoozed, and a suspended customer does not mute it. Mail that carries only device or customer alarms is unchanged.
@@ -36,8 +36,24 @@ configuration key.
   the console shows, so a condition that stood before the upgrade (a certificate in its last week, a quota over 90 %)
   is mailed once, 2 minutes after the console's first evaluation. Clear or accept them on the board first if you
   do not want that message. The upgrade's own restart does not mail: an alert goes out only while the condition is
-  still critical after 2 minutes, and an alarm opened before the restart is kept open for the first 5 minutes after the start (7 for C04,
-  24 hours for `host_stalled`) rather than closed and mailed as resolved.
+  still critical after 2 minutes. An alarm that was open before the restart is not closed and mailed as resolved
+  because the new process has not checked yet: it ends only when the newest check of its condition passed (next item).
+- **An alarm ends on evidence, not on a timer.** After a restart or a crash the console's probes start from zero and a
+  banner can be missing only because its probe has not run, has failed fewer times than the banner needs, or is held
+  up (a probe lease the dead process left behind blocks the new prober for up to 3 probe intervals). The code that
+  raises each banner therefore also says which conditions it cannot rule out, and an open console alarm stays open
+  while its banner shows at any severity or its condition is in doubt. It closes, with one recovery notice, at the
+  first pass that has a passing check. This holds for every `health_prober.interval_s` and `agent_probe.interval_s`.
+  A doubt is never shown on a page, opens nothing and mails nothing. One doubt lasts long by its nature:
+  `host_stalled` is in doubt for 24 hours after a start, because a restart forgets every stall, so an open stall
+  alarm ends 24 hours after the start at the earliest. A condition whose check cannot run (no `gateway_url`, no `public_url`) stays in
+  doubt, and its alarm stays open, until it can; with no smtp block C03 is not in doubt, so removing the block ends
+  an open C03 and the heartbeat ping is sent again.
+- **An alert whose send and retries all fail is not sent again.** About 20 minutes of failed sends (the first and three
+  retries) leave the alert unmailed, as for a device alarm (ADR 0020 decision 9); the episode stays open and is not
+  re-mailed when the relay returns. C03 then stands, so the ping stays withheld and the outside monitor calls.
+- **A banner id this build does not know is still mailed**, under its own text; an id with characters outside letters, digits and
+  `_` is mailed under an alarm type with those characters replaced by `_` (cut at 40).
 - **C03 and C06 are not mailed, and C03 stops the ping.** Alert e-mail that cannot be delivered (C03) would travel through
   the relay that fails, and stalled alerting (C06) is the job that would mail it. They are the outside monitor's: the
   heartbeat ping (`healthcheck_ping.url`) is now **withheld while C03 has stood for 2 minutes** (job class

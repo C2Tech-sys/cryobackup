@@ -259,7 +259,8 @@ clock.
   in `components`) sees it. Nothing is mailed for a warning. The critical banner is mailed once, as a
   console alarm (section 8), when it has stood for 2 minutes.
 - The history is in memory: a restart forgets every stall and the banner with it. An open `host_stalled`
-  console alarm is therefore kept open for 24 hours after the start, and its recovery notice goes out then.
+  console alarm is therefore in doubt, and stays open, until the watch has run for 24 hours; its recovery
+  notice goes out then if no stall showed.
 - A console started in fixtures mode runs no detector: its Host row reads NOT CHECKED ("the console does
   not supply the host-stall detector's state").
 - The console's own log carries one WARN line per stall ("the host stalled: ...", with `length_ms`,
@@ -295,16 +296,25 @@ instance type, or a different provider), not a setting to raise.
 A critical condition of the console itself (the banners C01 gateway unreachable, C02, C04, C05
 certificates, C07 worker down, C08, C09, C11, C12, C14, C15, C17, `host_stalled`, `purge_not_finished`,
 the drill-mode mismatch, and any critical banner a newer build adds) is mailed to the alert recipients
-once it has stood for 2 minutes, under a "Console" heading, in the same message as device and customer
+2 minutes after the banner appears, under a "Console" heading, in the same message as device and customer
 alarms of that pass. One recovery notice follows when it ends. Warnings stay on the board and in the digest.
 
 - **A console alarm cannot be acknowledged or snoozed.** It is mailed once while it lasts.
 - **A condition that ends within 2 minutes sends nothing**, and no recovery. Restarting the console or the
   worker for an upgrade stays out of the mailbox.
-- **No false "resolved".** An alarm ends only when the console can see that the condition is gone: not
-  while the same banner shows at any severity, not while its "not checked" banner shows, not while a banner
-  that hides it shows (an unreachable gateway hides the gateway certificate), and not in the first 5 minutes
-  after the console starts (7 for C04, 24 hours for `host_stalled`), because the probes start counting from zero.
+- **No false "resolved".** An alarm ends only when the newest check of its condition passed. It stays open
+  while the same banner shows at any severity, and while the console cannot rule the condition out: its check
+  has not run since the console started (probes count in memory and start from zero, and a probe lease a
+  crashed process left behind delays the new prober by up to 3 probe intervals), failed fewer times than the
+  banner needs, or could not be read; or another condition hides it (an unreachable gateway hides the gateway
+  certificate). No timer is involved, so this holds for any probe interval. `host_stalled` is the one slow case:
+  the stall history is in memory, so its alarm ends 24 hours after the start at the earliest. A condition
+  whose check cannot run at all (no `gateway_url`, no `public_url`) keeps its alarm open until it can. With no
+  smtp block the alert e-mail check is not in doubt: removing the block ends an open C03 and the heartbeat
+  ping is sent again. Nothing about a doubt appears on a page.
+- **An alert whose send and three retries all fail** (about 20 minutes) is not sent again when the relay
+  returns, as for device alarms. The alarm stays open; if it is C03, the ping stays withheld and the outside
+  monitor calls.
 - **C03 (alert e-mail cannot be delivered) and C06 (alerting stalled) are never mailed**: the relay that fails
   would carry the message, and the job that stalled would send it. While C03 has stood for 2 minutes the
   heartbeat ping is withheld, so the outside monitor reports the missing ping (System page: `healthcheck-ping`,
