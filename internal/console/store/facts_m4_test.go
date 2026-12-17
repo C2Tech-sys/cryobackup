@@ -214,6 +214,8 @@ func TestM4WhatClearsAFailedTest(t *testing.T) {
 		{"another address refused, then an alert delivered", []event{{toOther, false, 0}, {alert, true, time.Minute}}, false},
 		{"an alert delivered, then a test refused", []event{{alert, true, 0}, {toOther, false, time.Minute}}, true},
 		{"an alert refused after a refused test", []event{{toOther, false, 0}, {alert, false, time.Minute}}, true},
+		{"an alert refused, no test at all", []event{{alert, false, 0}}, false}, // the failure streak's to judge, not a failed test
+		{"recipient refused, then accepted in the same millisecond", []event{{toOps, false, 0}, {toOps, true, 0}}, true},
 		{"an alert delivered in the same millisecond", []event{{toOther, false, 0}, {alert, true, 0}}, true},
 		{"a test accepted in the same millisecond", []event{{toOther, false, 0}, {toOther, true, 0}}, true},
 		{"delivered at the edge of the tolerated clock skew", []event{{toOther, false, 0}, {alert, true, state.FutureSkewAllowed}}, false},

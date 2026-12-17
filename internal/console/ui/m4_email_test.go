@@ -254,6 +254,26 @@ func TestP20W3B_TestMailOutcomesInline(t *testing.T) {
 	}
 }
 
+// With the recipients unreadable the page cannot say that an address is none of them, and does not.
+func TestTestMailResultSaysNothingAboutRecipientsItCannotRead(t *testing.T) {
+	t.Parallel()
+	e := newM4Env(t)
+	e.login()
+	e.mail.FailWhen(func(mail.Message) *mail.SendError { // the list breaks once the relay has the message
+		if err := e.st.Write(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`ALTER TABLE notification_rules RENAME COLUMN name TO name_gone`)
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+		return nil
+	})
+	res, body := e.post("/ui/settings/email/test", url.Values{"to": {"desk@example.test"}}, false)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, ">SENT<") || strings.Contains(body, "This address is not one of the recipients") {
+		t.Fatalf("%d, sent %v, note %v", res.StatusCode, strings.Contains(body, ">SENT<"), strings.Contains(body, "This address is not one of the recipients"))
+	}
+}
+
 func TestP20W3B_SMTPNotConfiguredDisablesTheTestWithItsReason(t *testing.T) {
 	t.Parallel()
 	e := newM4Env(t)

@@ -326,7 +326,9 @@ alarms of that pass. One recovery notice follows when it ends. Warnings stay on 
   (`/settings/email`) send a test mail **to an address that receives the alerts** rather than wait for the next
   digest. A test to any other address does not end it. Do the same after changing the relay or putting a removed
   smtp block back: failures from before still count until then. A test mail the relay refuses raises C03
-  itself; an accepted test to that address, or to a recipient, clears it. An alert that still waits for a retry
+  itself. A message or a test accepted for a recipient clears it; a test to any other address clears it only when
+  the refused address was no recipient's either. Deleting the recipient that cleared it, with no mail since, can
+  bring it back: send a test to a recipient. An alert that still waits for a retry
   can hold C03 for some minutes more.
 - **After an upgrade or a restore of a production console**, conditions that already stand are mailed 2 minutes
   after the first pass: expect one message about them. A drill copy sends no mail.
