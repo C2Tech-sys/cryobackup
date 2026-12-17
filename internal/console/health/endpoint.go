@@ -95,6 +95,23 @@ func endpointStale(st probe.Status, now time.Time) bool {
 	return iv > 0 && !ref.IsZero() && now.Sub(ref) > time.Duration(EndpointStaleAfter)*iv+probe.TotalTimeout
 }
 
+// endpointVerdict is the one reading of a known Status that C04 and the doubts share: whether C04 is
+// raised, and the status as it is then worded. A certificate that ran out after the last run is a
+// failure now, not at the next run (the returned status says so).
+func endpointVerdict(st probe.Status, now time.Time) (probe.Status, bool) {
+	expired := !st.Last.NotAfter.IsZero() && !now.Before(st.Last.NotAfter)
+	failing := !st.Last.OK && (st.Last.Stage == probe.StageCertExpired ||
+		(st.Failures >= EndpointMinFailures && now.Sub(st.FailingSince) >= EndpointGrace))
+	if expired && st.Last.Stage != probe.StageCertExpired {
+		st.Last.OK, st.Last.Stage = false, probe.StageCertExpired
+		failing = true
+		if st.FailingSince.IsZero() {
+			st.FailingSince = st.Last.NotAfter
+		}
+	}
+	return st, failing
+}
+
 // EndpointDoubts are the conditions the self-probe's newest evidence cannot rule out (ADR 0037
 // decision 3): C04 and the agent listener's C05 unless the newest run is known, recent and passed; and
 // C05 also when that run recorded no certificate expiry, unless the address is plain HTTP (there is no
@@ -104,6 +121,9 @@ func EndpointDoubts(st probe.Status, now time.Time) []state.Doubt {
 	both := []state.Doubt{{ID: BannerEndpointFailing}, {ID: BannerCertExpiring, Subject: state.SubjectAgentListener}}
 	if !st.Runs || !st.Known || !st.Last.OK || endpointStale(st, now) {
 		return both
+	}
+	if _, failing := endpointVerdict(st, now); failing {
+		return both // C04 is raised, and returns before C05 is judged: the certificate is not ruled out
 	}
 	if st.Last.NotAfter.IsZero() && st.Limit != probe.LimitPlainHTTP {
 		return both[1:]
@@ -139,17 +159,7 @@ func EndpointBanners(st probe.Status, now time.Time) []state.Banner {
 	if !st.Known {
 		return out
 	}
-	expired := !st.Last.NotAfter.IsZero() && !now.Before(st.Last.NotAfter)
-	failing := !st.Last.OK && (st.Last.Stage == probe.StageCertExpired ||
-		(st.Failures >= EndpointMinFailures && now.Sub(st.FailingSince) >= EndpointGrace))
-	if expired && st.Last.Stage != probe.StageCertExpired {
-		// The certificate ran out after the last run: say so now, not at the next run.
-		st.Last.OK, st.Last.Stage = false, probe.StageCertExpired
-		failing = true
-		if st.FailingSince.IsZero() {
-			st.FailingSince = st.Last.NotAfter
-		}
-	}
+	st, failing := endpointVerdict(st, now)
 	if failing {
 		n := minutes(now.Sub(st.FailingSince))
 		out = append(out, state.Banner{ID: BannerEndpointFailing, Severity: state.SeverityCritical, Count: n,

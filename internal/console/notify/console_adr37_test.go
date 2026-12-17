@@ -9,6 +9,7 @@ import (
 
 	"github.com/c2tech-sys/cryobackup/internal/console/health"
 	"github.com/c2tech-sys/cryobackup/internal/console/mail"
+	"github.com/c2tech-sys/cryobackup/internal/console/probe"
 	"github.com/c2tech-sys/cryobackup/internal/console/store"
 	"github.com/c2tech-sys/cryobackup/internal/state"
 )
@@ -868,4 +869,48 @@ func closedOf(res PassResult, alarm string) bool {
 		}
 	}
 	return false
+}
+
+// The agent listener's certificate runs out after the last passing self-probe: the view then shows C04
+// and not C05 (EndpointBanners returns before it), and the open C05 alarm must not end with a "Resolved"
+// at the moment the certificate expires. Through the real evaluator and the real endpoint banners.
+func TestConsoleCertificateExpiringAfterTheLastProbeStaysOpen(t *testing.T) {
+	c := newCW(t)
+	notAfter := c.clk.Now().Add(5 * time.Minute)
+	status := func() probe.Status { // the last run passed a minute ago and saw the certificate
+		return probe.Status{Runs: true, Known: true, Interval: 3 * time.Minute, Started: c.clk.Now().Add(-time.Hour),
+			Last: probe.Result{At: c.clk.Now().Add(-time.Minute), OK: true, NotAfter: notAfter}}
+	}
+	ev := evaluatorFor(c, health.FixtureProbes(c.clk.Now))
+	ev.Endpoint = status
+	pass := func() PassResult {
+		t.Helper()
+		f, err := ev.Alarms(c.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := c.n.Pass(c.ctx, f.View)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	pass() // the certificate has five minutes left: C05 critical
+	c.clk.Advance(ConsoleMailAfter)
+	if res := pass(); res.Alerted != 1 || res.Sent != 1 {
+		t.Fatalf("the certificate alert: %+v", res)
+	}
+	c.clk.Advance(5 * time.Minute) // the certificate has run out; the self-probe has not run since
+	res := pass()
+	if closedOf(res, "C05.agent_listener") || res.Recovered != 0 {
+		t.Fatalf("the certificate expiry was taken for a recovery: %+v", res)
+	}
+	var types []string
+	for _, e := range c.consoleEpisodes() {
+		types = append(types, e.AlarmType)
+	}
+	sort.Strings(types)
+	if strings.Join(types, ",") != "C04,C05.agent_listener" {
+		t.Fatalf("open episodes %v, want C04 opened and the certificate's kept", types)
+	}
 }

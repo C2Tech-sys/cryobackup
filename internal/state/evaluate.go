@@ -122,15 +122,17 @@ func Evaluate(w World, now time.Time) FleetView {
 	var banners []Banner
 	var doubts []Doubt
 	if partial {
-		// C08 is judged from the devices of the load, and a partial load is not the fleet: while it is
-		// partial an empty fleet cannot be ruled out, nor can one that has devices.
-		doubts = append(doubts, Doubt{ID: "C08"})
+		// C08 and the fleet-wide half of C01 (devices deferring for the gateway) are judged from the
+		// devices of the load, and a partial load is not the fleet: while it is partial neither an
+		// empty fleet nor a gateway the devices cannot reach is ruled out.
+		doubts = append(doubts, Doubt{ID: "C08"}, Doubt{ID: "C01"})
 	}
 	if len(w.Devices) == 0 && w.FleetEverEnrolled {
 		// C09's "the list came back empty after devices" is remembered in memory (PreviousDeviceCount): a
 		// console that has just started cannot tell it from an empty fleet, and an empty fleet that has
-		// enrolled is what C08 shows. Until devices are listed again the empty poll is not ruled out.
-		doubts = append(doubts, Doubt{ID: "C09"})
+		// enrolled is what C08 shows. Until devices are listed again the empty poll is not ruled out, and
+		// with no device to judge from neither is the gateway's derived C01.
+		doubts = append(doubts, Doubt{ID: "C09"}, Doubt{ID: "C01"})
 	}
 	// C08: an enrolled fleet with nothing active. Not raised when the load itself failed:
 	// zero rows are then a symptom, and C09 says so.

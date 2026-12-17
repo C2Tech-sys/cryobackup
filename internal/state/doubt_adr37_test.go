@@ -228,15 +228,15 @@ func TestDoubtGatewayLoginFile(t *testing.T) {
 func TestDoubtFleet(t *testing.T) {
 	runDoubtCases(t, []doubtCase{
 		{"a complete load of a fleet with devices", nil, nil},
-		{"a device could not be loaded", func(_ *ProbeFacts, w *World) { w.Devices[0].Complete = false }, []Doubt{d("C08")}},
-		{"load errors", func(_ *ProbeFacts, w *World) { w.LoadErrors = 2 }, []Doubt{d("C08")}},
-		{"the load did not complete", func(_ *ProbeFacts, w *World) { w.LoadComplete = false }, []Doubt{d("C08")}},
+		{"a device could not be loaded", func(_ *ProbeFacts, w *World) { w.Devices[0].Complete = false }, []Doubt{d("C01"), d("C08")}},
+		{"load errors", func(_ *ProbeFacts, w *World) { w.LoadErrors = 2 }, []Doubt{d("C01"), d("C08")}},
+		{"the load did not complete", func(_ *ProbeFacts, w *World) { w.LoadComplete = false }, []Doubt{d("C01"), d("C08")}},
 		{"an enrolled fleet whose list is empty, first load of this process", func(_ *ProbeFacts, w *World) {
 			w.Devices, w.PreviousDeviceCount = nil, -1
-		}, []Doubt{d("C09")}},
+		}, []Doubt{d("C01"), d("C09")}},
 		{"an enrolled fleet whose list is empty after devices (C09 and C08 are shown)", func(_ *ProbeFacts, w *World) {
 			w.Devices, w.PreviousDeviceCount = nil, 6
-		}, []Doubt{d("C08"), d("C09")}},
+		}, []Doubt{d("C01"), d("C08"), d("C09")}},
 		{"a fleet that never enrolled", func(_ *ProbeFacts, w *World) {
 			w.Devices, w.Customers, w.FleetEverEnrolled, w.PreviousDeviceCount = nil, nil, false, -1
 		}, nil},
@@ -263,5 +263,32 @@ func TestDoubtOrderAndNoEffect(t *testing.T) {
 	clear.InDoubt = want
 	if !clear.AllClear() {
 		t.Fatal("a doubt changed AllClear")
+	}
+}
+
+// C01 has a second source: the fleet-wide DEFERRED(gateway) collapse of the devices (§4.3). With the
+// gateway probe passing, the banner stands on the devices alone, and a load that cannot judge them leaves
+// the gateway in doubt.
+func TestDoubtC01ByMassDeferralWhenTheLoadIsPartial(t *testing.T) {
+	w := healthyFleet(1, 8)
+	for i := range w.Devices {
+		deferGateway(&w.Devices[i])
+	}
+	v := Evaluate(w, t0)
+	if b, ok := findBanner(v, "C01"); !ok || b.Severity != SeverityCritical {
+		t.Fatalf("mass deferral raised %v, want C01", bannerIDs(v))
+	}
+	if len(v.InDoubt) != 0 {
+		t.Fatalf("a complete load: doubts %v", v.InDoubt)
+	}
+	// The devices come back healthy, but one of them could not be loaded: the banner is gone, and not ruled out.
+	w = healthyFleet(1, 8)
+	w.Devices[3].Complete = false
+	v = Evaluate(w, t0)
+	if _, ok := findBanner(v, "C01"); ok {
+		t.Fatal("C01 raised without deferrals")
+	}
+	if !reflect.DeepEqual(v.InDoubt, []Doubt{d("C01"), d("C08")}) {
+		t.Fatalf("partial load: doubts %v", v.InDoubt)
 	}
 }
