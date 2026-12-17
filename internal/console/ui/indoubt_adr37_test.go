@@ -15,6 +15,7 @@ import (
 func TestInDoubtIsReadOnlyByTheAlarmEvaluator(t *testing.T) {
 	root := filepath.Join("..", "..", "..") // the repository
 	allowed := map[string]bool{
+		filepath.Join("internal", "state", "doc.go"):                        true,
 		filepath.Join("internal", "state", "banners.go"):                    true,
 		filepath.Join("internal", "state", "result.go"):                     true,
 		filepath.Join("internal", "state", "evaluate.go"):                   true,

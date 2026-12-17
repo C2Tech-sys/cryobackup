@@ -40,6 +40,7 @@ func TestEndpointDoubts(t *testing.T) {
 		{"known, passed, certificate in its last week", healthy(t0, 5*24*time.Hour), nil},
 		{"never run (not configured)", probe.Status{Limit: probe.LimitNoPublicURL}, both},
 		{"cannot run: CA file unusable", probe.Status{Limit: probe.LimitCAFile}, both},
+		{"a passed result that is not marked known is not evidence", func() probe.Status { s := healthy(t0, 90*24*time.Hour); s.Known = false; return s }(), both},
 		{"started, no run completed yet", probe.Status{Runs: true, Interval: probe.DefaultInterval, Started: t0.Add(-5 * time.Second)}, both},
 		{"one failed run: DNS or connect, no expiry (below C04's two runs and five minutes)", oneFailure, both},
 		{"three failed runs, C04 is shown", failing(t0, probe.StageConnect, "refused", 3, 9*time.Minute), both},
