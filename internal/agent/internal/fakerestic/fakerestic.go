@@ -40,6 +40,10 @@ const (
 	// none. "unlock" does not remove them (a lock restic did not see as
 	// stale).
 	Locks = "CRYO_FAKE_LOCKS"
+	// Snapshots changes what "snapshots" does: "hang" waits for the interrupt
+	// and exits 130, "fail" exits 1 with a network error, "fail_quiet" exits 1
+	// with no output at all; unset, it lists the fixture's snapshots.
+	Snapshots = "CRYO_FAKE_SNAPSHOTS"
 )
 
 // Dir is the fixture directory of restic 0.19.1.
@@ -98,6 +102,23 @@ func MaybeRun() {
 		replay(os.Stdout, "version.json", 0)
 		os.Exit(0)
 	case "snapshots":
+		switch os.Getenv(Snapshots) {
+		case "hang":
+			// Until the interrupt, like a restic reading a slow repository: exit 130.
+			c := make(chan os.Signal, 1)
+			signal.Notify(c, os.Interrupt)
+			select {
+			case <-c:
+				os.Exit(130)
+			case <-time.After(time.Minute):
+				os.Exit(0)
+			}
+		case "fail":
+			fmt.Fprintln(os.Stderr, `{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at rest:https://gateway.example/dev/: dial tcp 10.0.0.9:443: connect: connection refused"}`)
+			os.Exit(1)
+		case "fail_quiet":
+			os.Exit(1)
+		}
 		replay(os.Stdout, "snapshots.json", 0)
 		os.Exit(0)
 	case "backup":

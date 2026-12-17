@@ -657,7 +657,8 @@ const maxSnapshotsUploaded = 2000
 // uploadSnapshots refreshes the console's snapshot-list cache after a
 // successful backup (§6.3 "snapshots", §5.1): "restic snapshots --json --host
 // <device>", the account name blanked, roots only in Paths. A failure is
-// logged by class and does not affect the run. runID is the backup's: a
+// logged by class (never empty) and does not affect the run; one that the
+// service stop caused is an INFO line, class interrupted, not a storage WARN. runID is the backup's: a
 // snapshots restic the supervisor had to kill joins the unlock intent under it.
 func (a *Agent) uploadSnapshots(ctx context.Context, runID string, backupSpec supervisor.Spec) {
 	cmd, err := restic.Snapshots(a.cfg.DeviceID, restic.Common{RetryLock: 2 * time.Minute})
@@ -671,7 +672,16 @@ func (a *Agent) uploadSnapshots(ctx context.Context, runID string, backupSpec su
 	spec.StallAfter, spec.OnProgress = 0, nil
 	res, err := a.runRestic(ctx, runID, spec)
 	if err != nil || res.ExitCode != 0 {
-		a.log.Warn("snapshot list could not be read", "class", string(res.Restic.ErrorClass))
+		if a.snapshotListCutByStop(ctx, res, err) {
+			// The stop ended it: restic was interrupted, the repository did not fail.
+			a.log.Info("snapshot list was cut short by the service stop", "class", string(restic.OutcomeInterrupted))
+			return
+		}
+		class := res.Restic.ErrorClass
+		if class == "" {
+			class = restic.ClassInternal // an error from the supervisor has no class of restic's
+		}
+		a.log.Warn("snapshot list could not be read", "class", string(class))
 		return
 	}
 	snaps, err := restic.DecodeSnapshots(bytes.NewReader(res.Stdout))
@@ -703,6 +713,22 @@ func (a *Agent) uploadSnapshots(ctx context.Context, runID string, backupSpec su
 	if a.consoleWasDown() {
 		a.consoleBack(callSnapshots) // an answer after a failed call: wake the uplink loops (ADR 0018)
 	}
+}
+
+// snapshotListCutByStop reports whether the agent's stop (the service stopping,
+// not a cancel and not a limit of the run) ended the snapshot listing: restic
+// was interrupted by it, or the stop came before the child existed.
+func (a *Agent) snapshotListCutByStop(ctx context.Context, res supervisor.Result, err error) bool {
+	a.mu.Lock()
+	stopping := a.stopping
+	a.mu.Unlock()
+	if !stopping && !errors.Is(context.Cause(ctx), supervisor.ErrServiceStop) {
+		return false
+	}
+	if err != nil {
+		return errors.Is(err, supervisor.ErrCancelledBeforeStart)
+	}
+	return a.endedByStop(res)
 }
 
 // parseSize reads restic's size syntax (bytes, or k, m, g, t suffix, 1024-based).
