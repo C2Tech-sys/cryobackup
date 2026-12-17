@@ -222,10 +222,31 @@ func (a *Agent) endedByStop(res supervisor.Result) bool {
 // success clears the unlock intent it was started for (the stopped restore's
 // run among them when its restic had to be killed); a failure is logged and
 // keeps the intent for the next start.
+//
+// While the agent is stopping, this runs inside the service stop, so it does
+// the unlock alone: the lock check (a list and one read per lock) can take
+// minutes on a slow gateway. The intent is kept whole, and the next start's
+// startUnlock unlocks again and verifies. When the agent is not stopping (a
+// restore cancelled while the service goes on) no start is coming, so the
+// check and the clearing happen here.
 func (a *Agent) restoreUnlock(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	ids, _ := a.unlockIntent(ctx)
+	a.mu.Lock()
+	stopping := a.stopping
+	a.mu.Unlock()
+	if stopping && len(ids) > 0 {
+		// An unlock for no entries verifies nothing (verifyUnlock).
+		r, err := a.runUnlock(ctx, nil)
+		if err != nil || r.exit != 0 {
+			a.log.Warn("restic unlock after the stopped restore did not succeed", "restore", id, "exit", r.exit)
+			return
+		}
+		a.log.Info("restic unlock after the stopped restore ran; the unlock intent is kept and the next agent start checks the locks it left",
+			"restore", id, "runs", len(ids))
+		return
+	}
 	r, err := a.runUnlock(ctx, ids)
 	if err != nil || r.exit != 0 {
 		a.log.Warn("restic unlock after the stopped restore did not succeed", "restore", id, "exit", r.exit)
