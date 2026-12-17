@@ -279,6 +279,7 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 	}
 	if stoppedWaiting {
 		a.journalStoppedBeforeStart(ctx, jctx, &rec)
+		a.noteStoppedBeforeStart(rec)
 		return
 	}
 	// The plan that started this run was made when the machine woke, against
@@ -317,6 +318,9 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 	// The fleet start lease (lease.go, ADR 0005): granted, bypassed (fail
 	// open) or not required starts restic; a refusal does not.
 	lease, verdict := a.acquireLease(ctx, jctx, &rec)
+	if verdict == leaseAbort {
+		a.noteStoppedBeforeStart(rec)
+	}
 	if verdict != leaseStart {
 		return
 	}
@@ -389,8 +393,9 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 		// the stop was pending keeps that code's outcome.
 		rec.Outcome, rec.DeferredReason, rec.ErrorClass = restic.OutcomeDeferred, restic.DeferredGateway, restic.ClassNetwork
 	}
-	if err := a.jr.FinishRun(jctx, rec); err != nil {
-		a.log.Error("run could not be closed in the journal", "run", id, "err", err.Error())
+	finishErr := a.jr.FinishRun(jctx, rec)
+	if finishErr != nil {
+		a.log.Error("run could not be closed in the journal", "run", id, "err", finishErr.Error())
 	}
 	a.log.Info("backup finished", "run", id, "outcome", string(rec.Outcome), "class", string(rec.ErrorClass),
 		"exit", exitOf(rec), "files_failed", rec.Stats.FailedFiles, "cancel_mode", res.CancelMode)
@@ -401,12 +406,32 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 		a.eventLog("error", 1011, "backup failed, class "+string(rec.ErrorClass))
 	case restic.OutcomeDeferred:
 		a.eventLog("warning", 1012, "backup deferred: "+string(rec.DeferredReason))
+	case restic.OutcomeInterrupted:
+		// The run is still open when the journal could not close it: the next
+		// start closes it and writes the 1013 (noteClosedAtStart), so one run
+		// never writes two. (A cancelled backup, the console's or the agent's
+		// own rule, writes none.)
+		if finishErr == nil {
+			a.eventLog("warning", eventBackupInterrupted, backupInterruptedMessage(rec.Outcome))
+		}
 	}
 	_ = emptyDir(a.layout.TempDir())
 
 	if (rec.Outcome == restic.OutcomeSuccess || rec.Outcome == restic.OutcomePartial) && rec.SnapshotID != "" && ctx.Err() == nil {
 		a.clearRunning(id)
 		a.uploadSnapshots(ctx, id, spec)
+	}
+}
+
+// noteStoppedBeforeStart writes the Event Log 1013 of a backup that the service
+// stop ended before restic started (journalStoppedBeforeStart: while it waited
+// for its start lease or for the console after a resume); a cancel writes none.
+// The run was inserted already closed, so when the journal could not take it no
+// open run is left for the next start to close and write the event: this is
+// the only chance, and it is taken.
+func (a *Agent) noteStoppedBeforeStart(rec api.RunRecord) {
+	if rec.Outcome == restic.OutcomeInterrupted {
+		a.eventLog("warning", eventBackupInterrupted, backupInterruptedMessage(rec.Outcome))
 	}
 }
 

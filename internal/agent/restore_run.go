@@ -280,9 +280,10 @@ const startUnlockTimeout = 2 * time.Minute
 // (journal.KVRestoreEventSent) gets none here. A backup or restore also means
 // a restic child died with the process: backup and restore both take a
 // repository lock, and a killed restic leaves it, so the run joins the
-// persisted unlock intent that Run works off (startUnlock). A run closed by a
-// graceful stop was closed by that process, not by this start, so it is not
-// here.
+// persisted unlock intent that Run works off (startUnlock). A backup also gets
+// the Event Log 1013 of ADR 0038, whichever of interrupted and abandoned it was
+// closed as. A run closed by a graceful stop was closed by that process, not by
+// this start, so it is not here.
 func (a *Agent) noteClosedAtStart(ctx context.Context, r api.RunRecord) {
 	switch r.Kind {
 	case restic.KindRestore:
@@ -295,6 +296,9 @@ func (a *Agent) noteClosedAtStart(ctx context.Context, r api.RunRecord) {
 		}
 		a.addUnlockIntent(ctx, r.ID)
 	case restic.KindBackup:
+		// Interrupted or abandoned: the run was closed by this start, so this
+		// start writes its one 1013 (a cancelled backup is never open here).
+		a.eventLog("warning", eventBackupInterrupted, backupInterruptedMessage(r.Outcome))
 		a.addUnlockIntent(ctx, r.ID)
 	}
 }

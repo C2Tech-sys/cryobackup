@@ -189,6 +189,12 @@
 // quarantines next to the state directory (count and newest
 // "<stamp>-<suffix>", no path).
 //
+// A backup that the agent's stop ended, or that the next start finds open and
+// closes (interrupted, or abandoned after a power cut), writes Event Log 1013,
+// a warning, once (ADR 0038): the process that closes the run in the journal
+// writes it, so a stop that could not close the run leaves it to the next
+// start. A cancelled backup writes none.
+//
 // # Trust boundary of the secrets
 //
 // The secrets are protected with machine-scope DPAPI: any process on this
