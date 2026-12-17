@@ -725,8 +725,6 @@ func purgeBannerAction(b state.Banner) *Link {
 	return &Link{Href: "/devices/" + b.Subject, Label: "Open the device"}
 }
 
-func init() { bannerLabels[health.BannerPurgeNotFinished] = "PURGE NOT FINISHED" }
-
 // ---- /design ----
 
 // DesignPurge is the ADR 0019 section of /design: every state of the purge and delete dialogs.

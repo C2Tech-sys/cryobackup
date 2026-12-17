@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"regexp"
 	"sort"
 	"time"
 
@@ -12,8 +13,8 @@ import (
 
 // Alarm episodes (M4, ADR 0020 decision 6). States are computed on read and nothing remembers
 // that a mail went out; an episode is that memory. There is at most one OPEN episode per
-// subject (a device or a customer) and alarm type, and an open episode is never mailed twice,
-// whatever happens to the state's Since value. When the alarm is gone the episode closes and
+// subject (a device, a customer, or the console itself, ADR 0037) and alarm type, and an open
+// episode is never mailed twice, whatever happens to the state's Since value. When the alarm is gone the episode closes and
 // one recovery notice is due.
 //
 // The alerting jobs use these methods in this order:
@@ -25,11 +26,21 @@ import (
 // An episode that opened and closed without an alert ever going out owes no recovery notice,
 // so it never appears in ListRecoveryDueEpisodes.
 
-// Episode subjects.
+// Episode subjects. EpisodeConsole is the console itself (ADR 0037): its one subject id is
+// ConsoleSubjectID, it belongs to no customer, and only a ScopeAll caller sees, opens or closes it.
 const (
 	EpisodeDevice   = "device"
 	EpisodeCustomer = "customer"
+	EpisodeConsole  = "console"
 )
+
+// ConsoleSubjectID is the subject id of every console episode.
+const ConsoleSubjectID = "console"
+
+// consoleAlarmRE is the shape of a console alarm type: a banner id ("C01", "host_stalled"), or a
+// banner id and its subject ("C05.gateway"). The shape is checked, not a list, so a banner this
+// code does not know is not refused (ADR 0037 decision 7).
+var consoleAlarmRE = regexp.MustCompile(`^[A-Za-z0-9_.]{1,40}$`)
 
 // AlarmMissing is the alarm type of a customer episode: an expected customer with no devices.
 const AlarmMissing = "MISSING"
@@ -47,7 +58,8 @@ var alarmLevelTypes = []string{
 }
 
 // EpisodeAlarmTypes returns the alarm types an episode of the given subject may carry
-// (EpisodeDevice or EpisodeCustomer); nil for another subject. The slice is a copy.
+// (EpisodeDevice or EpisodeCustomer); nil for another subject, the console included (its alarm
+// types are a shape, not a list: validEpisodeType). The slice is a copy.
 func EpisodeAlarmTypes(subject string) []string {
 	switch subject {
 	case EpisodeDevice:
@@ -58,7 +70,13 @@ func EpisodeAlarmTypes(subject string) []string {
 	return nil
 }
 
+// ValidConsoleAlarmType reports whether alarm has the shape of a console alarm type.
+func ValidConsoleAlarmType(alarm string) bool { return consoleAlarmRE.MatchString(alarm) }
+
 func validEpisodeType(subject, alarm string) bool {
+	if subject == EpisodeConsole {
+		return consoleAlarmRE.MatchString(alarm)
+	}
 	for _, a := range EpisodeAlarmTypes(subject) {
 		if a == alarm {
 			return true
@@ -69,9 +87,10 @@ func validEpisodeType(subject, alarm string) bool {
 
 // EpisodeKey names one alarm that exists now: the input of SyncEpisodes.
 type EpisodeKey struct {
-	// SubjectType is EpisodeDevice or EpisodeCustomer; SubjectID the device or customer id.
+	// SubjectType is EpisodeDevice, EpisodeCustomer or EpisodeConsole; SubjectID the device or
+	// customer id, ConsoleSubjectID for the console.
 	SubjectType, SubjectID string
-	// AlarmType is the state name (EpisodeAlarmTypes).
+	// AlarmType is the state name (EpisodeAlarmTypes); for the console a banner id.
 	AlarmType string
 	// Since is the state engine's "since" for the alarm; zero when it has none. It is kept for
 	// display only and never decides whether a mail is due.
@@ -82,8 +101,8 @@ type EpisodeKey struct {
 type Episode struct {
 	ID                 string
 	SubjectType        string
-	SubjectID          string // the device id or the customer id
-	CustomerID         string // the owning customer; equals SubjectID for a customer episode
+	SubjectID          string // the device id, the customer id, or ConsoleSubjectID
+	CustomerID         string // the owning customer; equals SubjectID for a customer episode; empty for the console
 	AlarmType          string
 	OpenedAt           time.Time
 	StateSince         time.Time
@@ -110,8 +129,11 @@ func scanEpisode(sc scanner) (Episode, error) {
 		return Episode{}, err
 	}
 	e.SubjectID = dev.String
-	if e.SubjectType == EpisodeCustomer {
+	switch e.SubjectType {
+	case EpisodeCustomer:
 		e.SubjectID = cust.String
+	case EpisodeConsole:
+		e.SubjectID = ConsoleSubjectID
 	}
 	e.CustomerID = owner.String
 	e.OpenedAt, e.StateSince = timeOf(opened), timeOf(since)
@@ -154,6 +176,9 @@ type EpisodeSync struct {
 // mails only the critical ones): CreateAck needs an open episode, and a state missing from the
 // evaluator's input can never be acknowledged.
 //
+// Console episodes (EpisodeConsole) belong to ScopeAll only: any other scope neither opens them
+// (their keys are Skipped) nor closes them.
+//
 // The caller must pass the complete set of alarms inside scope. A pass that could not load the
 // fleet must not call SyncEpisodes with what it did load: every episode missing from the input
 // closes and sends a recovery notice.
@@ -175,7 +200,8 @@ func (s *Store) SyncEpisodes(ctx context.Context, scope Scope, current []Episode
 	var order []episodeRef
 	for _, k := range current {
 		switch {
-		case k.SubjectID == "" || len(k.SubjectID) > 40:
+		case k.SubjectType == EpisodeConsole && k.SubjectID != ConsoleSubjectID,
+			k.SubjectID == "" || len(k.SubjectID) > 40:
 			bad = append(bad, fieldf("subject_id", "Name the device or customer the alarm belongs to."))
 		case !validEpisodeType(k.SubjectType, k.AlarmType):
 			bad = append(bad, fieldf("alarm_type", "Use a known alarm type for a %s episode.", k.SubjectType))
@@ -227,11 +253,12 @@ func (s *Store) SyncEpisodes(ctx context.Context, scope Scope, current []Episode
 			}
 			id := tx.id()
 			dev, cust := any(nil), any(nil)
-			if r.subjectType == EpisodeDevice {
+			switch r.subjectType {
+			case EpisodeDevice:
 				dev = r.subjectID
-			} else {
+			case EpisodeCustomer:
 				cust = r.subjectID
-			}
+			} // the console has neither
 			if _, err := tx.Exec(`INSERT INTO alarm_episodes (id, subject_type, device_id, customer_id, alarm_type, opened_at, state_since, created_at, updated_at)
 				VALUES (?,?,?,?,?,?,?,?,?)`, id, r.subjectType, dev, cust, r.alarm, at, since, at, at); err != nil {
 				return err
@@ -274,6 +301,12 @@ func (s *Store) SyncEpisodes(ctx context.Context, scope Scope, current []Episode
 // episodeSubjectOwner returns the customer that owns the subject of r. A subject that does not
 // exist or lies outside scope is ErrNotFound (the two are indistinguishable by design).
 func episodeSubjectOwner(tx *Tx, scope Scope, r episodeRef) (string, error) {
+	if r.subjectType == EpisodeConsole {
+		if !scope.All {
+			return "", ErrNotFound // a customer's scope never opens a condition of the console
+		}
+		return "", nil
+	}
 	if r.subjectType == EpisodeDevice {
 		d, err := getDevice(tx, scope, r.subjectID)
 		if err != nil {
@@ -304,8 +337,8 @@ const (
 // it as the system with the given reason.
 func clearAcksOfEpisode(tx *Tx, e Episode, at int64, reason string) (int, error) {
 	kind, ok := AckAlarmType(e.AlarmType)
-	if !ok {
-		return 0, nil
+	if !ok || e.SubjectType == EpisodeConsole {
+		return 0, nil // a console alarm cannot be acknowledged (ADR 0037 decision 6)
 	}
 	col := "device_id"
 	if e.SubjectType == EpisodeCustomer {
