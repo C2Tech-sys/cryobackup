@@ -46,7 +46,7 @@ repositories) ends on day 45, and continuing needs a new ADR.
 | mail relay unreachable (port 587 dropped), repeated on 98ffd12 | 2026-12-17 15:34:54 to 15:48:14 | C03, critical | alarm opened 15:37:58 (board not looked at), closed 15:48:59 | none by design; the heartbeat ping was withheld at 15:41:19 and 15:46:25 and sent again at 15:51:36 (15 min 36 s between two pings) | yes: the outside monitor sent nothing, its check (period 5 min, grace 15 min) allowed 20 minutes without a ping |
 | mail relay unreachable (port 587 dropped), monitor set to period 5 min and grace 10 min | 2026-12-17 17:02:06 to 17:23:59 | C03, critical | alarm opened 17:04:44 (board not looked at), closed 17:24:38 | none by design; the heartbeat ping was withheld at 17:11:05, 17:15:51 and 17:21:16 and sent again at 17:26:24 (20 min 4 s between two pings); the operator got the monitor's "down" and "up" mails | no |
 | agent service stopped on the pilot PC, with a `stale_after_hours` override of 25 h (default 72 h) | 2026-12-17 17:36:07 (last heartbeat) to 2026-12-18 14:00:53 (first heartbeat after the start); the last success had finished 03:27:31 on 12-17, the run due 12-17 21:00 local did not happen | STALE | alarm opened 2026-12-18 04:27:36, 25 h after the last success (board not looked at); the start's backup (trigger `boot`) ran 14:06:30 to 14:08:02, success; closed 14:08:20 | alert 04:27:36 (the operator confirmed it arrived), resolved 14:08:20 | no |
-| pilot PC asleep past a scheduled run | | | | | |
+| PC asleep (S3) past three scheduled runs, thresholds at their defaults; run on the operator's own enrolled PC, because nobody at the pilot client could put one to sleep and wake it | 2026-12-18 16:14:40 (last heartbeat) to 2026-12-21 15:30:48 (first heartbeat after the wake); the last success had finished 03:22:35 on 12-18 | MISSED (board and digest only), then STALE | MISSED due 2026-12-20 03:22:35, 48 h after the last success, and counted in the digest of 12-20 13:00:03 ("1 missed a scheduled run"); STALE alarm opened 2026-12-21 03:22:49, 72 h after it (board not looked at); the backup after the wake ran 15:32:20 to 15:34:04, success; closed 15:35:09 | alert 03:22:50, resolved 15:35:10 (the operator confirmed both arrived) | no |
 
 The first three rows (2026-12-16) found that a console condition (C01, C03, C07 and the like) was shown on the board and in
 the next daily digest but never mailed when it started. [ADR 0037](../decisions/0037-critical-console-conditions-are-mailed.md)
@@ -56,9 +56,15 @@ missing ping the first time, because its check allowed 20 minutes; with the grac
 resolved, by e-mail the monitor sends itself, not through our relay. The stopped-agent row ran with a 25 h override so the
 alarm would come within the test. STALE counts from the end of the last successful backup, not from the last heartbeat: with
 the default of 72 h the same outage would have been mailed at 2026-12-20 03:27:31, about 58 h after the service stopped.
-Open against criterion 1: the asleep-PC row.
+In the asleep-PC row the backup after the wake carries the trigger `boot`, not `wake`: it was the first run of an agent process
+that had started on 2026-12-18 at 14:04:19 and lived through the sleep (its uptime went on counting), and the first run of a
+process is always labelled `boot`. So that row proves the alarms and the backup after a wake, not the `wake` label. The digest
+counted the missed device but did not name it. No outage of criterion 1 is left to induce.
 
 SLA tally over the pilot: scheduled runs ____ , in SLA ____ , device-off windows excluded ____ , result ____ %.
+
+The console keeps raw heartbeats for 24 hours only (setting `heartbeat_ring_hours`), so the windows in which a device was off
+have to be written down as they happen: the live database no longer has them at the end of the 45 days.
 
 ## Setup
 
