@@ -98,7 +98,10 @@ func renameDir(t *testing.T, from, to string) {
 // waitFor polls a condition for up to 15 s of real time.
 func (w *retireWorld) waitFor(what string, ok func() bool) {
 	w.t.Helper()
-	end := time.Now().Add(60 * time.Second) // a sync run's bcrypt compares take seconds each under -race on a loaded machine
+	// Each poll ends the wait the moment its event has happened, so the limit only has to outlast a slow run: a sync
+	// run's bcrypt compares take seconds each under -race, and a run that fails and retries its rename took over a
+	// minute on a PC at 100 % CPU.
+	end := time.Now().Add(5 * time.Minute)
 	for !ok() {
 		if time.Now().After(end) {
 			w.t.Fatalf("timed out waiting for %s", what)
@@ -217,7 +220,13 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 	// long, through BuildOptions before anything is served, for both the API's retire and the UI's
 	// (which goes through the UI's own in-process API: ui.Service.GatewaySyncWait); the answer still
 	// comes as soon as the failed run is recorded.
-	const syncWait = time.Minute
+	//
+	// The failing run is slow by design: on Windows the sync retries the rename 200 times, 5 ms apart (gateway.rename),
+	// which takes seconds on an idle PC and over a minute at 100 % CPU, where a one-minute wait ran out with the run
+	// still in flight (still_in_file instead of io). So the wait is three minutes: it is a bound, never a delay, because
+	// the answer comes the moment the failed run is recorded. A retire that never sees the failure still waits it out,
+	// and the bound assertions below (syncWait+3s) still catch a wait that is not bounded.
+	const syncWait = 3 * time.Minute
 	app, _ := buildFromInitWith(t, "America/Chicago", "America/Chicago", BuildOptions{GatewaySyncWait: syncWait})
 	if app.Admin.GatewaySyncWait != syncWait {
 		t.Fatalf("the admin API's wait is %v", app.Admin.GatewaySyncWait)
