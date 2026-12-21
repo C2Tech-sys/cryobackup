@@ -63,8 +63,21 @@ counted the missed device but did not name it. No outage of criterion 1 is left 
 
 SLA tally over the pilot: scheduled runs ____ , in SLA ____ , device-off windows excluded ____ , result ____ %.
 
-The console keeps raw heartbeats for 24 hours only (setting `heartbeat_ring_hours`), so the windows in which a device was off
-have to be written down as they happen: the live database no longer has them at the end of the 45 days.
+The console keeps raw heartbeats for 24 hours only (setting `heartbeat_ring_hours`). From schema 10 on it also keeps each time it
+did not hear from a device for ten minutes or more ([ADR 0039](../decisions/0039-offline-periods-are-kept.md)); periods from before
+that upgrade have to come from the outage table above. Read them on the console host (`sqlite3 -readonly`, times in UTC):
+
+```sql
+SELECT d.hostname, datetime(o.started_at/1000, 'unixepoch') AS last_heard, datetime(o.ended_at/1000, 'unixepoch') AS heard_again,
+       (o.ended_at - o.started_at) / 60000 AS minutes,
+       o.agent_uptime_s * 1000 >= o.ended_at - o.started_at AS agent_kept_running,
+       datetime(o.console_started_at/1000, 'unixepoch') AS console_started
+FROM offline_periods o JOIN devices d ON d.id = o.device_id ORDER BY o.started_at;
+```
+
+A row says that the device was not heard, not that it was off. `agent_kept_running` 1: it slept, or had no network. 0: it was shut
+down, or the agent service was stopped, which does not count as off. A time in `console_started`: the console may have been the
+one that was away.
 
 ## Setup
 

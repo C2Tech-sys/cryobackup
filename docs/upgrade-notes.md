@@ -38,6 +38,19 @@ with it. No setting.
   (`snapshot list was cut short by the service stop`, class `interrupted`); it was a WARN with an empty class. The WARN for any
   other failure now always carries a class.
 
+## The next console release: offline periods are kept (ADR 0039, schema 10)
+
+The console now keeps, for good, each time it did not hear from a device for ten minutes or more
+([ADR 0039](decisions/0039-offline-periods-are-kept.md)). Raw heartbeats are deleted after 24 hours, so until now nobody could tell
+later whether a PC that missed a run had been off. No setting, no new configuration key, and nothing on the agent changes.
+
+- **Schema 10.** `0010_offline_periods` adds one table and alters nothing else. The first start of the new binary applies it.
+  **Going back to a console with schema 9 needs the database copy `cryo-upgrade.sh` made**; an older binary refuses a schema 10
+  database. Run `cryo-console doctor` first: it prints the pending migration.
+- **The record starts with the upgrade.** Earlier periods are not made up. The upgrade itself is far shorter than ten minutes and
+  leaves no row; if the console is down for longer, each device gets one, marked with the time the console started.
+- **Not shown in the interface yet.** The query is in [`docs/lab/p22-acceptance.md`](lab/p22-acceptance.md), under the SLA tally.
+
 ## Critical console conditions are mailed (ADR 0037, schema 9)
 
 This build mails a critical condition of the console itself, and lets the heartbeat ping cover a mail outage

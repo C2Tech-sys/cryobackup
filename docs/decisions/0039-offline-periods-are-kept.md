@@ -1,0 +1,45 @@
+# ADR 0039 - The console keeps the times it did not hear from a device
+
+**Date:** 2026-12-21 - **Status:** Accepted (operator, 2026-12-21) - **Decider:** the operator
+
+## Context
+
+Pilot exit criterion 2 (`docs/lab/p22-acceptance.md`) asks for 95 % of the scheduled runs inside the policy's SLA over 45 days, with
+the time a device was off left out, "from the console's own heartbeat record". That record does not reach back that far: the
+`heartbeats` table is a ring of 24 hours (setting `heartbeat_ring_hours`, at most 168), and `device_presence` holds the newest
+heartbeat only. A PC that was off over a weekend and missed three runs looks, on Tuesday, exactly like one that was on and failed
+to back up. The old rows survive only in old self-backup copies.
+
+## Decision
+
+1. **A new table, `offline_periods`, gets one row for each silence of ten minutes or more:** the device, the last heartbeat before the
+   silence and the first one after it, in server time.
+2. **The heartbeat that ends the silence writes the row,** in its own transaction. There is no job and no timer. A device that is silent
+   now has no row yet; `device_presence.received_at` says since when.
+3. **Ten minutes, not a setting.** A running agent that can reach the console is heard every 60 seconds, and at the latest 6 minutes
+   10 seconds after an outage ends (retry backoff at most 5 minutes, ADR 0018). A test holds the limit above that.
+4. **The row says "not heard", not "off".** Two facts that would otherwise be lost are kept with it, because they tell the cases apart:
+   - `agent_uptime_s`, from the heartbeat that ended the silence. At least as long as the silence: the agent process lived through it,
+     so the PC slept or hibernated, or had no way to the console. Shorter: the agent started during it, so the PC was shut down or
+     restarted, or the agent service was stopped.
+   - `console_started_at`, when this console process started inside the period. The silence may then be the console's own, and a
+     reader must not take it for the device's without looking.
+5. **Rows are kept until the device is purged.** They hold two times and a counter: no name, no address, no path.
+
+Schema 10 adds the table (`0010_offline_periods.sql`) and changes nothing else.
+
+## Consequences
+
+- The record starts with the upgrade. Periods from before it are not made up.
+- A console that hung, or lost its network, without being restarted leaves a period on every device at about the same time and no
+  `console_started_at`. A reader who sees that has the answer.
+- Nothing shows the table in the interface yet. The tally of criterion 2 reads it with the query in `docs/lab/p22-acceptance.md`.
+- Alarms do not read it. MISSED, STALE and UNSEEN work as before.
+
+## Rejected
+
+- **A longer heartbeat ring.** It is one row a minute for each device, 65 000 for 45 days, to answer a question that needs a handful.
+- **Leaving the console's own downtime out of the period.** The time the console was down is only known to about a minute, and a
+  corrected number hides that it was corrected. The flag leaves the judgement to the reader.
+- **A job that looks for silent devices.** It would record the same periods later, and miss those that begin and end while the console
+  is down.

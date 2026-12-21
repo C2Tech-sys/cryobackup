@@ -208,6 +208,11 @@ def f_hb(did, **o):
     r.update(o); return r
 
 
+def f_offline(did, **o):
+    r = dict(id=ulid(), device_id=did, started_at=NOW, ended_at=NOW + 600000, created_at=NOW)
+    r.update(o); return r
+
+
 def f_gw(did, **o):
     r = dict(id=ulid(), device_id=did, username=did, password_hash=BCRYPT, created_at=NOW, updated_at=NOW)
     r.update(o); return r
@@ -354,6 +359,7 @@ insert("agent_releases", f_rel())
 insert("job_state", f_job())
 insert("start_leases", dict(run_id=ulid(), device_id=D, storage_target_id=S, granted_at=NOW, lease_until=NOW + 900000, created_at=NOW, updated_at=NOW))
 ep = f_episode(D); insert("alarm_episodes", ep)
+insert("offline_periods", f_offline(D))
 
 TABLES = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
 empty = [t for t in TABLES if conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] == 0]
@@ -491,6 +497,14 @@ dup("device_presence: one row per device", "device_presence", f_presence(D), "UN
 fire("heartbeats: service_state enum", "heartbeats", lambda **k: f_hb(D, **k), CHK, service_state="x")
 fire("heartbeats: received_at must be epoch milliseconds", "heartbeats", lambda **k: f_hb(D, **k), CHK, received_at=5)
 fire("heartbeats: FK device", "heartbeats", lambda **k: f_hb(D, **k), FK, device_id="01NOSUCHDEVICE00000000000")
+# offline_periods (0010, ADR 0039)
+fire("offline_periods: started_at must be epoch milliseconds", "offline_periods", lambda **k: f_offline(D, **k), CHK, started_at=5)
+fire("offline_periods: ends after it starts", "offline_periods", lambda **k: f_offline(D, **k), CHK, ended_at=NOW)
+fire("offline_periods: agent_uptime_s is not negative", "offline_periods", lambda **k: f_offline(D, **k), CHK, agent_uptime_s=-1)
+accept("offline_periods: the console started inside it", "offline_periods", f_offline(D, agent_uptime_s=0, console_started_at=NOW + 1))
+fire("offline_periods: a console start before it is not its own", "offline_periods", lambda **k: f_offline(D, **k), CHK, console_started_at=NOW - 1)
+fire("offline_periods: a console start after it is not its own", "offline_periods", lambda **k: f_offline(D, **k), CHK, console_started_at=NOW + 600001)
+fire("offline_periods: FK device", "offline_periods", lambda **k: f_offline(D, **k), FK, device_id="01NOSUCHDEVICE00000000000")
 # enrollment_requests
 mk = lambda **k: dict(id=ulid(), request_nonce=k.pop("request_nonce", f"n{n()}"), hostname="h", expires_at=NOW + 1000, created_at=NOW, updated_at=NOW, **k)
 dup("enrollment_requests: unique request_nonce", "enrollment_requests", mk(request_nonce="nonce1"), UNQ)
@@ -680,8 +694,9 @@ sql_ok("cascade: deleting a device removes runs/snapshots/tokens/presence/heartb
        "SELECT (SELECT count(*) FROM runs WHERE device_id = ?) + (SELECT count(*) FROM snapshots WHERE device_id = ?) + "
        "(SELECT count(*) FROM device_tokens WHERE device_id = ?) + (SELECT count(*) FROM gateway_logins WHERE device_id = ?) + "
        "(SELECT count(*) FROM repo_key_escrow WHERE device_id = ?) + (SELECT count(*) FROM commands WHERE device_id = ?) + "
-       "(SELECT count(*) FROM heartbeats WHERE device_id = ?) + (SELECT count(*) FROM device_presence WHERE device_id = ?)",
-       (D,) * 8, 0)
+       "(SELECT count(*) FROM heartbeats WHERE device_id = ?) + (SELECT count(*) FROM device_presence WHERE device_id = ?) + "
+       "(SELECT count(*) FROM offline_periods WHERE device_id = ?)",
+       (D,) * 9, 0)
 # customer purge path: devices removed first, then the customer; its customer-scoped policy cascades
 cust2 = f_customer(S, policy_id=None); insert("customers", cust2)
 cpol2 = f_policy(scope="customer", customer_id=cust2["id"], name="Cust2 policy"); insert("policies", cpol2)
@@ -709,7 +724,7 @@ record("every foreign-key column is the leading column of an index/PK/UNIQUE", n
 
 no_created = [t for t in TABLES if "created_at" not in [c[1] for c in conn.execute(f"PRAGMA table_info({t})")]]
 record("every table has created_at", not no_created, str(no_created))
-IMMUTABLE = {"schema_migrations", "policy_revisions", "heartbeats", "audit_events"}
+IMMUTABLE = {"schema_migrations", "policy_revisions", "heartbeats", "audit_events", "offline_periods"}
 no_updated = [t for t in TABLES if t not in IMMUTABLE and "updated_at" not in [c[1] for c in conn.execute(f"PRAGMA table_info({t})")]]
 record("every mutable table has updated_at (immutable: %s)" % ", ".join(sorted(IMMUTABLE)), not no_updated, str(no_updated))
 no_pk = [t for t in TABLES if not any(c[5] for c in conn.execute(f"PRAGMA table_info({t})"))]
