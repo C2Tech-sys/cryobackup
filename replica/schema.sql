@@ -960,6 +960,25 @@ CREATE INDEX idx_alarm_episodes_unnotified ON alarm_episodes(opened_at) WHERE cl
 CREATE INDEX idx_alarm_episodes_recovery_due ON alarm_episodes(closed_at) WHERE closed_at IS NOT NULL AND notified_at IS NOT NULL AND recovery_notified_at IS NULL;
 
 -- -----------------------------------------------------------------------------
+-- 37. offline_periods   (0010, ADR 0039)  the times the console did not hear from a device, kept when the
+--     24-hour heartbeat ring is long gone. Written by the first heartbeat after ten minutes of silence;
+--     never changed, deleted only with the device.
+-- -----------------------------------------------------------------------------
+CREATE TABLE offline_periods (
+  id                  TEXT    PRIMARY KEY CHECK (length(id) = 26),
+  device_id           TEXT    NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  started_at          INTEGER NOT NULL CHECK (started_at >= 1000000000000),          -- server time of the last heartbeat before the silence
+  ended_at            INTEGER NOT NULL,                                              -- server time of the first heartbeat after it
+  agent_uptime_s      INTEGER CHECK (agent_uptime_s IS NULL OR agent_uptime_s >= 0), -- as that heartbeat reports it: longer than the silence = the agent process lived through it
+  clock_shift_ms      INTEGER,                                                       -- change of clock_offset_ms (device minus server) from the first of the two heartbeats to the second; ended_at - started_at + this = the silence by the device's own clock
+  console_started_at  INTEGER,                                                       -- set when the console itself started inside the period: the silence may be the console's own
+  created_at          INTEGER NOT NULL,
+  CHECK (ended_at > started_at),
+  CHECK (console_started_at IS NULL OR console_started_at BETWEEN started_at AND ended_at)
+);
+CREATE INDEX idx_offline_periods_device ON offline_periods(device_id, started_at);
+
+-- -----------------------------------------------------------------------------
 -- Seed rows. Only the migration marker and neutral product defaults; nothing
 -- operator-, customer- or host-specific. The application overwrites checksum.
 -- -----------------------------------------------------------------------------

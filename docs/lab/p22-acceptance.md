@@ -63,8 +63,38 @@ counted the missed device but did not name it. No outage of criterion 1 is left 
 
 SLA tally over the pilot: scheduled runs ____ , in SLA ____ , device-off windows excluded ____ , result ____ %.
 
-The console keeps raw heartbeats for 24 hours only (setting `heartbeat_ring_hours`), so the windows in which a device was off
-have to be written down as they happen: the live database no longer has them at the end of the 45 days.
+The console keeps raw heartbeats for 24 hours only (setting `heartbeat_ring_hours`). From schema 10 on it also keeps each time it
+did not hear from a device for ten minutes or more ([ADR 0039](../decisions/0039-offline-periods-are-kept.md)); periods from before
+that upgrade have to come from the outage table above. Read them on the console host (`sqlite3 -readonly`, times in UTC):
+
+```sql
+SELECT d.hostname, datetime(o.started_at/1000, 'unixepoch') AS last_heard, datetime(o.ended_at/1000, 'unixepoch') AS heard_again,
+       (o.ended_at - o.started_at) / 60000 AS minutes,
+       (o.ended_at - o.started_at + o.clock_shift_ms) / 60000 AS minutes_by_pc_clock,
+       o.agent_uptime_s * 1000 >= o.ended_at - o.started_at AS agent_kept_running,
+       datetime(o.console_started_at/1000, 'unixepoch') AS console_started
+FROM offline_periods o JOIN devices d ON d.id = o.device_id ORDER BY o.started_at;
+```
+
+A row says that the device was not heard, not that it was off. `agent_kept_running` 1: the PC slept, was shut down with Fast
+Startup (which hibernates the services), or had no network. 0: it was shut down fully or lost power, or only the agent service
+was stopped, which does not count as off; the PC's System event log tells which (6006 or 6008 with 6005 for a shutdown or a
+power cut and the start after it). A time in `console_started`: the console may have been the one that was away. The same start
+and end on every device: the console or its network, not the devices.
+
+`minutes` and `minutes_by_pc_clock` agree unless a clock was changed. A row where they differ needs a look before it counts, and
+its `agent_kept_running` cannot be relied on. The same difference on every device heard at that moment: the console's clock was
+changed, `minutes_by_pc_clock` is the true length, and about 1 means that nobody was silent. On one device only: that PC's clock
+was wrong or was corrected, and `minutes` is the true length. If there is only one device, the console host's time-sync log
+settles it.
+
+A device that is silent at the time of the tally has no row yet. Its period starts at its last heartbeat:
+
+```sql
+SELECT d.hostname, datetime(p.received_at/1000, 'unixepoch') AS last_heard
+FROM device_presence p JOIN devices d ON d.id = p.device_id
+WHERE d.retired_at IS NULL AND p.received_at < (strftime('%s', 'now') - 600) * 1000;
+```
 
 ## Setup
 

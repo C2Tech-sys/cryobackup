@@ -69,6 +69,10 @@ type Store struct {
 	// for device restores (jobs_sweep.go, restoreSweepListeningSince): set by
 	// the first sweep, kept for the life of the Store.
 	listen sweepListen
+
+	// openedMS is when this process opened the database: for the console, when
+	// it started (offline_periods.go).
+	openedMS int64
 }
 
 const (
@@ -130,6 +134,8 @@ func open(ctx context.Context, o Options, noMigrate bool) (*Store, []string, err
 		clock: o.Clock,
 		ids:   ulid.NewGenerator(o.Clock, nil),
 		wsem:  make(chan struct{}, 1),
+
+		openedMS: msOf(o.Clock()),
 	}
 
 	s.checkOnly = noMigrate
