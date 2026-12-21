@@ -48,7 +48,8 @@ later whether a PC that missed a run had been off. No setting, no new configurat
   **Going back to a console with schema 9 needs the database copy `cryo-upgrade.sh` made**; an older binary refuses a schema 10
   database. Run `cryo-console doctor` first: it prints the pending migration.
 - **The record starts with the upgrade.** Earlier periods are not made up. The upgrade itself is far shorter than ten minutes and
-  leaves no row; if the console is down for longer, each device gets one, marked with the time the console started.
+  leaves no row. If the console is down for several minutes, the devices get one each, marked with the time the console
+  started: an agent may take up to six minutes to come back, so an outage of seven minutes can already leave some.
 - **Not shown in the interface yet.** The query is in [`docs/lab/p22-acceptance.md`](lab/p22-acceptance.md), under the SLA tally.
 
 ## Critical console conditions are mailed (ADR 0037, schema 9)

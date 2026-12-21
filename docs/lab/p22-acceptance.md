@@ -75,9 +75,19 @@ SELECT d.hostname, datetime(o.started_at/1000, 'unixepoch') AS last_heard, datet
 FROM offline_periods o JOIN devices d ON d.id = o.device_id ORDER BY o.started_at;
 ```
 
-A row says that the device was not heard, not that it was off. `agent_kept_running` 1: it slept, or had no network. 0: it was shut
-down, or the agent service was stopped, which does not count as off. A time in `console_started`: the console may have been the
-one that was away.
+A row says that the device was not heard, not that it was off. `agent_kept_running` 1: it slept, was shut down with Fast Startup
+(which hibernates the services), or had no network. 0: it was shut down fully, or only the agent service was stopped, which does
+not count as off; the PC's System event log tells which (6006 and 6005 for a shutdown and a start). A time in `console_started`:
+the console may have been the one that was away. The same start and end on every device: the console, its network or its clock,
+not the devices.
+
+A device that is silent at the time of the tally has no row yet. Its period starts at its last heartbeat:
+
+```sql
+SELECT d.hostname, datetime(p.received_at/1000, 'unixepoch') AS last_heard
+FROM device_presence p JOIN devices d ON d.id = p.device_id
+WHERE d.retired_at IS NULL AND p.received_at < (unixepoch() - 600) * 1000;
+```
 
 ## Setup
 

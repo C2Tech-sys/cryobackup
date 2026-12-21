@@ -34,14 +34,14 @@ func offlineRows(t *testing.T, w *world, deviceID string) []offlineRow {
 func TestOfflinePeriodIsKeptByTheHeartbeatThatEndsIt(t *testing.T) {
 	w := seed(t)
 	w.heartbeat(w.devA.ID)
-	w.clk.Advance(offlineAfter - time.Millisecond)
+	w.clk.Advance(10*time.Minute - time.Millisecond)
 	w.heartbeat(w.devA.ID)
 	if got := offlineRows(t, w, w.devA.ID); len(got) != 0 {
 		t.Fatalf("a first heartbeat and a silence under the limit kept %+v", got)
 	}
 
 	start := w.clk.Now()
-	w.clk.Advance(offlineAfter)
+	w.clk.Advance(10 * time.Minute)
 	w.heartbeat(w.devA.ID) // reports no uptime
 	mid := w.clk.Now()
 	w.clk.Advance(73 * time.Hour)
@@ -93,13 +93,44 @@ func TestOfflinePeriodSaysWhenTheConsoleStartedInsideIt(t *testing.T) {
 	}
 }
 
-// A server clock that was set back must not refuse the heartbeat, nor invent a period.
-func TestOfflinePeriodIgnoresAClockSetBack(t *testing.T) {
+// A server clock that was set back and put right again must not refuse a heartbeat, nor invent a period: the
+// device was heard every minute. A real silence after it is measured from the newest heartbeat.
+func TestOfflinePeriodIgnoresAClockSetBackAndCorrected(t *testing.T) {
+	w := seed(t)
+	base := w.clk.Now()
+	beat := func(at time.Duration) {
+		t.Helper()
+		ok(t, w.s.AgentUpsertPresence(w.ctx, w.devA.ID, Presence{ReceivedAt: base.Add(at), ServiceState: "idle"}))
+	}
+	beat(0)
+	beat(time.Minute - time.Hour) // set back by an hour
+	beat(2*time.Minute - time.Hour)
+	beat(3 * time.Minute) // corrected
+	if got := offlineRows(t, w, w.devA.ID); len(got) != 0 {
+		t.Fatalf("a clock set back and corrected kept %+v", got)
+	}
+	beat(4*time.Minute - time.Hour) // set back again, and the device is silent across the correction
+	beat(30 * time.Minute)
+	got := offlineRows(t, w, w.devA.ID)
+	if len(got) != 1 || got[0].start != msOf(base.Add(3*time.Minute)) || got[0].end != msOf(base.Add(30*time.Minute)) {
+		t.Fatalf("periods = %+v, want one from minute 3 to minute 30", got)
+	}
+}
+
+// The console started after the time the heartbeat carries (the clock was set back in between): the period is
+// kept in the heartbeat's time and carries no console start, which would lie outside it.
+func TestOfflinePeriodLeavesOutAConsoleStartAfterItsEnd(t *testing.T) {
 	w := seed(t)
 	w.heartbeat(w.devA.ID)
-	ok(t, w.s.AgentUpsertPresence(w.ctx, w.devA.ID, Presence{ReceivedAt: w.clk.Now().Add(-time.Hour), ServiceState: "idle"}))
-	if got := offlineRows(t, w, w.devA.ID); len(got) != 0 {
-		t.Fatalf("a clock set back kept %+v", got)
+	start := w.clk.Now()
+	w.clk.Advance(20 * time.Minute)
+	s2, err := Open(context.Background(), Options{Path: w.s.path, Clock: w.clk.Now})
+	ok(t, err)
+	defer s2.Close()
+	ok(t, s2.AgentUpsertPresence(w.ctx, w.devA.ID, Presence{ReceivedAt: start.Add(15 * time.Minute), ServiceState: "idle"}))
+	got := offlineRows(t, w, w.devA.ID)
+	if len(got) != 1 || got[0].end != msOf(start.Add(15*time.Minute)) || got[0].console.Valid {
+		t.Fatalf("periods = %+v, want one of 15 minutes without a console start", got)
 	}
 }
 

@@ -17,20 +17,28 @@ to back up. The old rows survive only in old self-backup copies.
 2. **The heartbeat that ends the silence writes the row,** in its own transaction. There is no job and no timer. A device that is silent
    now has no row yet; `device_presence.received_at` says since when.
 3. **Ten minutes, not a setting.** A running agent that can reach the console is heard every 60 seconds, and at the latest 6 minutes
-   10 seconds after an outage ends (retry backoff at most 5 minutes, ADR 0018). A test holds the limit above that.
+   10 seconds after an outage ends (retry backoff at most 5 minutes, ADR 0018). A test holds the limit above that. Two agents may
+   be slower and leave a period although they run: one the console told to wait (`Retry-After`, honoured up to an hour), and one
+   whose token was refused, which asks about once an hour until it is accepted again.
 4. **The row says "not heard", not "off".** Two facts that would otherwise be lost are kept with it, because they tell the cases apart:
-   - `agent_uptime_s`, from the heartbeat that ended the silence. At least as long as the silence: the agent process lived through it,
-     so the PC slept or hibernated, or had no way to the console. Shorter: the agent started during it, so the PC was shut down or
-     restarted, or the agent service was stopped.
+   - `agent_uptime_s`, from the heartbeat that ended the silence. At least as long as the silence: the agent process lived
+     through it, so the PC slept, hibernated or was shut down with Windows Fast Startup (which hibernates the services), or
+     it had no way to the console. Shorter: the agent started during it, so the PC was shut down fully or restarted, or the
+     agent service was stopped. The row cannot tell these two apart; the PC's own event log can.
    - `console_started_at`, when this console process started inside the period. The silence may then be the console's own, and a
      reader must not take it for the device's without looking.
-5. **Rows are kept until the device is purged.** They hold two times and a counter: no name, no address, no path.
+5. **Rows are kept until the device is purged.** They hold times and one counter: no name, no address, no path.
 
 Schema 10 adds the table (`0010_offline_periods.sql`) and changes nothing else.
 
 ## Consequences
 
 - The record starts with the upgrade. Periods from before it are not made up.
+- A server clock that was set back and put right again leaves nothing: the silence is measured from the newest heartbeat of the ring.
+  A clock that jumps ahead by ten minutes or more leaves a false period on every device heard at that moment. The console cannot
+  tell that from a real silence; the same start and end on the whole fleet gives it away.
+- A console that is down for less than ten minutes can leave periods too, because the agents come back up to six minutes later.
+  They carry `console_started_at`.
 - A console that hung, or lost its network, without being restarted leaves a period on every device at about the same time and no
   `console_started_at`. A reader who sees that has the answer.
 - Nothing shows the table in the interface yet. The tally of criterion 2 reads it with the query in `docs/lab/p22-acceptance.md`.

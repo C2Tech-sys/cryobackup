@@ -333,5 +333,5 @@ alarms of that pass. One recovery notice follows when it ends. Warnings stay on 
   can hold C03 for some minutes more.
 - **After an upgrade or a restore of a production console**, conditions that already stand are mailed 2 minutes
   after the first pass: expect one message about them. A drill copy sends no mail.
-- **Back to schema 8** (the release before this one) needs the database copy `cryo-upgrade.sh` made: schema 9
+- **Back to schema 8** (the release before ADR 0037) needs the database copy `cryo-upgrade.sh` made: schema 9
   rebuilt `alarm_episodes`.
