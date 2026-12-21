@@ -124,11 +124,18 @@ func TestPurgeRepoParentMustExistADR19(t *testing.T) {
 		"parent listing denied":     {parent(fakeRule{Exit: 1, Stderr: f1Denied}), adminpath.CodeResticFailed, restic.ClassAuth},
 		"parent listing unreadable": {parent(fakeRule{Stdout: "inline:{}"}), adminpath.CodeResticFailed, restic.ClassParse},
 		"parent listing cut short":  {parent(fakeRule{Stdout: `inline:[{"Path":"x","IsDir":true},`}), adminpath.CodeResticFailed, restic.ClassParse},
-		"parent listing slow":       {parent(fakeRule{SleepMS: 20000, Stdout: "inline:[]"}), adminpath.CodeTimeout, ""},
+		// The fake sleeps for a minute, far past the purge deadline set below.
+		"parent listing slow": {parent(fakeRule{SleepMS: 60000, Stdout: "inline:[]"}), adminpath.CodeTimeout, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if c.code == adminpath.CodeTimeout {
-				setPurgeDeadline(t, 1500*time.Millisecond)
+				// The deadline must outlast starting the fake rclone process: the
+				// fake writes its call record only once it runs, and on a PC at
+				// 100 % CPU that start has taken more than the 1.5 s used before,
+				// so the call list was still empty when the deadline hit. 10 s
+				// is far more than a process start; the fake sleeps 60 s, so the
+				// deadline, not the fake, still ends the call (CodeTimeout).
+				setPurgeDeadline(t, 10*time.Second)
 			}
 			// The device prefix answers "not found" too: the old code read that as
 			// zeros and reported the repository gone.
