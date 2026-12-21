@@ -9,7 +9,8 @@ Console
 {{.Title}}
 {{if .Groups}}{{range .Groups}}  {{.Customer}}{{if .Muted}} (suspended: notifications muted){{end}}
 {{range .Lines}}    [{{.State}}] {{if .Host}}{{.Host}}{{else}}no active device{{end}}{{if .Since}} since {{.Since}}{{end}}{{if .Ack}} [{{.Ack}}]{{end}}{{if .Indefinite}}
-        paused with no end date{{end}}{{if .Also}}
+        paused with no end date{{end}}{{if .LastBackup}}
+        last backup {{.LastBackup}}{{end}}{{if .Also}}
         also {{.Also}}{{end}}
 {{end}}{{end}}{{else}}  None. {{$.CheckedAs}} checked.
 {{end}}{{end}}

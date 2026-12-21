@@ -51,6 +51,9 @@ type digestLine struct {
 	Ack    string // ACKNOWLEDGED or SNOOZED; empty when neither
 	// Indefinite flags a pause with no end date.
 	Indefinite bool
+	// LastBackup is when a MISSED device last backed up (ADR 0040); empty on every other line, and
+	// when the engine knows no success.
+	LastBackup string
 }
 
 // digestGroup is one customer's lines inside a section.
@@ -219,13 +222,15 @@ const (
 	sectionOther
 )
 
-// sectionOf is the band of a line: a MISSING customer or a critical device; an alarm-level device;
-// or a listed device that does not alarm (parked, deferred for more than a day).
+// sectionOf is the band of a line: a MISSING customer or a critical device; an alarm-level device
+// or a missed run; or a listed device that does not alarm (parked, deferred for more than a day).
+// A missed run does not alarm either, but it is the one exception the headline names among the
+// devices that should have backed up and did not, so it is listed as a warning (ADR 0040).
 func sectionOf(l state.DigestLine) int {
 	switch {
 	case l.Kind == state.DigestMissing || l.Alarm >= state.SeverityCritical:
 		return sectionCritical
-	case l.Alarm >= state.SeverityAlarm:
+	case l.Alarm >= state.SeverityAlarm || l.Kind == state.DigestMissed:
 		return sectionWarning
 	}
 	return sectionOther
@@ -262,7 +267,10 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 	}
 	groups := [3]map[string]*digestGroup{{}, {}, {}}
 	var order [3][]*digestGroup
-	missing, deviceLines := 0, 0
+	// quietWarn counts the Warnings lines that do not alarm (a missed run, ADR 0040): they are listed
+	// and counted as warnings, but they do not make the day "not all clear" on their own, because the
+	// engine does not alarm on them. The headline then names them in its counts instead.
+	missing, deviceLines, quietWarn := 0, 0, 0
 	for _, l := range d.Lines {
 		s := sectionOf(l)
 		key := l.CustomerID
@@ -296,6 +304,12 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 				}
 			}
 			dl.Also = strings.Join(also, ", ")
+			if l.Kind == state.DigestMissed && !l.LastSuccess.IsZero() {
+				dl.LastBackup = when(l.LastSuccess, loc)
+			}
+			if s == sectionWarning && l.Alarm < state.SeverityAlarm {
+				quietWarn++
+			}
 			for _, a := range l.Attrs {
 				dl.Indefinite = dl.Indefinite || a == state.AttrPausedIndefinite
 			}
@@ -354,7 +368,7 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 		excludedUnknown = excludedUnknown || v.Devices[i].DigestExcluded && v.Devices[i].Primary == state.StateUnknown
 	}
 	complete := v.Complete || excludedUnknown && len(d.Banners) == 0
-	allClear := len(d.Banners) == 0 && complete && critDevices+missing == 0 && warn == 0
+	allClear := len(d.Banners) == 0 && complete && critDevices+missing == 0 && warn-quietWarn == 0
 	var summary string
 	leftSaid := false
 	p.Level = "warning"

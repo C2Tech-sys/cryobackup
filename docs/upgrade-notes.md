@@ -38,7 +38,7 @@ with it. No setting.
   (`snapshot list was cut short by the service stop`, class `interrupted`); it was a WARN with an empty class. The WARN for any
   other failure now always carries a class.
 
-## The next console release: offline periods are kept (ADR 0039, schema 10)
+## The next console release: offline periods are kept, the digest names a missed run (ADRs 0039 and 0040, schema 10)
 
 The console now keeps, for good, each time it did not hear from a device for ten minutes or more
 ([ADR 0039](decisions/0039-offline-periods-are-kept.md)). Raw heartbeats are deleted after 24 hours, so until now nobody could tell
@@ -51,6 +51,11 @@ later whether a PC that missed a run had been off. No setting, no new configurat
   leaves no row. If the console is down for several minutes, the devices get one each, marked with the time the console
   started: an agent may take up to six minutes to come back, so an outage of seven minutes can already leave some.
 - **Not shown in the interface yet.** The query is in [`docs/lab/p22-acceptance.md`](lab/p22-acceptance.md), under the SLA tally.
+- **The daily digest names a device that missed a scheduled run** ([ADR 0040](decisions/0040-the-digest-names-a-missed-run.md)).
+  It used to count it in the headline ("1 missed a scheduled run") and list it nowhere. It is now a line under Warnings, with the
+  time it became MISSED and the time of its last backup, and it counts in the Warnings number of the totals line and in the
+  Attention tile. A missed run still does not alarm: no mail of its own, and the headline and the subject keep their words
+  ("2 of 3 devices backed up, 1 missed a scheduled run"). A device left out of the digest by its policy is still only counted.
 
 ## Critical console conditions are mailed (ADR 0037, schema 9)
 

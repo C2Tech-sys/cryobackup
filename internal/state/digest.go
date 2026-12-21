@@ -16,7 +16,8 @@ type DigestKind string
 // Digest sections, exceptions first (§5.7: MISSING, UNKNOWN, unseen, blank,
 // failed, stale, partial, escrow, maintenance, parked, deferred > 24 h). The
 // critical states §5.7 does not name (identity conflict, stuck) sit with their
-// precedence neighbours rather than being left out.
+// precedence neighbours rather than being left out. A missed run (MISSED, which
+// does not alarm) follows the alarm-level states (ADR 0040).
 const (
 	DigestMissing     DigestKind = "missing"
 	DigestUnknown     DigestKind = "unknown"
@@ -29,15 +30,18 @@ const (
 	DigestPartial     DigestKind = "partial"
 	DigestEscrow      DigestKind = "escrow"
 	DigestMaintenance DigestKind = "maintenance"
-	DigestParked      DigestKind = "parked"
-	DigestDeferred    DigestKind = "deferred_24h"
+	// DigestMissed holds devices whose primary state is MISSED (ADR 0040): a scheduled run did not
+	// happen. It does not alarm, but the digest's headline counts it, so the digest names it.
+	DigestMissed   DigestKind = "missed"
+	DigestParked   DigestKind = "parked"
+	DigestDeferred DigestKind = "deferred_24h"
 	// DigestOutdated holds devices whose OUTDATED flag alarms (notification_overrides.outdated_alarm).
 	DigestOutdated DigestKind = "outdated"
 )
 
 var digestOrder = [...]DigestKind{
 	DigestMissing, DigestUnknown, DigestIdentity, DigestUnseen, DigestBlank, DigestStuck, DigestFailed,
-	DigestStale, DigestPartial, DigestEscrow, DigestMaintenance, DigestParked, DigestDeferred, DigestOutdated,
+	DigestStale, DigestPartial, DigestEscrow, DigestMaintenance, DigestMissed, DigestParked, DigestDeferred, DigestOutdated,
 }
 
 func (k DigestKind) rank() int {
@@ -60,6 +64,9 @@ type DigestLine struct {
 	DeviceID, Hostname string
 	State              State
 	Since              time.Time
+	// LastSuccess is the device's effective last success (Detail.LastSuccess); zero when it has none.
+	// The digest says it on a MISSED line, whose Since is when the run was due, not the last backup.
+	LastSuccess time.Time
 	// Alarm and Alarms are the device's severity and every alarming flag, whichever state is primary:
 	// a parked device with an unverified escrow is listed as parked and names ESCROW_UNVERIFIED.
 	Alarm  Severity
@@ -88,8 +95,8 @@ type DigestView struct {
 }
 
 // digestKindOf maps a device to its section: by its primary state, or, when the
-// primary is a state the digest does not list (OK, PENDING_FIRST, MISSED,
-// OUTDATED, RETIRED, DEFERRED for less than a day) but the device alarms, by
+// primary is a state the digest does not list (OK, PENDING_FIRST, OUTDATED,
+// RETIRED, DEFERRED for less than a day) but the device alarms, by
 // its first alarming flag, so no alarm is left out of the digest.
 func digestKindOf(d *DeviceState, now time.Time) (DigestKind, bool) {
 	if k, ok := digestKindOfState(d.Primary, d, now); ok {
@@ -129,6 +136,8 @@ func digestKindOfState(s State, d *DeviceState, now time.Time) (DigestKind, bool
 		return DigestEscrow, true
 	case StateMaintFailed:
 		return DigestMaintenance, true
+	case StateMissed:
+		return DigestMissed, true
 	case StatePaused:
 		return DigestParked, true
 	case StateDeferred:
@@ -186,7 +195,7 @@ func DigestOf(v FleetView, now time.Time) DigestView {
 			continue
 		}
 		out.Lines = append(out.Lines, DigestLine{Kind: k, CustomerID: d.CustomerID, CustomerName: names[d.CustomerID],
-			DeviceID: d.ID, Hostname: d.Hostname, State: d.Primary, Since: d.Since,
+			DeviceID: d.ID, Hostname: d.Hostname, State: d.Primary, Since: d.Since, LastSuccess: d.Detail.LastSuccess,
 			Alarm: d.Alarm, Alarms: append([]State(nil), d.AlarmFlags...),
 			Attrs: append([]Attr(nil), d.Attrs...), Muted: muted[d.CustomerID]})
 	}
