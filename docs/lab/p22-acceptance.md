@@ -76,12 +76,17 @@ SELECT d.hostname, datetime(o.started_at/1000, 'unixepoch') AS last_heard, datet
 FROM offline_periods o JOIN devices d ON d.id = o.device_id ORDER BY o.started_at;
 ```
 
-A row says that the device was not heard, not that it was off. `minutes_by_pc_clock` about 1 while `minutes` is 10 or more: the
-console's clock was changed, and nobody was silent. `agent_kept_running` 1: the PC slept, was shut down with Fast Startup (which
-hibernates the services), or had no network. 0: it was shut down fully or lost power, or only the agent service was stopped,
-which does not count as off; the PC's System event log tells which (6006 or 6008 with 6005 for a shutdown or a power cut and the
-start after it). A time in `console_started`: the console may have been the one that was away. The same start and end on every
-device: the console or its network, not the devices.
+A row says that the device was not heard, not that it was off. `agent_kept_running` 1: the PC slept, was shut down with Fast
+Startup (which hibernates the services), or had no network. 0: it was shut down fully or lost power, or only the agent service
+was stopped, which does not count as off; the PC's System event log tells which (6006 or 6008 with 6005 for a shutdown or a
+power cut and the start after it). A time in `console_started`: the console may have been the one that was away. The same start
+and end on every device: the console or its network, not the devices.
+
+`minutes` and `minutes_by_pc_clock` agree unless a clock was changed. A row where they differ needs a look before it counts, and
+its `agent_kept_running` cannot be relied on. The same difference on every device heard at that moment: the console's clock was
+changed, `minutes_by_pc_clock` is the true length, and about 1 means that nobody was silent. On one device only: that PC's clock
+was wrong or was corrected, and `minutes` is the true length. If there is only one device, the console host's time-sync log
+settles it.
 
 A device that is silent at the time of the tally has no row yet. Its period starts at its last heartbeat:
 

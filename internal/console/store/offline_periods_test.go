@@ -148,6 +148,24 @@ func TestOfflinePeriodTellsAMovedServerClockFromASilence(t *testing.T) {
 	}
 }
 
+// With a clock offset on only one of the two heartbeats the shift is not known, and not made up.
+func TestOfflinePeriodHasNoClockShiftWithoutBothOffsets(t *testing.T) {
+	w := seed(t)
+	beat := func(off *int64) {
+		t.Helper()
+		ok(t, w.s.AgentUpsertPresence(w.ctx, w.devA.ID, Presence{ReceivedAt: w.clk.Now(), ServiceState: "idle", ClockOffsetMS: off}))
+		w.clk.Advance(time.Hour)
+	}
+	off := int64(5000)
+	beat(nil)
+	beat(&off)
+	beat(nil)
+	got := offlineRows(t, w, w.devA.ID)
+	if len(got) != 2 || got[0].shift.Valid || got[1].shift.Valid {
+		t.Fatalf("periods = %+v, want two without a clock shift", got)
+	}
+}
+
 // The console started after the time the heartbeat carries (the clock was set back in between): the period is
 // kept in the heartbeat's time and carries no console start, which would lie outside it.
 func TestOfflinePeriodLeavesOutAConsoleStartAfterItsEnd(t *testing.T) {
