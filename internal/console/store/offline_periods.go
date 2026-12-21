@@ -13,38 +13,31 @@ import (
 // token was refused (about once an hour).
 const offlineAfter = 10 * time.Minute
 
-// recordOfflinePeriod keeps the silence that the heartbeat received at recv
-// ends, in the heartbeat's own transaction. last is when the device was heard
-// before (not valid: never). A device that is silent now has no row yet: its
-// device_presence row says since when.
+// recordOfflinePeriod keeps the silence that the heartbeat p, received at recv,
+// ends, in the heartbeat's own transaction. last and lastOffset are the time and
+// the clock offset of the heartbeat before it (last not valid: there was none).
+// A device that is silent now has no row yet: its device_presence row says
+// since when. A receive time before last (the server's clock was set back) is
+// no silence.
 //
-// While the server's clock is set back, heartbeats carry times that are too
-// early, and the first one after the correction seems to end a silence. The
-// ring still holds the later ones from before, so a silence is measured from
-// the newest heartbeat up to recv, not only from the last one written.
-//
-// The row says that the console did not hear the device, not why. The agent's
-// uptime and the start of this console process are the two facts that tell the
-// cases apart, and both are lost if they are not written down here.
-func recordOfflinePeriod(tx *Tx, deviceID string, last sql.NullInt64, recv int64, uptimeS *int64) error {
+// The row says that the console did not hear the device, not why, and it is
+// written also when the server's clock moved and there was no silence at all:
+// a false row can be recognised, a missing one cannot. Three facts tell the
+// cases apart and are lost if they are not written down here: the agent's
+// uptime, the start of this console process, and how far the device's clock and
+// the server's moved against each other.
+func recordOfflinePeriod(tx *Tx, deviceID string, last, lastOffset sql.NullInt64, recv int64, p Presence) error {
 	if !last.Valid || recv-last.Int64 < offlineAfter.Milliseconds() {
 		return nil
 	}
-	var newest sql.NullInt64
-	if err := tx.QueryRow(`SELECT MAX(received_at) FROM heartbeats WHERE device_id = ? AND received_at <= ?`, deviceID, recv).Scan(&newest); err != nil {
-		return err
-	}
-	if newest.Valid && newest.Int64 > last.Int64 {
-		last = newest
-	}
-	if recv-last.Int64 < offlineAfter.Milliseconds() {
-		return nil
-	}
-	var consoleStarted sql.NullInt64
+	var consoleStarted, clockShift sql.NullInt64
 	if at := tx.s.openedMS; at >= last.Int64 && at <= recv {
 		consoleStarted = sql.NullInt64{Int64: at, Valid: true}
 	}
-	_, err := tx.Exec(`INSERT INTO offline_periods (id, device_id, started_at, ended_at, agent_uptime_s, console_started_at, created_at)
-		VALUES (?,?,?,?,?,?,?)`, tx.id(), deviceID, last.Int64, recv, nullInt64(uptimeS), consoleStarted, tx.nowMS())
+	if lastOffset.Valid && p.ClockOffsetMS != nil {
+		clockShift = sql.NullInt64{Int64: *p.ClockOffsetMS - lastOffset.Int64, Valid: true}
+	}
+	_, err := tx.Exec(`INSERT INTO offline_periods (id, device_id, started_at, ended_at, agent_uptime_s, clock_shift_ms, console_started_at, created_at)
+		VALUES (?,?,?,?,?,?,?,?)`, tx.id(), deviceID, last.Int64, recv, nullInt64(p.UptimeS), clockShift, consoleStarted, tx.nowMS())
 	return err
 }

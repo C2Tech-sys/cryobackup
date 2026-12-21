@@ -10,8 +10,8 @@ import (
 )
 
 type offlineRow struct {
-	start, end      int64
-	uptime, console sql.NullInt64
+	start, end             int64
+	uptime, shift, console sql.NullInt64
 }
 
 func offlineRows(t *testing.T, w *world, deviceID string) []offlineRow {
@@ -19,9 +19,9 @@ func offlineRows(t *testing.T, w *world, deviceID string) []offlineRow {
 	var out []offlineRow
 	ok(t, w.s.Read(w.ctx, func(tx *Tx) error {
 		var err error
-		out, err = collect(tx, `SELECT started_at, ended_at, agent_uptime_s, console_started_at FROM offline_periods WHERE device_id = ? ORDER BY started_at`,
+		out, err = collect(tx, `SELECT started_at, ended_at, agent_uptime_s, clock_shift_ms, console_started_at FROM offline_periods WHERE device_id = ? ORDER BY started_at`,
 			[]any{deviceID}, func(sc scanner) (r offlineRow, err error) {
-				err = sc.Scan(&r.start, &r.end, &r.uptime, &r.console)
+				err = sc.Scan(&r.start, &r.end, &r.uptime, &r.shift, &r.console)
 				return r, err
 			})
 		return err
@@ -54,8 +54,8 @@ func TestOfflinePeriodIsKeptByTheHeartbeatThatEndsIt(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("%d periods, want 2: %+v", len(got), got)
 	}
-	if r := got[0]; r.start != msOf(start) || r.end != msOf(mid) || r.uptime.Valid || r.console.Valid {
-		t.Errorf("first period = %+v, want %d to %d, no uptime, no console start", r, msOf(start), msOf(mid))
+	if r := got[0]; r.start != msOf(start) || r.end != msOf(mid) || r.uptime.Valid || r.shift.Valid || r.console.Valid {
+		t.Errorf("first period = %+v, want %d to %d, no uptime, no clock shift, no console start", r, msOf(start), msOf(mid))
 	}
 	if r := got[1]; r.start != msOf(mid) || r.end != msOf(mid.Add(73*time.Hour)) || r.uptime.Int64 != up || r.console.Valid {
 		t.Errorf("second period = %+v, want 73 h from %d with uptime %d", r, msOf(mid), up)
@@ -93,27 +93,58 @@ func TestOfflinePeriodSaysWhenTheConsoleStartedInsideIt(t *testing.T) {
 	}
 }
 
-// A server clock that was set back and put right again must not refuse a heartbeat, nor invent a period: the
-// device was heard every minute. A real silence after it is measured from the newest heartbeat.
-func TestOfflinePeriodIgnoresAClockSetBackAndCorrected(t *testing.T) {
-	w := seed(t)
-	base := w.clk.Now()
-	beat := func(at time.Duration) {
-		t.Helper()
-		ok(t, w.s.AgentUpsertPresence(w.ctx, w.devA.ID, Presence{ReceivedAt: base.Add(at), ServiceState: "idle"}))
-	}
-	beat(0)
-	beat(time.Minute - time.Hour) // set back by an hour
-	beat(2*time.Minute - time.Hour)
-	beat(3 * time.Minute) // corrected
-	if got := offlineRows(t, w, w.devA.ID); len(got) != 0 {
-		t.Fatalf("a clock set back and corrected kept %+v", got)
-	}
-	beat(4*time.Minute - time.Hour) // set back again, and the device is silent across the correction
-	beat(30 * time.Minute)
-	got := offlineRows(t, w, w.devA.ID)
-	if len(got) != 1 || got[0].start != msOf(base.Add(3*time.Minute)) || got[0].end != msOf(base.Add(30*time.Minute)) {
-		t.Fatalf("periods = %+v, want one from minute 3 to minute 30", got)
+// The server's clock moves, the device is heard every minute. The row that this leaves carries the clock shift,
+// and by the device's own clock the silence was one minute. A real silence keeps its length by both clocks, also
+// right after the clock was wrong, and it is never left out.
+func TestOfflinePeriodTellsAMovedServerClockFromASilence(t *testing.T) {
+	const m = int64(time.Minute / time.Millisecond)
+	for _, tc := range []struct {
+		name  string
+		wrong time.Duration // how far the server's clock is off
+		for_  int           // for how many heartbeats
+	}{
+		{"back for 2 min", -time.Hour, 2}, {"back for 30 min", -time.Hour, 30}, {"back for 2 h", -time.Hour, 120},
+		{"ahead for 5 min", time.Hour, 5}, {"ahead for 2 h", time.Hour, 120},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := seed(t)
+			base := w.clk.Now().Add(24 * time.Hour) // not the store's own time: the row must carry the heartbeats'
+			minute := 0
+			beat := func(server time.Duration) {
+				t.Helper()
+				off := -server.Milliseconds() + 40 // device minus server, and a device clock 40 ms fast
+				at := base.Add(time.Duration(minute)*time.Minute + server)
+				ok(t, w.s.AgentUpsertPresence(w.ctx, w.devA.ID, Presence{ReceivedAt: at, ServiceState: "idle", ClockOffsetMS: &off}))
+				minute++
+			}
+			beat(0)
+			for range tc.for_ {
+				beat(tc.wrong)
+			}
+			beat(0)
+			moved := offlineRows(t, w, w.devA.ID)
+			if len(moved) != 1 {
+				t.Fatalf("a clock moved by %v and put right left %d rows, want the one of the step ahead: %+v", tc.wrong, len(moved), moved)
+			}
+			if r := moved[0]; !r.shift.Valid || r.end-r.start+r.shift.Int64 != m {
+				t.Fatalf("row %+v: %d min by the server, %d min by the device, want 1 by the device", r, (r.end-r.start)/m, (r.end-r.start+r.shift.Int64)/m)
+			}
+
+			// A real silence of 45 minutes soon after.
+			beat(0)
+			from := base.Add(time.Duration(minute-1) * time.Minute)
+			minute += 44
+			beat(0)
+			var real []offlineRow
+			for _, r := range offlineRows(t, w, w.devA.ID) {
+				if r.shift.Int64 == 0 {
+					real = append(real, r)
+				}
+			}
+			if len(real) != 1 || real[0].start != msOf(from) || real[0].end-real[0].start != 45*m || !real[0].shift.Valid {
+				t.Fatalf("after the correction: %+v, want one silence of 45 min from %d", real, msOf(from))
+			}
+		})
 	}
 }
 

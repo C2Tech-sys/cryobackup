@@ -970,6 +970,7 @@ CREATE TABLE offline_periods (
   started_at          INTEGER NOT NULL CHECK (started_at >= 1000000000000),          -- server time of the last heartbeat before the silence
   ended_at            INTEGER NOT NULL,                                              -- server time of the first heartbeat after it
   agent_uptime_s      INTEGER CHECK (agent_uptime_s IS NULL OR agent_uptime_s >= 0), -- as that heartbeat reports it: longer than the silence = the agent process lived through it
+  clock_shift_ms      INTEGER,                                                       -- change of clock_offset_ms (device minus server) from the first of the two heartbeats to the second; ended_at - started_at + this = the silence by the device's own clock
   console_started_at  INTEGER,                                                       -- set when the console itself started inside the period: the silence may be the console's own
   created_at          INTEGER NOT NULL,
   CHECK (ended_at > started_at),

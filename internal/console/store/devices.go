@@ -425,15 +425,15 @@ func (s *Store) AgentUpsertPresence(ctx context.Context, deviceID string, p Pres
 			return err
 		}
 		var prev sql.NullString
-		var last sql.NullInt64
-		if err := tx.QueryRow(`SELECT received_at, progress FROM device_presence WHERE device_id = ?`, deviceID).Scan(&last, &prev); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		var last, lastOffset sql.NullInt64
+		if err := tx.QueryRow(`SELECT received_at, clock_offset_ms, progress FROM device_presence WHERE device_id = ?`, deviceID).Scan(&last, &lastOffset, &prev); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		progress, err := advanceProgress(prev, p.Progress, now)
 		if err != nil {
 			return err
 		}
-		if err := recordOfflinePeriod(tx, deviceID, last, recv, p.UptimeS); err != nil {
+		if err := recordOfflinePeriod(tx, deviceID, last, lastOffset, recv, p); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO device_presence (`+presenceCols[:strings.Index(presenceCols, ", updated_at")]+`, created_at, updated_at)
