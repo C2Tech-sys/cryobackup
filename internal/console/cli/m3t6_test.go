@@ -227,6 +227,7 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 	// the answer comes the moment the failed run is recorded. A retire that never sees the failure still waits it out,
 	// and the bound assertions below (syncWait+3s) still catch a wait that is not bounded.
 	const syncWait = 3 * time.Minute
+	const promptly = syncWait / 2 // see the first retire below
 	app, _ := buildFromInitWith(t, "America/Chicago", "America/Chicago", BuildOptions{GatewaySyncWait: syncWait})
 	if app.Admin.GatewaySyncWait != syncWait {
 		t.Fatalf("the admin API's wait is %v", app.Admin.GatewaySyncWait)
@@ -274,6 +275,13 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 	if took := time.Since(began); took > syncWait+3*time.Second {
 		t.Errorf("the retire took %v: the wait must stay bounded", took)
 	}
+	// "A bound, never a delay": the answer comes when the failed run is recorded, not when the wait ends. Without
+	// this, a retire that never notices the failure (syncFailedSince) still answers io after the whole wait, because
+	// the file read then names the job's class, and the test stays green at three times the cost. The failing run takes
+	// seconds idle and the better part of a minute at 100 % CPU, so half the wait leaves it room.
+	if took := time.Since(began); took > promptly {
+		t.Fatalf("the retire took %v, over %v: it waited out the sync wait instead of ending when the sync failed", took, promptly)
+	}
 	if !got.Retired || got.LoginsRevoked != 1 || got.GatewayLogin != adminapi.GatewayLoginPending || got.GatewayLoginReason != "io" {
 		t.Fatalf("answer: %+v, want pending with reason io", got)
 	}
@@ -300,6 +308,9 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 	res, _ := w.c.do("POST", "/ui/devices/"+viaUI+"/retire", url.Values{"csrf_token": {w.c.csrf}, "reason": {"compromised endpoint"}, "confirm": {"DEAD-PC-02"}})
 	if took := time.Since(began); took > syncWait+3*time.Second {
 		t.Errorf("the UI's retire took %v: the wait must stay bounded", took)
+	}
+	if took := time.Since(began); took > promptly {
+		t.Errorf("the UI's retire took %v, over %v: it waited out the sync wait instead of ending when the sync failed", took, promptly)
 	}
 	loc := res.Header.Get("Location")
 	if !strings.Contains(loc, "cmd=retired_pending") || !strings.Contains(loc, "why=io") {

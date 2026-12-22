@@ -60,7 +60,16 @@ func fillDuringFirstStep(t *testing.T, e *tenv) (release func(), waitStart func(
 // probeWaitLimit is how long the probe's later step may wait for a slot when
 // probeSlotWait is 100 ms: enough room for a timer delayed by a busy PC, less
 // than the 3 s a step would wait if it ignored the override.
-const probeWaitLimit = 2500 * time.Millisecond
+//
+// The wait is measured from waitStart, the moment the helper goroutine resumes
+// with the slot the first step released. The goroutine can resume late on a busy
+// PC, and then the measure is short by that delay (the step's wait began at the
+// release): a step that ignores the override (3 s) is still caught while the
+// goroutine resumes less than 3 s - probeWaitLimit = 1 s late, and a later wake
+// lets it pass. That is the price of not timing the start of the fake process,
+// which is what made the whole-call limit fail under load. The busy assertion
+// still catches a step that waits on the context.
+const probeWaitLimit = 2 * time.Second
 
 // M3-T2 r3 LOW-2 (mutant m6c): a worker that fills up between the list and the
 // cat config answers busy within ProbeSlotWait (C02b on the console), never a
@@ -79,6 +88,7 @@ func TestC08ProbeCatStepWaitsForASlotOnlySoLong(t *testing.T) { // M3-INT C2
 	ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
 	defer cancel()
 	_, err := e.w.CatConfig(ctx, adminpath.DeviceRequest{DeviceID: adminpath.ProbeRepoID})
+	returned := time.Now() // taken at once: the check below must not count the test goroutine's own delays
 	var ae *adminpath.Error
 	if !errors.As(err, &ae) || ae.Code != adminpath.CodeBusy {
 		t.Fatalf("a worker full at the cat step: %v, want busy", err)
@@ -88,9 +98,11 @@ func TestC08ProbeCatStepWaitsForASlotOnlySoLong(t *testing.T) { // M3-INT C2
 	// also starts the fake restic process and holds it for 300 ms, and on a PC
 	// at 100 % CPU that start alone has taken seconds. probeSlotWait is 100 ms;
 	// the product default ProbeSlotWait is 3 s and the context ends at 30 s, so
-	// 2.5 s is far above any scheduling delay of a 100 ms timer yet still below
+	// 2 s is far above any scheduling delay of a 100 ms timer yet still below
 	// a step that ignores the override (3 s) or waits on the context (30 s).
-	if took := time.Since(waitStart()); took > probeWaitLimit {
+	took := returned.Sub(waitStart())
+	t.Logf("the cat step waited %v for a slot (limit %v)", took, probeWaitLimit)
+	if took > probeWaitLimit {
 		t.Fatalf("the cat step waited %v for a slot", took)
 	}
 	if got := strings.Join(e.argsOf(), ","); got != "list keys" {
@@ -111,12 +123,15 @@ func TestC08ProbeInitStepWaitsForASlotOnlySoLong(t *testing.T) { // M3-INT C2
 	ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
 	defer cancel()
 	_, err := e.w.CatConfig(ctx, adminpath.DeviceRequest{DeviceID: adminpath.ProbeRepoID})
+	returned := time.Now() // taken at once: the check below must not count the test goroutine's own delays
 	var ae *adminpath.Error
 	if !errors.As(err, &ae) || ae.Code != adminpath.CodeBusy {
 		t.Fatalf("a worker full at the init step: %v, want busy", err)
 	}
 	// The slot wait alone, as in the cat step's test above (see probeWaitLimit).
-	if took := time.Since(waitStart()); took > probeWaitLimit {
+	took := returned.Sub(waitStart())
+	t.Logf("the init step waited %v for a slot (limit %v)", took, probeWaitLimit)
+	if took > probeWaitLimit {
 		t.Fatalf("the init step waited %v for a slot", took)
 	}
 	if _, err := e.st.GetSetting(e.ctx, SettingProbeRepo); !errors.Is(err, store.ErrNotFound) {
