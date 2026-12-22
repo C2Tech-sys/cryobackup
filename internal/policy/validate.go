@@ -154,6 +154,18 @@ func checkSchedule(c *collector, s Schedule) {
 	}
 	c.inRange("schedule.lock_wait_s", s.LockWaitS, 0, 3600)
 	c.inRange("schedule.max_runtime_hours", s.MaxRuntimeHours, 1, 168)
+	if w := s.UpdateWindow; w != nil {
+		okStart, okEnd := hhmmRE.MatchString(w.Start), hhmmRE.MatchString(w.End)
+		if !okStart {
+			c.add("schedule.update_window.start", "must be a 24-hour HH:MM time, got %s", quote(w.Start))
+		}
+		if !okEnd {
+			c.add("schedule.update_window.end", "must be a 24-hour HH:MM time, got %s", quote(w.End))
+		}
+		if okStart && okEnd && w.Start == w.End {
+			c.add("schedule.update_window.end", "must differ from start (leave update_window out for any time)")
+		}
+	}
 }
 
 func checkConditions(c *collector, k Conditions) {

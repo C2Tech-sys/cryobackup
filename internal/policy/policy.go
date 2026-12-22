@@ -5,9 +5,11 @@ package policy
 // pointers, no omitempty) so the encoded form is complete and canonical; the
 // only exceptions are the two "one of" unions in the document -
 // retention.preset/retention.rules - which use omitempty so that an unused
-// alternative is absent rather than null, and the tri-state
+// alternative is absent rather than null, the tri-state
 // notification_overrides.digest_include, which is a *bool because "inherit"
-// is a third value that false cannot express.
+// is a third value that false cannot express, and schedule.update_window, a
+// pointer with omitempty so that "any time" (nil) is absent and every policy
+// stored before the field existed encodes, and so hashes, exactly as before.
 //
 // Zero values mean "none / unlimited / off / inherit" wherever a number or
 // string is optional; each field comment says which.
@@ -93,6 +95,20 @@ type Schedule struct {
 	MaxRuntimeHours int `json:"max_runtime_hours"`
 	// SkipIfRunning refuses a second concurrent restic job per device.
 	SkipIfRunning bool `json:"skip_if_running"`
+	// UpdateWindow is when the agent may install a self-update, a daily window
+	// in the device's local time (ADR 0041 decision 4); nil = any time, the
+	// default. It gates only when an update starts, like Window for backups,
+	// and "Update now" ignores it. The agent evaluates it (InUpdateWindow).
+	UpdateWindow *UpdateWindow `json:"update_window,omitempty"`
+}
+
+// UpdateWindow is a daily window of device-local wall-clock time, from Start
+// (inclusive) to End (exclusive), both "HH:MM" (24-hour). Start after End
+// crosses midnight ("22:00" to "05:00"); Start equal to End is refused, since
+// it would mean either nothing or everything and "any time" is a nil window.
+type UpdateWindow struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
 }
 
 // Retries is the exponential backoff after a failed run: the delay starts at
