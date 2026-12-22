@@ -54,8 +54,11 @@ later whether a PC that missed a run had been off. No setting, no new configurat
 - **The daily digest names a device that missed a scheduled run** ([ADR 0040](decisions/0040-the-digest-names-a-missed-run.md)).
   It used to count it in the headline ("1 missed a scheduled run") and list it nowhere. It is now a line under Warnings, with the
   time it became MISSED and the time of its last backup, and it counts in the Warnings number of the totals line and in the
-  Attention tile. A missed run still does not alarm: no mail of its own, and the headline and the subject keep their words
-  ("2 of 3 devices backed up, 1 missed a scheduled run"). A device left out of the digest by its policy is still only counted.
+  Attention tile. A missed run still does not alarm: no mail of its own, and on a day with nothing else the headline and the
+  subject keep their words ("2 of 3 devices backed up, 1 missed a scheduled run"). On a day that is not all clear for another
+  reason the missed line counts among the warnings there too: "1 critical, 1 warning" where it read "1 critical, 0 warnings". A
+  rule in a mail client that matches the subject's warning count sees the difference. A device left out of the digest by its
+  policy is still only counted.
 
 ## Critical console conditions are mailed (ADR 0037, schema 9)
 

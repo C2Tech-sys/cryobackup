@@ -78,8 +78,9 @@ func TestDigestNamesAMissedDeviceUnderWarnings(t *testing.T) {
 	}
 }
 
-// Only the MISSED line is new: the other words of a missed line's day are what they were, and a
-// MISSED device left out by policy is counted, never named.
+// A regression guard (it passes on the code before ADR 0040 too): a MISSED device left out by policy
+// is counted, never named, and one with an alarm-level flag is listed once and keeps the day not all
+// clear.
 func TestDigestMissedLineKeepsTheRestOfTheDay(t *testing.T) {
 	v := missedView()
 	v.Devices[2].DigestExcluded = true
@@ -110,5 +111,52 @@ func TestDigestMissedLineKeepsTheRestOfTheDay(t *testing.T) {
 	}
 	if !strings.HasPrefix(strings.SplitN(c.Text, "\n", 3)[1], "Not all clear: 0 critical, 1 warning") {
 		t.Fatalf("an alarm-level flag must still make the day not all clear: %q", strings.SplitN(c.Text, "\n", 3)[1])
+	}
+}
+
+// On a day that is not all clear for another reason, the headline's warning count includes the
+// MISSED line, as the Warnings section does, so the two never disagree (ADR 0040, decision 4). Only
+// the MISSED line says "last backup".
+func TestDigestMissedLineCountsAsAWarningOnAnAlarmDay(t *testing.T) {
+	v := missedView()
+	v.Devices[0] = dev(devFront, custSummit, "FRONTDESK-01", state.StateFailed, state.SeverityCritical, 19*time.Hour)
+	v.Devices[0].Detail.LastSuccess = renderNow.Add(-40 * time.Hour)
+	c, err := RenderDigest(v, nil, Options{Loc: cst})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[CryoBackup] Backup digest Tue 17 Nov: 1 critical, 1 warning"; c.Subject != want {
+		t.Fatalf("subject %q, want %q", c.Subject, want)
+	}
+	if first := strings.SplitN(c.Text, "\n", 3)[1]; first != "Not all clear: 1 critical, 1 warning." {
+		t.Fatalf("first line %q", first)
+	}
+	if n := strings.Count(c.Text, "last backup "); n != 1 {
+		t.Fatalf("%d lines say last backup, want only the MISSED one:\n%s", n, c.Text)
+	}
+
+	// A MISSING customer's day counts it the same way.
+	v = missedView()
+	v.Customers = append(v.Customers, state.CustomerState{ID: custNorth, Name: "Northwind Dental", Status: state.CustomerMissing, Alarm: state.SeverityCritical})
+	c, err = RenderDigest(v, nil, Options{Loc: cst})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[CryoBackup] Backup digest Tue 17 Nov: 0 critical, 1 warning, 1 customer missing"; c.Subject != want {
+		t.Fatalf("subject %q, want %q", c.Subject, want)
+	}
+}
+
+// A MISSED device whose last success the engine does not know is still said, never left out
+// quietly (the engine does not make one today: MISSED needs a success).
+func TestDigestMissedLineSaysAnUnknownLastBackup(t *testing.T) {
+	v := missedView()
+	v.Devices[2].Detail.LastSuccess = time.Time{}
+	c, err := RenderDigest(v, nil, Options{Loc: cst})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(c.Text, "last backup an unknown time") || !strings.Contains(c.HTML, "last backup an unknown time") {
+		t.Fatalf("an unknown last backup is not said:\n%s", c.Text)
 	}
 }

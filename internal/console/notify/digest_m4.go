@@ -51,8 +51,8 @@ type digestLine struct {
 	Ack    string // ACKNOWLEDGED or SNOOZED; empty when neither
 	// Indefinite flags a pause with no end date.
 	Indefinite bool
-	// LastBackup is when a MISSED device last backed up (ADR 0040); empty on every other line, and
-	// when the engine knows no success.
+	// LastBackup is when a MISSED device last backed up (ADR 0040), "an unknown time" when the
+	// engine knows no success (it does not make such a MISSED device today); empty on every other line.
 	LastBackup string
 }
 
@@ -269,7 +269,8 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 	var order [3][]*digestGroup
 	// quietWarn counts the Warnings lines that do not alarm (a missed run, ADR 0040): they are listed
 	// and counted as warnings, but they do not make the day "not all clear" on their own, because the
-	// engine does not alarm on them. The headline then names them in its counts instead.
+	// engine does not alarm on them. On a day that is not all clear for another reason, the headline's
+	// warning count includes them, as the Warnings section does ("1 critical, 1 warning").
 	missing, deviceLines, quietWarn := 0, 0, 0
 	for _, l := range d.Lines {
 		s := sectionOf(l)
@@ -304,8 +305,8 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 				}
 			}
 			dl.Also = strings.Join(also, ", ")
-			if l.Kind == state.DigestMissed && !l.LastSuccess.IsZero() {
-				dl.LastBackup = when(l.LastSuccess, loc)
+			if l.Kind == state.DigestMissed {
+				dl.LastBackup = when(l.LastSuccess, loc) // never dropped: a zero reads "an unknown time"
 			}
 			if s == sectionWarning && l.Alarm < state.SeverityAlarm {
 				quietWarn++

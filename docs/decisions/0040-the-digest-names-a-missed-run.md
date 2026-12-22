@@ -16,15 +16,19 @@ reader had to open the console to learn which PC it was, which is what a digest 
 ## Decision
 
 1. **A device whose primary state is MISSED is listed in the digest.** `state.DigestOf` gives it its own kind, `missed`, ranked
-   after the alarm-level states and before the parked devices.
+   after maintenance and before the parked devices. An OUTDATED agent whose alarm is switched on still comes last, as before.
 2. **It is listed under Warnings.** It is the one exception the headline names among the devices that should have backed up and
    did not, so it sits with the warnings, not with the parked and long-deferred devices. It counts in the Warnings number of the
    totals line and in the Attention tile.
-3. **The line says when the device last backed up.** A MISSED line's "since" is when the run was due; the line adds "last backup"
-   and the device's last success, which is what the reader needs to judge it.
+3. **The line says when the device last backed up.** A MISSED line's "since" is when the device became MISSED (the run's due
+   time plus the allowed slack); the line adds "last backup" and the device's last success, which is what the reader needs to
+   judge it. When the engine does not know a last success, the line says "an unknown time" rather than leaving it out.
 4. **It still does not alarm.** No mail of its own, as before. A missed run alone does not make the day "Not all clear": the
    headline and the subject keep their words ("2 of 3 devices backed up, 1 missed a scheduled run"). A MISSED device that also
    carries an alarm-level flag is listed once, in the band of that alarm, and makes the day not all clear as that alarm always did.
+   On a day that is not all clear for another reason, the headline and the subject count the MISSED line among the warnings, as
+   the Warnings section does: a failed device and a missed run read "1 critical, 1 warning", where they read "1 critical, 0
+   warnings" before.
 5. **A device left out of the digest by its policy is still only counted**, as every excluded device is.
 
 ## Consequences
