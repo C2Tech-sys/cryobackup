@@ -154,7 +154,7 @@ func ParseManifest(b []byte) (Manifest, error) {
 	if err := json.Unmarshal(b, &w); err != nil {
 		var te *json.UnmarshalTypeError
 		if errors.As(err, &te) && te.Field != "" {
-			return Manifest{}, manifestErr(te.Field, "has the wrong JSON type")
+			return Manifest{}, manifestErr(fieldPath(te.Field), "has the wrong JSON type")
 		}
 		return Manifest{}, manifestErr("manifest", "is not a valid JSON object")
 	}
@@ -171,6 +171,24 @@ func ParseManifest(b []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 	return m, nil
+}
+
+// fieldPath rewrites encoding/json's dotted field path, which writes an
+// array index as a segment of its own ("artifacts.0.size"), into the
+// documented ManifestError form ("artifacts[0].size"), at every depth.
+func fieldPath(goPath string) string {
+	var b strings.Builder
+	for i, seg := range strings.Split(goPath, ".") {
+		switch {
+		case seg != "" && strings.Trim(seg, "0123456789") == "":
+			b.WriteString("[" + seg + "]")
+		case i > 0:
+			b.WriteString("." + seg)
+		default:
+			b.WriteString(seg)
+		}
+	}
+	return b.String()
 }
 
 // checkShape walks the JSON tokens of b and enforces the structural rules

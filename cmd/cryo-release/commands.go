@@ -141,6 +141,13 @@ func sign(in signInput, stdout, stderr io.Writer) error {
 	if dir == "" {
 		dir = filepath.Dir(in.msi)
 	}
+	// Everything that can be checked without the key is checked before the
+	// passphrase is asked for, so a typo costs no passphrase entry.
+	if st, err := os.Stat(dir); err != nil {
+		return inputErr(fmt.Errorf("the output directory %s cannot be used: %w", dir, err))
+	} else if !st.IsDir() {
+		return inputErr(fmt.Errorf("the output directory %s is not a directory", dir))
+	}
 	stem := strings.TrimSuffix(art.Name, ".msi")
 	manPath := filepath.Join(dir, stem+".manifest.json")
 	sigPath := filepath.Join(dir, stem+".manifest.sig")
@@ -326,6 +333,9 @@ func writeNew(path string, data []byte, perm os.FileMode) error {
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return inputErr(fmt.Errorf("%s already exists; refusing to overwrite it", path))
+		}
+		if errors.Is(err, os.ErrNotExist) { // its directory is missing: the caller's input
+			return inputErr(err)
 		}
 		return internalErr(err)
 	}

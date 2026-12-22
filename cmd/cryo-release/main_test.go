@@ -314,3 +314,30 @@ func TestPromptNeedsAConsole(t *testing.T) {
 		t.Errorf("keygen without a console: %d %s", r.code, r.stderr)
 	}
 }
+
+// A bad --out-dir is the caller's input (exit 2), found before the passphrase
+// is asked for: without --passphrase-file the prompt would fail first if it
+// came first, because go test's standard input is not a console.
+func TestSignChecksTheOutputDirectoryFirst(t *testing.T) {
+	f := newFixture(t)
+	notDir := writeFile(t, filepath.Join(f.dir, "a-file"), []byte("x"))
+	for name, dir := range map[string]string{"missing": filepath.Join(f.dir, "nonexistdir"), "a file": notDir} {
+		r := runCLI(t, "sign", "--key", f.key, "--msi", f.msi, "--version", "0.5.0", "--restic-version", "0.19.1",
+			"--restic-sha256", resticHash, "--out-dir", dir)
+		if r.code != exitFailure || !strings.Contains(r.stderr, "output directory") || strings.Contains(r.stderr, "passphrase") {
+			t.Errorf("%s --out-dir: exit %d, %s", name, r.code, r.stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "nonexistdir")); err == nil {
+		t.Error("sign created the missing output directory")
+	}
+	// The existing-output refusal also comes before the prompt.
+	if r := f.sign(t); r.code != exitOK {
+		t.Fatalf("sign: %d %s", r.code, r.stderr)
+	}
+	r := runCLI(t, "sign", "--key", f.key, "--msi", f.msi, "--version", "0.5.0", "--restic-version", "0.19.1",
+		"--restic-sha256", resticHash)
+	if r.code != exitFailure || !strings.Contains(r.stderr, "refusing to overwrite") || strings.Contains(r.stderr, "passphrase") {
+		t.Errorf("existing outputs: exit %d, %s", r.code, r.stderr)
+	}
+}

@@ -265,6 +265,39 @@ func TestParseManifestRefusesEveryBadField(t *testing.T) {
 	}
 }
 
+// A JSON type error names the field in the documented form, indices in
+// brackets, not encoding/json's "artifacts.0.size".
+func TestTypeErrorsUseTheDocumentedPath(t *testing.T) {
+	for _, c := range []struct {
+		field string
+		value any
+		want  string
+	}{
+		{"size", "big", "artifacts[0].size"},
+		{"size", 1.5, "artifacts[0].size"},
+		{"size", true, "artifacts[0].size"},
+		{"name", 5, "artifacts[0].name"},
+	} {
+		d := okDoc(t)
+		d["artifacts"].([]any)[0].(map[string]any)[c.field] = c.value
+		_, err := ParseManifest(encode(t, d))
+		wantField(t, err, c.want)
+	}
+	d := okDoc(t)
+	d["min_windows_build"] = "10240"
+	_, err := ParseManifest(encode(t, d))
+	wantField(t, err, "min_windows_build")
+
+	for in, want := range map[string]string{
+		"format": "format", "artifacts.0": "artifacts[0]", "artifacts.0.size": "artifacts[0].size",
+		"a.12.b.3.c": "a[12].b[3].c", "a.0.1": "a[0][1]",
+	} {
+		if got := fieldPath(in); got != want {
+			t.Errorf("fieldPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestParseManifestRefusesBadDocuments(t *testing.T) {
 	good := okManifestBytes(t)
 	inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(string(good)), "}"))
