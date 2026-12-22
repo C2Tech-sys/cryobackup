@@ -8,8 +8,9 @@
 // The package contains types and pure helpers only: no handlers, no HTTP
 // client, no I/O, no clock, no logging. It imports the standard library,
 // internal/restic (for Kind, Outcome, DeferredReason, ErrorClass,
-// ErrorProjection and Snapshot) and internal/policy (for Policy), nothing
-// else. The admin API (/api/v1/*, architecture §5.2) is not here yet.
+// ErrorProjection and Snapshot), internal/policy (for Policy) and
+// internal/release (release versions and its verification errors, for
+// UpdateStatus and ReleaseFailureReason), nothing else. The admin API (/api/v1/*, architecture §5.2) is not here yet.
 //
 // Sources: architecture §5.1 (the route table; its input and output columns are
 // the field lists), §5.5 (limits), §1.3 DH4 (the seven calls of ADR D6 and the
@@ -37,7 +38,7 @@
 //	restores   GET  /restores/{id}              -> RestoreSelection                    after a restore command; the only path-bearing body
 //	           GET  /restores/{id}/artifact     Range -> archive stream                relay restore to a replacement device (DH28); not in the pilot
 //	progress   POST /progress                   Progress -> 204                        during a run, at most one per 5 s
-//	release    GET  /release                    -> ReleaseResponse | 204               self-update check
+//	release    GET  /release?current=X.Y.Z      -> ReleaseResponse | 204               self-update check
 //	           GET  /release/artifact/{v}/{n}   Range -> bytes                         self-update download
 //
 // The console is passive: it never connects to an endpoint. Everything an

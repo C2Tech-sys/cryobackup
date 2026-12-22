@@ -71,7 +71,7 @@ func TestRoundTripSparse(t *testing.T) {
 		}
 	}
 	b, _ := json.Marshal(HeartbeatRequest{})
-	for _, key := range []string{"on_ac", "battery_pct", "metered", "vpn", "progress", "last_error_class", "deferred_reason", "active_run_id"} {
+	for _, key := range []string{"on_ac", "battery_pct", "metered", "vpn", "progress", "last_error_class", "deferred_reason", "active_run_id", "update"} {
 		if bytes.Contains(b, []byte(`"`+key+`"`)) {
 			t.Errorf("empty HeartbeatRequest still encodes %q: %s", key, b)
 		}

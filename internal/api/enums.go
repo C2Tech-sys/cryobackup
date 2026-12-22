@@ -188,6 +188,9 @@ const (
 	EnumDeviceRestoreMode      = "device_restore_mode"
 	EnumDeviceRestoreOverwrite = "device_restore_overwrite"
 	EnumRestoreResultClass     = "restore_result_class"
+	// The self-update vocabularies (ADR 0041) travel in HeartbeatRequest.Update.
+	EnumUpdateState  = "update_state"
+	EnumUpdateReason = "update_reason"
 )
 
 var (
@@ -271,5 +274,8 @@ func Enums() map[string][]string {
 		EnumDeviceRestoreMode:      strs(deviceRestoreModes),
 		EnumDeviceRestoreOverwrite: strs(deviceRestoreOverwrites),
 		EnumRestoreResultClass:     strs(restoreResultClasses),
+
+		EnumUpdateState:  strs(updateStates),
+		EnumUpdateReason: strs(append(append([]UpdateReason(nil), updateWaitingReasons...), updateFailureReasons...)),
 	}
 }

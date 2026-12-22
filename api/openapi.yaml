@@ -3717,6 +3717,18 @@ components:
         hw_fingerprint: {type: string, description: Compared with the recorded fingerprint; a difference raises an identity conflict (ADR 0011).}
         gateway_secret_acked: {type: boolean}
         active_run_id: {type: string}
+        update: {$ref: '#/components/schemas/UpdateStatus'}
+    UpdateStatus:
+      type: object
+      description: The agent's self-update state (ADR 0041 decision 6), sent while it has an update in hand; absent otherwise and from agents that never update themselves. `waiting` needs a waiting reason (busy, window, before_backup); `failed` needs a failure reason; `rolled_back` needs not_confirmed or install_failed; every other state has no reason. `install_exit_code` is msiexec's exit code and comes only with install_failed.
+      required: [target_version, state, since, attempt]
+      properties:
+        target_version: {type: string, description: The release the attempt is about, X.Y.Z.}
+        state: {type: string, enum: [pending, waiting, downloading, verifying, installing, updated, failed, rolled_back]}
+        reason: {type: string, enum: [busy, window, before_backup, download_failed, size_mismatch, hash_mismatch, unknown_key, signature_invalid, manifest_invalid, authenticode_invalid, publisher_mismatch, downgrade_refused, unsupported_os, disk_full, install_failed, not_confirmed, internal]}
+        since: {$ref: '#/components/schemas/Timestamp'}
+        attempt: {type: integer, minimum: 1}
+        install_exit_code: {type: integer}
     HeartbeatResponse:
       type: object
       required: [server_time, clock_offset_ms, commands_pending, policy_etag]
