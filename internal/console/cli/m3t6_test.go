@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -170,6 +172,71 @@ func (w *retireWorld) retire(id string) adminapi.DeviceRetireResponse {
 	return out
 }
 
+// syncFailures records the moments the sync job's row first showed each failed run, as seen from the test, so that
+// a test can time an answer from "the failed run is recorded" and not from the start of the retire (how long the
+// failing run takes depends on the load).
+type syncFailures struct {
+	mu   sync.Mutex
+	seen []syncFailure
+}
+
+type syncFailure struct {
+	started time.Time // the run's start, as the job row records it
+	seenAt  time.Time // the test's clock, when the row first showed it
+}
+
+// watchSyncFailures polls the job row every 10 ms until the test ends.
+func (w *retireWorld) watchSyncFailures() *syncFailures {
+	w.t.Helper()
+	f := &syncFailures{}
+	quit, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		var last time.Time
+		for {
+			js, err := w.app.Store.GetJobState(context.Background(), store.JobHtpasswdSync)
+			if err == nil && js.LastStatus == "error" && js.LastStartedAt != nil && !js.LastStartedAt.Equal(last) {
+				last = *js.LastStartedAt
+				f.mu.Lock()
+				f.seen = append(f.seen, syncFailure{started: last, seenAt: time.Now()})
+				f.mu.Unlock()
+			}
+			select {
+			case <-quit:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+	w.t.Cleanup(func() { close(quit); <-stopped })
+	return f
+}
+
+func (f *syncFailures) String() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var b strings.Builder
+	for _, x := range f.seen {
+		fmt.Fprintf(&b, " [run started %s, seen %s]", x.started.Format("15:04:05.000"), x.seenAt.Format("15:04:05.000"))
+	}
+	return b.String()
+}
+
+// firstBefore is when the job row first showed a failed run that began at or after t (a retire's commit), the same
+// test the product's wait makes (syncFailedSince), counting only what was seen by the moment the retire answered. It
+// is false when the answer came before any failed run was recorded: the product also answers at once when it cannot
+// read the file (class io), which is no late answer.
+func (f *syncFailures) firstBefore(t, answered time.Time) (time.Time, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, x := range f.seen {
+		if !x.started.Before(t) && !x.seenAt.After(answered) {
+			return x.seenAt, true
+		}
+	}
+	return time.Time{}, false
+}
+
 // watchRetire is the diagnostic for a retire that is still waiting after slowAfter: it logs every goroutine's
 // stack and the sync job's row once, so a run that outlasts the wait shows what it was doing (P21-T5). The
 // returned func stops it and must be called when the retire has answered. Stacks and class names only.
@@ -222,12 +289,20 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 	// comes as soon as the failed run is recorded.
 	//
 	// The failing run is slow by design: on Windows the sync retries the rename 200 times, 5 ms apart (gateway.rename),
-	// which takes seconds on an idle PC and over a minute at 100 % CPU, where a one-minute wait ran out with the run
+	// which takes seconds on an idle PC and a minute or more at 100 % CPU, where a one-minute wait ran out with the run
 	// still in flight (still_in_file instead of io). So the wait is three minutes: it is a bound, never a delay, because
-	// the answer comes the moment the failed run is recorded. A retire that never sees the failure still waits it out,
-	// and the bound assertions below (syncWait+3s) still catch a wait that is not bounded.
+	// the answer comes the moment the failed run is recorded. Two checks below keep it so. The syncWait+3s check catches
+	// a wait that is not bounded. The answer-soon check (answerSoon) catches a retire that never notices the failure
+	// and answers io only at the end of the wait: it times the answer from the moment the failed run was recorded, so
+	// it does not depend on how long the failing run itself took.
 	const syncWait = 3 * time.Minute
-	const promptly = syncWait / 2 // see the first retire below
+	// How long after a failed run is recorded the retire may still take to answer. Normally the read it was waiting on
+	// finishes and the job's row is read at once: milliseconds idle. The worst case is one more failing run: the read
+	// queues for the job's slot behind a run that started after the failure, and a run takes seconds idle and a
+	// minute or more at 100 % CPU. A retire that did not notice the failure answers at the end of the wait,
+	// about 3 minutes after the failure; half the wait (90 s) leaves such a run its room at any load seen so far and still
+	// tells the two apart.
+	const answerSoon = syncWait / 2
 	app, _ := buildFromInitWith(t, "America/Chicago", "America/Chicago", BuildOptions{GatewaySyncWait: syncWait})
 	if app.Admin.GatewaySyncWait != syncWait {
 		t.Fatalf("the admin API's wait is %v", app.Admin.GatewaySyncWait)
@@ -268,19 +343,21 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 	restore := blockLoginFileWrites(t, w.dir)
 
 	// The answer is pending, within the bound, with the reason class.
+	failures := w.watchSyncFailures()
 	began := time.Now()
 	stopWatch := w.watchRetire(syncWait - 15*time.Second)
 	got := w.retire(dead)
+	answered := time.Now()
 	stopWatch()
-	if took := time.Since(began); took > syncWait+3*time.Second {
+	if took := answered.Sub(began); took > syncWait+3*time.Second {
 		t.Errorf("the retire took %v: the wait must stay bounded", took)
 	}
-	// "A bound, never a delay": the answer comes when the failed run is recorded, not when the wait ends. Without
-	// this, a retire that never notices the failure (syncFailedSince) still answers io after the whole wait, because
-	// the file read then names the job's class, and the test stays green at three times the cost. The failing run takes
-	// seconds idle and the better part of a minute at 100 % CPU, so half the wait leaves it room.
-	if took := time.Since(began); took > promptly {
-		t.Fatalf("the retire took %v, over %v: it waited out the sync wait instead of ending when the sync failed", took, promptly)
+	if got.RetiredAt == nil {
+		t.Fatalf("the retire answered without a retired_at: %+v", got)
+	}
+	if failedAt, ok := failures.firstBefore(*got.RetiredAt, answered); ok && answered.Sub(failedAt) > answerSoon {
+		t.Fatalf("the retire answered %v after the failed run was recorded, over %v: it waited out the sync wait instead of ending when the sync failed; seen:%s",
+			answered.Sub(failedAt), answerSoon, failures)
 	}
 	if !got.Retired || got.LoginsRevoked != 1 || got.GatewayLogin != adminapi.GatewayLoginPending || got.GatewayLoginReason != "io" {
 		t.Fatalf("answer: %+v, want pending with reason io", got)
@@ -293,12 +370,21 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 		t.Fatalf("banner C17 = %q", b)
 	}
 	// The device page and the audit row say the same.
-	_, page := w.c.do("GET", "/devices/"+dead, nil)
-	for _, want := range []string{"gateway login not removed", "the gateway may still accept this device&#39;s login until the sync succeeds", "reason: io"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the device page does not say %q", want)
+	// The page reads the file with a bound of its own (5 s, the product's DefaultGatewaySyncWait), and under load that
+	// read can queue behind a sync run in flight and run out of it: the page then says "reason: check_timed_out" for
+	// that load, and the next load says io. So the page is loaded until it says all of this; the sync keeps failing,
+	// so what it must say does not change.
+	wantPage := []string{"gateway login not removed", "the gateway may still accept this device&#39;s login until the sync succeeds", "reason: io"}
+	var page string
+	w.waitFor("the device page to say the login is not removed, and why (io)", func() bool {
+		_, page = w.c.do("GET", "/devices/"+dead, nil)
+		for _, want := range wantPage {
+			if !strings.Contains(page, want) {
+				return false
+			}
 		}
-	}
+		return true
+	})
 	if d := w.auditDetails(dead); len(d) != 1 || !strings.Contains(d[0], `"gateway_login":"pending"`) || !strings.Contains(d[0], `"reason":"io"`) {
 		t.Errorf("audit: %v", d)
 	}
@@ -306,11 +392,15 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 	// The UI path gets the same truth, in its notice.
 	began = time.Now()
 	res, _ := w.c.do("POST", "/ui/devices/"+viaUI+"/retire", url.Values{"csrf_token": {w.c.csrf}, "reason": {"compromised endpoint"}, "confirm": {"DEAD-PC-02"}})
-	if took := time.Since(began); took > syncWait+3*time.Second {
+	answered = time.Now()
+	if took := answered.Sub(began); took > syncWait+3*time.Second {
 		t.Errorf("the UI's retire took %v: the wait must stay bounded", took)
 	}
-	if took := time.Since(began); took > promptly {
-		t.Errorf("the UI's retire took %v, over %v: it waited out the sync wait instead of ending when the sync failed", took, promptly)
+	if d, err := app.Store.GetDevice(ctx, store.ScopeAll(), viaUI); err != nil || d.RetiredAt == nil {
+		t.Errorf("the UI's retire left the device as %+v (%v)", d, err)
+	} else if failedAt, ok := failures.firstBefore(*d.RetiredAt, answered); ok && answered.Sub(failedAt) > answerSoon {
+		t.Errorf("the UI's retire answered %v after the failed run was recorded, over %v: it waited out the sync wait instead of ending when the sync failed; seen:%s",
+			answered.Sub(failedAt), answerSoon, failures)
 	}
 	loc := res.Header.Get("Location")
 	if !strings.Contains(loc, "cmd=retired_pending") || !strings.Contains(loc, "why=io") {
