@@ -59,7 +59,8 @@ the default of 72 h the same outage would have been mailed at 2026-12-20 03:27:3
 In the asleep-PC row the backup after the wake carries the trigger `boot`, not `wake`: it was the first run of an agent process
 that had started on 2026-12-18 at 14:04:19 and lived through the sleep (its uptime went on counting), and the first run of a
 process is always labelled `boot`. So that row proves the alarms and the backup after a wake, not the `wake` label. The digest
-counted the missed device but did not name it. No outage of criterion 1 is left to induce.
+counted the missed device but did not name it; since [ADR 0040](../decisions/0040-the-digest-names-a-missed-run.md) it lists it
+under Warnings with its last backup. No outage of criterion 1 is left to induce.
 
 SLA tally over the pilot: scheduled runs ____ , in SLA ____ , device-off windows excluded ____ , result ____ %.
 
