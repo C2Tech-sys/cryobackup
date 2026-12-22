@@ -97,7 +97,9 @@ var enumBindings = []enumBinding{
 // protocolOnly are enums with no database column: they exist on the wire only.
 // EnumLeaseOutcome lives in runs.stats (JSON), not in a column of its own.
 var protocolOnly = map[string]bool{EnumRunResultStatus: true, EnumReleaseChannel: true, EnumErrorCode: true, EnumLeaseOutcome: true,
-	EnumDeviceRestoreMode: true, EnumDeviceRestoreOverwrite: true, EnumRestoreResultClass: true}
+	EnumDeviceRestoreMode: true, EnumDeviceRestoreOverwrite: true, EnumRestoreResultClass: true,
+	// ADR 0041: heartbeat-only for now; a ticket that stores them in a column binds them above.
+	EnumUpdateState: true, EnumUpdateReason: true}
 
 func TestEnumsAgreeWithSchema(t *testing.T) {
 	schema := readSchema(t)

@@ -57,6 +57,16 @@
 // stale_after_hours because a device must be stale before it can be unseen;
 // selection.path_flags keys must be listed roots.
 //
+// # The update window
+//
+// schedule.update_window (ADR 0041 decision 4) is not the window
+// mini-language: it is an optional {"start":"HH:MM","end":"HH:MM"} pair of
+// device-local times, start inclusive, end exclusive, crossing midnight when
+// start is after end; start may not equal end. Absent (nil) is "any time"
+// and is encoded with omitempty, so a policy without it has exactly the
+// bytes, Canonical form and ETag it had before the field existed. A device override merges into it field by field like every
+// other object (MergePatch); {"update_window":null} removes it.
+//
 // # The window mini-language
 //
 // ParseWindow reads the backup-window language of matrix r26. A window gates

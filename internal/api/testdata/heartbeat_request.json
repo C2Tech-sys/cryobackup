@@ -28,6 +28,14 @@
   "queue_depth": 3,
   "restic_version": "0.19.1",
   "service_state": "deferred",
+  "update": {
+    "attempt": 2,
+    "install_exit_code": 1603,
+    "reason": "install_failed",
+    "since": "2026-10-22T14:03:09.512Z",
+    "state": "failed",
+    "target_version": "1.3.0"
+  },
   "uptime_s": 86400,
   "vpn": true
 }

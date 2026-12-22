@@ -36,7 +36,8 @@ const (
 	RouteTokenRotate = PathPrefix + "/token/rotate"
 	// RouteProgress is POST: live run/restore progress (§5.1, DH4).
 	RouteProgress = PathPrefix + "/progress"
-	// RouteRelease is GET: signed release manifest for the device's ring (§5.1).
+	// RouteRelease is GET: signed release manifest for the device's target
+	// (§5.1, ADR 0041). The agent names its own version in QueryCurrentVersion.
 	RouteRelease = PathPrefix + "/release"
 	// RouteEnrollLobby is POST: lobby request for an install without a token (§5.1).
 	RouteEnrollLobby = PathPrefix + "/enroll/lobby"
@@ -148,6 +149,13 @@ const (
 // QueryWait is the query parameter of the command long poll: seconds to wait,
 // 0 to CommandsLongPollMax (§5.1).
 const QueryWait = "wait"
+
+// QueryCurrentVersion is the query parameter of GET /release that carries the
+// agent's running version, exactly buildinfo.Version
+// (GET /release?current=0.4.2). The console answers 204 when the device's
+// target is not newer than it (ADR 0041 decisions 3 and 8); an agent whose
+// version is not a release X.Y.Z does not ask at all.
+const QueryCurrentVersion = "current"
 
 // Body caps of the public listener (architecture §5.5). The console wraps the
 // request body in http.MaxBytesReader with these and answers 413

@@ -58,6 +58,9 @@ func (p Progress) Validate() error {
 // StartLeaseTTL on every heartbeat (ADR 0005). An agent without an active
 // backup leaves it empty; an older agent never sends it, and the console then
 // falls back to Progress.RunID.
+//
+// Update is the agent's self-update state (ADR 0041 decision 6): absent when
+// the agent has no update in hand or never updates itself.
 type HeartbeatRequest struct {
 	AgentVersion         string                `json:"agent_version"`
 	ResticVersion        string                `json:"restic_version"`
@@ -78,6 +81,7 @@ type HeartbeatRequest struct {
 	HWFingerprint        string                `json:"hw_fingerprint"`
 	GatewaySecretAcked   bool                  `json:"gateway_secret_acked"`
 	ActiveRunID          string                `json:"active_run_id,omitempty"`
+	Update               *UpdateStatus         `json:"update,omitempty"`
 }
 
 // Validate checks the heartbeat. A deferred service must say why, and only a
@@ -119,6 +123,9 @@ func (r HeartbeatRequest) Validate() error {
 	}
 	if r.ActiveRunID != "" {
 		c.ulid("active_run_id", r.ActiveRunID)
+	}
+	if r.Update != nil {
+		c.sub("update", r.Update.Validate())
 	}
 	return c.err()
 }

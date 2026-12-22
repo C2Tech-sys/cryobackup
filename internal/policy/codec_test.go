@@ -536,11 +536,11 @@ func TestETagChangesWithEveryField(t *testing.T) {
 		}
 		seen[tag] = i
 	}
-	// 67 = the §3.6 leaf fields: schedule 14 (retries counted as 3), conditions 6,
+	// 68 = the §3.6 leaf fields: schedule 15 (retries counted as 3, update_window, ADR 0041, as 1), conditions 6,
 	// selection 11 (vss as 4), retention 4 (preset, rules, keep_within, keep_tag),
 	// throttle 5 (memory_limit_mib, r209; gateway_down_grace_minutes, M1-FIX4), sla 14 (partial_tolerance as 2), maintenance 7, agent 3, notification 3.
-	if leaves != 67 {
-		t.Fatalf("mutated %d leaves, want 67: the walker is not reaching every field (or a field was added: update the count)", leaves)
+	if leaves != 68 {
+		t.Fatalf("mutated %d leaves, want 68: the walker is not reaching every field (or a field was added: update the count)", leaves)
 	}
 }
 

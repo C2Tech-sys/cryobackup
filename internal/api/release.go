@@ -18,6 +18,10 @@ import (
 // ResticVersion are conveniences for logging and the "newer?" decision; the
 // agent trusts the manifest's own values once the signature verifies. Fetch a
 // listed file with RouteReleaseArtifact(version, name).
+//
+// The agent sends its running version as the QueryCurrentVersion parameter
+// (GET /release?current=X.Y.Z). Manifest and Signature are what
+// internal/release Verify takes.
 type ReleaseResponse struct {
 	Version       string          `json:"version"`
 	Channel       Channel         `json:"channel"`

@@ -70,6 +70,10 @@ func okHeartbeat() HeartbeatRequest {
 		ServiceState: ServiceDeferred, LastErrorClass: restic.ClassNetwork, DeferredReason: restic.DeferredBattery,
 		Progress: &p, PolicyETag: `"` + hex6 + `"`, PolicyVersionApplied: 7, HWFingerprint: hexF,
 		GatewaySecretAcked: true, ActiveRunID: ulidB,
+		Update: &UpdateStatus{
+			TargetVersion: "1.3.0", State: UpdateFailed, Reason: UpdateReasonInstallFailed,
+			Since: t0, Attempt: 2, InstallExitCode: ptr(1603),
+		},
 	}
 }
 
