@@ -224,8 +224,23 @@ func (f *syncFailures) String() string {
 
 // firstBefore is when the job row first showed a failed run that began at or after t (a retire's commit), the same
 // test the product's wait makes (syncFailedSince), counting only what was seen by the moment the retire answered. It
-// is false when the answer came before any failed run was recorded: the product also answers at once when it cannot
-// read the file (class io), which is no late answer.
+// is false when the answer came before this watcher, polling every 10 ms, saw any failed run: the product read the
+// failure and answered first, which is no late answer. A late answer always gives the watcher time to see it.
+// pageReason is the reason class a device page gives for its gateway login ("io", "check_timed_out", ...), or ""
+// when it gives none: the words a failure message may quote, never the page itself.
+func pageReason(page string) string {
+	const mark = "(reason: "
+	i := strings.Index(page, mark)
+	if i < 0 {
+		return ""
+	}
+	rest := page[i+len(mark):]
+	if j := strings.IndexByte(rest, ')'); j >= 0 && j <= 40 {
+		return rest[:j]
+	}
+	return ""
+}
+
 func (f *syncFailures) firstBefore(t, answered time.Time) (time.Time, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -370,20 +385,30 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 		t.Fatalf("banner C17 = %q", b)
 	}
 	// The device page and the audit row say the same.
-	// The page reads the file with a bound of its own (5 s, the product's DefaultGatewaySyncWait), and under load that
-	// read can queue behind a sync run in flight and run out of it: the page then says "reason: check_timed_out" for
-	// that load, and the next load says io. So the page is loaded until it says all of this; the sync keeps failing,
-	// so what it must say does not change.
+	// The page reads the file with a bound of its own (1 s, ui.retiredPageCheck), and under load that read can queue
+	// behind a sync run in flight and run out of it: that load then says the file could not be read (reason:
+	// check_timed_out), or that a sync is in flight (reason: sync_busy), and the next load says io (the product says a
+	// page catches up on its next load). Only those two pages are loaded again. Any other page that lacks what it must
+	// say fails at once, above all one that says the login is gone: that is the lie this test exists to catch.
 	wantPage := []string{"gateway login not removed", "the gateway may still accept this device&#39;s login until the sync succeeds", "reason: io"}
 	var page string
 	w.waitFor("the device page to say the login is not removed, and why (io)", func() bool {
 		_, page = w.c.do("GET", "/devices/"+dead, nil)
+		var missing []string
 		for _, want := range wantPage {
 			if !strings.Contains(page, want) {
-				return false
+				missing = append(missing, want)
 			}
 		}
-		return true
+		if len(missing) == 0 {
+			return true
+		}
+		gone := strings.Contains(page, "finds no login for it")
+		transient := strings.Contains(page, "(reason: check_timed_out)") || strings.Contains(page, "(reason: sync_busy)")
+		if gone || !transient {
+			t.Fatalf("the device page does not say %q (it says the login is gone: %v; page reason: %q)", missing, gone, pageReason(page))
+		}
+		return false
 	})
 	if d := w.auditDetails(dead); len(d) != 1 || !strings.Contains(d[0], `"gateway_login":"pending"`) || !strings.Contains(d[0], `"reason":"io"`) {
 		t.Errorf("audit: %v", d)
