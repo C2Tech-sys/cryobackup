@@ -222,10 +222,6 @@ func (f *syncFailures) String() string {
 	return b.String()
 }
 
-// firstBefore is when the job row first showed a failed run that began at or after t (a retire's commit), the same
-// test the product's wait makes (syncFailedSince), counting only what was seen by the moment the retire answered. It
-// is false when the answer came before this watcher, polling every 10 ms, saw any failed run: the product read the
-// failure and answered first, which is no late answer. A late answer always gives the watcher time to see it.
 // pageReason is the reason class a device page gives for its gateway login ("io", "check_timed_out", ...), or ""
 // when it gives none: the words a failure message may quote, never the page itself.
 func pageReason(page string) string {
@@ -241,6 +237,10 @@ func pageReason(page string) string {
 	return ""
 }
 
+// firstBefore is when the job row first showed a failed run that began at or after t (a retire's commit), the same
+// test the product's wait makes (syncFailedSince), counting only what was seen by the moment the retire answered. It
+// is false when the answer came before this watcher, polling every 10 ms, saw any failed run: the product read the
+// failure and answered first, which is no late answer. A late answer always gives the watcher time to see it.
 func (f *syncFailures) firstBefore(t, answered time.Time) (time.Time, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -387,9 +387,10 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 	// The device page and the audit row say the same.
 	// The page reads the file with a bound of its own (1 s, ui.retiredPageCheck), and under load that read can queue
 	// behind a sync run in flight and run out of it: that load then says the file could not be read (reason:
-	// check_timed_out), or that a sync is in flight (reason: sync_busy), and the next load says io (the product says a
-	// page catches up on its next load). Only those two pages are loaded again. Any other page that lacks what it must
-	// say fails at once, above all one that says the login is gone: that is the lie this test exists to catch.
+	// check_timed_out), and the next load says io (the product says a page catches up on its next load). Only that page
+	// is loaded again; each such load is logged. Any other page that lacks what it must say fails at once, above all
+	// one that says the login is gone: that is the lie this test exists to catch. sync_busy is not let through: with
+	// the writes blocked every run leaves the login in the file, so correct code never shows it here.
 	wantPage := []string{"gateway login not removed", "the gateway may still accept this device&#39;s login until the sync succeeds", "reason: io"}
 	var page string
 	w.waitFor("the device page to say the login is not removed, and why (io)", func() bool {
@@ -404,10 +405,11 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 			return true
 		}
 		gone := strings.Contains(page, "finds no login for it")
-		transient := strings.Contains(page, "(reason: check_timed_out)") || strings.Contains(page, "(reason: sync_busy)")
+		transient := strings.Contains(page, "(reason: check_timed_out)")
 		if gone || !transient {
 			t.Fatalf("the device page does not say %q (it says the login is gone: %v; page reason: %q)", missing, gone, pageReason(page))
 		}
+		t.Logf("the device page's read timed out (reason: %s); loading it again", pageReason(page))
 		return false
 	})
 	if d := w.auditDetails(dead); len(d) != 1 || !strings.Contains(d[0], `"gateway_login":"pending"`) || !strings.Contains(d[0], `"reason":"io"`) {
@@ -455,7 +457,8 @@ func TestRetireTellsTheTruthWhenTheSyncCannotWriteInRealServeWiring(t *testing.T
 	w.waitFor("the banner to clear", func() bool { return w.banner("C17") == "" })
 	// The page reads the file with a bound of its own, and a slow machine can run out of it (check_timed_out): one
 	// load may say so, the next must not. A sync in flight is not that case, and has its own test
-	// (TestRetiredPageWithASyncInFlightReadsTheNewestCleanRead): it answers from the newest clean read.
+	// (ui TestRetiredPageWithASyncInFlightSaysPending, jobs TestLoginFileCheckCarriesTheNewestCleanRead): it answers from
+	// the newest clean read.
 	w.waitFor("the device page to say the login is gone", func() bool {
 		_, page = w.c.do("GET", "/devices/"+dead, nil)
 		return strings.Contains(page, "finds no login for it") && !strings.Contains(page, "gateway login not removed") && !strings.Contains(page, "may still accept")
