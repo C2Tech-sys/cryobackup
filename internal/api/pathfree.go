@@ -88,6 +88,7 @@ var (
 	pathBearingType = reflect.TypeOf((*pathBearing)(nil)).Elem()
 	rawMessageType  = reflect.TypeOf(json.RawMessage(nil))
 	snapshotType    = reflect.TypeOf(restic.Snapshot{})
+	releaseType     = reflect.TypeOf(ReleaseResponse{})
 )
 
 // AssertPathFree checks that no string anywhere in v looks like a file-system
@@ -98,8 +99,9 @@ var (
 // followed by a word character. It walks the exported fields of v by their
 // JSON names, every slice and array element, every map value (whatever the key
 // type) and the dynamic value behind an interface or a pointer, looks inside
-// json.RawMessage values (command Params and Result, the release Manifest) as
-// JSON, and also checks string map keys.
+// json.RawMessage values (command Params and Result) and the release
+// Manifest (a []byte of JSON, base64 on the wire) as JSON, and also checks
+// string map keys. Any other []byte is skipped: it is base64, not text.
 // On the first offender it returns a *PathFreeError holding the JSON path,
 // never the value; it returns nil when v is clean.
 //
@@ -184,6 +186,12 @@ func walkValue(rv reflect.Value, path string, depth int) error {
 				continue
 			}
 			child := joinPath(path, name)
+			if t == releaseType && f.Name == "Manifest" {
+				if err := walkRaw(rv.Field(i).Bytes(), child); err != nil {
+					return err
+				}
+				continue
+			}
 			if f.Anonymous && f.Tag.Get("json") == "" && f.Type.Kind() == reflect.Struct {
 				child = path
 			}

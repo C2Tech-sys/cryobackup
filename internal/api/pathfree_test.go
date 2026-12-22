@@ -168,7 +168,7 @@ func TestAssertPathFreeFindsPaths(t *testing.T) {
 		}(), "result.*"},
 		{"release manifest", func() any {
 			r := okRelease()
-			r.Manifest = json.RawMessage(`{"stage":"/opt/x/y"}`)
+			r.Manifest = []byte(`{"stage":"/opt/x/y"}`)
 			return r
 		}(), "manifest.stage"},
 		{"map of any", map[string]any{"ok": "fine", "list": []any{"a", map[string]any{"deep": win}}}, "list[1].deep"},

@@ -183,7 +183,10 @@
 // # Release manifest
 //
 // ReleaseResponse carries Version, Channel, ResticVersion, the signed Manifest
-// (raw JSON, exactly the signed bytes) and Signature, and nothing else. The
+// and Signature, and nothing else. Manifest travels as base64 ([]byte), not
+// as embedded JSON: the signature covers exact bytes, and encoding/json
+// re-encodes embedded JSON (it compacts a json.RawMessage and escapes HTML
+// characters), which would turn a valid release into signature_invalid. The
 // artifact names, sizes and SHA-256 hashes are inside the signed manifest and
 // the agent takes them from nowhere else: there is no unsigned artifact list on
 // the wire, so an unsigned field cannot steer a download (architecture addendum
