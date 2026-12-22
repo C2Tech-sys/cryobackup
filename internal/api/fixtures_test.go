@@ -244,7 +244,7 @@ func okRestoreSelection() RestoreSelection {
 func okRelease() ReleaseResponse {
 	return ReleaseResponse{
 		Version: "1.3.0", Channel: ChannelPilot, ResticVersion: "0.19.1",
-		Manifest:  json.RawMessage(`{"version":"1.3.0"}`),
+		Manifest:  []byte("{\n  \"version\": \"1.3.0\"\n}\n"),
 		Signature: "c2ln",
 	}
 }
