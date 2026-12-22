@@ -139,6 +139,13 @@ func TestRetireCutsOffTheRealAgentAPIAndTheGeneratedHtpasswd(t *testing.T) {
 	runner := jobs.NewRunner(e.st, "m3t6-test", logx.New(io.Discard, logx.LevelError))
 	runner.Add(job.Job())
 	e.svc.CheckGatewayLogins = job.Check
+	// GatewaySyncWait (5 s by default) bounds the retire's whole wait for the login to leave the file: this test's
+	// SyncGateway runs the real sync job synchronously, inside that wait, and so does the read after it. A sync run
+	// takes seconds on a PC at 100 % CPU (a whole test of 5.5 s idle took 34 s under load), and with the 5 s default
+	// the read after it ran out of time (check_timed_out). The wait ends as soon as a read finds the login gone, so
+	// two minutes cost nothing when the product works, and only a retire that never removes the login waits them
+	// out, which then fails the answer check below.
+	e.svc.GatewaySyncWait = 2 * time.Minute
 	synced := 0
 	e.svc.SyncGateway = func() {
 		synced++
