@@ -30,6 +30,10 @@ const (
 	ReasonAlreadyRun = "already_run"
 	// ReasonStopping: the agent is stopping and starts nothing new.
 	ReasonStopping = "stopping"
+	// ReasonSelfUpdateOff: update_agent reached an agent whose self-update
+	// is off (no release key or publisher built in, a development build, or
+	// a misbuilt agent; ADR 0041 decision 2).
+	ReasonSelfUpdateOff = "self_update_off"
 )
 
 // Handlers is what the agent offers the executor. A nil handler makes the
@@ -56,6 +60,13 @@ type Handlers struct {
 	// whose answer was never journaled, and the handler refuses a request id
 	// that already has a run.
 	Restore func(ctx context.Context, requestID string) (accepted bool, reason string)
+	// UpdateAgent is update_agent (ADR 0041 decision 4): check for the
+	// release now, the attempt ignoring the update window. version is the
+	// command's release; naming a version that rolled back here clears the
+	// local record of it (the operator's Retry). It returns at once: started,
+	// or not and why (ReasonSelfUpdateOff). The outcome travels in the
+	// heartbeat, not in the command result.
+	UpdateAgent func(ctx context.Context, version string) (started bool, reason string)
 }
 
 // Executor runs commands exactly once per id and records every result in the
@@ -185,8 +196,24 @@ func (e *Executor) run(ctx context.Context, cmd api.Command) api.CommandResultRe
 			why = ReasonFailed // only fixed reasons reach the wire
 		}
 		return failed(why)
+	case api.CommandUpdateAgent:
+		if h.UpdateAgent == nil {
+			return failed(ReasonNotImplementedM0)
+		}
+		var p api.UpdateAgentParams
+		if err := json.Unmarshal(cmd.Params, &p); err != nil || p.Validate() != nil {
+			return failed(ReasonInvalid)
+		}
+		started, why := h.UpdateAgent(ctx, p.Version)
+		if started {
+			return succeeded(map[string]any{"check": "started"})
+		}
+		if why != ReasonSelfUpdateOff {
+			why = ReasonFailed // only fixed reasons reach the wire
+		}
+		return failed(why)
 	case api.CommandPause, api.CommandResume, api.CommandHold, api.CommandRestartService,
-		api.CommandUpdateAgent, api.CommandUninstall:
+		api.CommandUninstall:
 		// Journaled as failed, never silently dropped (milestones M1, M5, M6, M8, M11).
 		return failed(ReasonNotImplementedM0)
 	}
