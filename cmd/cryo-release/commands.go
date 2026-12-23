@@ -30,10 +30,10 @@ func cmdKeygen(args []string, stdout, stderr io.Writer) int {
 	if !parse(fs, args, stderr) || !required(fs, stderr, map[string]string{"out": *out}, "out") {
 		return exitUsage
 	}
-	if _, err := os.Lstat(*out); err == nil {
-		return report(stderr, "keygen", inputErr(errors.New("the key file already exists; refusing to overwrite it")))
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return report(stderr, "keygen", inputErr(err))
+	// Everything about --out is checked before the passphrase is asked for
+	// (twice), so a mistyped path costs no passphrase entry.
+	if err := checkNewFile(*out); err != nil {
+		return report(stderr, "keygen", err)
 	}
 	pass, err := newPassphrase(*passFile, stderr)
 	if err != nil {
@@ -54,6 +54,62 @@ func cmdKeygen(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "wrote the release key %s to %s; keep it offline, with its passphrase, like the master key\n", pub.ID, *out)
 	fmt.Fprintln(stdout, pub.String())
+	return exitOK
+}
+
+// checkNewFile checks that path can be created: it does not exist, and its
+// directory exists, is a directory and takes a new file (probed with a
+// temporary file that is removed again). writeNew still creates the file
+// exclusively; this only moves the likely failures before the prompt.
+func checkNewFile(path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return inputErr(errors.New("the key file already exists; refusing to overwrite it"))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return inputErr(err)
+	}
+	dir := filepath.Dir(path)
+	st, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return inputErr(fmt.Errorf("the directory %s does not exist; create it first", dir))
+	case err != nil:
+		return inputErr(fmt.Errorf("the directory %s cannot be used: %w", dir, err))
+	case !st.IsDir():
+		return inputErr(fmt.Errorf("%s is not a directory", dir))
+	}
+	probe, err := os.CreateTemp(dir, ".cryo-release-write-check-*")
+	if err != nil {
+		return inputErr(fmt.Errorf("the directory %s does not take a new file: %w", dir, err))
+	}
+	name := probe.Name()
+	probe.Close()
+	if err := os.Remove(name); err != nil {
+		return internalErr(fmt.Errorf("the write check file %s could not be removed: %w", name, err))
+	}
+	return nil
+}
+
+// cmdKeys checks public key strings, the way an agent build and the console
+// configuration parse them, and prints each in its canonical form, one per
+// line. build.ps1 runs it on CRYO_RELEASE_PUBLIC_KEYS before it compiles
+// anything, so a malformed key never reaches an agent.
+func cmdKeys(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("keys", stderr)
+	pubArg := fs.String("pub", "", "public key string(s), comma-separated")
+	if !parse(fs, args, stderr) || !required(fs, stderr, map[string]string{"pub": *pubArg}, "pub") {
+		return exitUsage
+	}
+	keys, err := release.ParseTrustedKeys(*pubArg)
+	if err != nil {
+		return report(stderr, "keys", inputErr(err))
+	}
+	if len(keys) == 0 {
+		return report(stderr, "keys", inputErr(errors.New("--pub names no public key")))
+	}
+	for _, k := range keys {
+		fmt.Fprintln(stdout, k.String())
+	}
+	fmt.Fprintf(stderr, "%d release public key(s), all well-formed\n", len(keys))
 	return exitOK
 }
 
