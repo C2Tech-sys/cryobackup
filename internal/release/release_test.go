@@ -288,13 +288,40 @@ func TestTypeErrorsUseTheDocumentedPath(t *testing.T) {
 	_, err := ParseManifest(encode(t, d))
 	wantField(t, err, "min_windows_build")
 
-	for in, want := range map[string]string{
-		"format": "format", "artifacts.0": "artifacts[0]", "artifacts.0.size": "artifacts[0].size",
-		"a.12.b.3.c": "a[12].b[3].c", "a.0.1": "a[0][1]",
+	// The index is the walker's own, not the Go release's: a type error in
+	// the second artifact names artifacts[1], before the one-artifact rule.
+	d = okDoc(t)
+	second := map[string]any{"name": "B.msi", "kind": "msi", "size": "big", "sha256": hexB}
+	d["artifacts"] = append(d["artifacts"].([]any), second)
+	_, err = ParseManifest(encode(t, d))
+	wantField(t, err, "artifacts[1].size")
+
+	// Numbers encoding/json would not put into an int: written as raw text.
+	good := string(okManifestBytes(t))
+	for _, c := range []struct{ from, to, field string }{
+		{`"size": 31457280`, `"size": 3.1e7`, "artifacts[0].size"},
+		{`"size": 31457280`, `"size": 31457280.0`, "artifacts[0].size"},
+		{`"size": 31457280`, `"size": 99999999999999999999`, "artifacts[0].size"},
+		{`"format": 1`, `"format": 1e0`, "format"},
+		{`"format": 1`, `"format": true`, "format"},
+		{`"min_windows_build": 10240`, `"min_windows_build": 1.024e4`, "min_windows_build"},
+		{`"version": "0.5.0"`, `"version": 5`, "version"},
+		{`"product": "cryobackup-agent"`, `"product": false`, "product"},
+		{`"notes": "First release with the updater."`, `"notes": 7`, "notes"},
+		{`"kind": "msi"`, `"kind": 1`, "artifacts[0].kind"},
+		{`"sha256": "` + hexB + `"`, `"sha256": 0`, "artifacts[0].sha256"},
 	} {
-		if got := fieldPath(in); got != want {
-			t.Errorf("fieldPath(%q) = %q, want %q", in, got, want)
+		if !strings.Contains(good, c.from) {
+			t.Fatalf("fixture has no %q", c.from)
 		}
+		_, err := ParseManifest([]byte(strings.Replace(good, c.from, c.to, 1)))
+		wantField(t, err, c.field)
+	}
+	// A negative integer is the right type; its range is Validate's to refuse.
+	_, err = ParseManifest([]byte(strings.Replace(good, `"size": 31457280`, `"size": -1`, 1)))
+	wantField(t, err, "artifacts[0].size")
+	if me := (*ManifestError)(nil); errors.As(err, &me) && me.Problem == "has the wrong JSON type" {
+		t.Errorf("a negative size was reported as a type error")
 	}
 }
 
