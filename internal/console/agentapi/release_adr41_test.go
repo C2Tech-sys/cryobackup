@@ -295,27 +295,19 @@ func TestReleaseArtifactRoute(t *testing.T) {
 	}
 	// Size on disk differs from the manifest: refused, not served.
 	full := filepath.Join(e.svc.ReleasesDir, "CryoBackup-0.5.0.msi")
-	if err := os.WriteFile(full, msi[:len(msi)-1], 0o600); err != nil {
-		t.Fatal(err)
-	}
+	retryFS(t, "truncate the served file", func() error { return os.WriteFile(full, msi[:len(msi)-1], 0o600) })
 	notFound("size mismatch on disk", path)
-	if err := os.WriteFile(full, msi, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	retryFS(t, "restore the served file", func() error { return os.WriteFile(full, msi, 0o600) })
 	if r := e.get(path, e.tok); r.code != http.StatusOK {
 		t.Fatalf("restored: %d", r.code)
 	}
 	// A folder in its place is not a file.
-	os.Remove(full)
-	if err := os.Mkdir(full, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	retryFS(t, "remove the served file", func() error { return removeIfPresent(full) })
+	retryFS(t, "put a folder in the file's place", func() error { return os.Mkdir(full, 0o700) })
 	notFound("a folder in the file's place", path)
-	os.Remove(full)
+	retryFS(t, "remove the folder", func() error { return removeIfPresent(full) })
 	notFound("the file gone", path)
-	if err := os.WriteFile(full, msi, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	retryFS(t, "write the file back", func() error { return os.WriteFile(full, msi, 0o600) })
 	// Withdrawn: no longer served.
 	if _, _, err := e.st.WithdrawRelease(context.Background(), store.ScopeAll(), "0.5.0", store.AuditActor{Username: "test"}); err != nil {
 		t.Fatal(err)
