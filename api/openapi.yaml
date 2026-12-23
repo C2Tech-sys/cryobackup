@@ -49,6 +49,7 @@ tags:
   - name: views
   - name: monitoring
   - name: notifications
+  - name: releases
   - name: agent
 paths:
   /api/v1/agent/enroll:
@@ -1385,6 +1386,259 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/devices/{id}/update:
+    get:
+      operationId: getDeviceUpdate
+      tags: [devices]
+      summary: The device's agent update state
+      description: |
+        ADR 0041 decision 6: the device's running version, ring, pin and target (the pin, else
+        the newest release its ring sees that is neither withdrawn nor rolled back on it), why a
+        pinned device is offered nothing (`held`: pin_unregistered, pin_withdrawn, pin_blocked,
+        with `held_text`), the update state the agent last reported (`not_seen` when it never
+        reported one) with its reason in words, and the releases that rolled back on it and wait
+        for a retry. `updates_enabled` is false while agent updates are off (no `releases_dir`).
+        Read-only role and up, inside the caller's customer scope (404 outside it).
+      x-min-role: RO
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: The device's update picture.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceUpdateResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/devices/{id}/update/pin:
+    put:
+      operationId: pinDeviceVersion
+      tags: [devices]
+      summary: Pin the device to a release, or follow its ring
+      description: |
+        Sets the device's pin (`devices.target_version`) to a registered release that is not
+        withdrawn; an empty `version` clears it and the device follows its ring again. A pin
+        always wins over the ring. 400 for a version that is not a registered, offered release;
+        409 `device_retired` for a retired device; 409 `updates_off` while agent updates are off.
+        One audit row `device.update.pin` (from and to) when it changes. Admin role, inside the
+        caller's scope.
+      x-min-role: AD
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PinRequest'}
+      responses:
+        '200':
+          description: The pin after the request; `changed` false when it already was so.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PinResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/UpdateConflict'}
+  /api/v1/devices/{id}/update/now:
+    post:
+      operationId: updateDeviceNow
+      tags: [devices]
+      summary: Update now
+      description: |
+        Queues an `update_agent` command with the device's target release (ADR 0041 decision 4):
+        the agent asks for its release at once and ignores its update window, and still waits
+        until it is idle. 409 `no_release_target` with a sentence that says why when the device
+        has nothing to update to (no release for its ring, every candidate withdrawn or rolled
+        back on it, or a held pin); 409 `updates_off` while agent updates are off. The key in the
+        Idempotency-Key header (or the body) replays the same command; an equal command in flight
+        is returned with `coalesced`. One audit row `command.queue` for a new command. Operator
+        role, inside the caller's scope.
+      x-min-role: OP
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateNowRequest'}
+      responses:
+        '201':
+          description: A new update_agent command was queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommandResponse'}
+        '200':
+          description: The command of the same key, or an equal one in flight (`coalesced`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommandResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/UpdateConflict'}
+  /api/v1/devices/{id}/update/retry:
+    post:
+      operationId: retryDeviceUpdate
+      tags: [devices]
+      summary: Retry update
+      description: |
+        The operator's retry of a release that rolled back on the device (ADR 0041 decision 5):
+        the block is cleared and an `update_agent` command with the version is queued, in one
+        transaction. `version` may be left out when exactly one release is blocked (400 when more
+        are). 409 `not_blocked` when the version did not roll back on the device (use Update
+        now); 409 `updates_off` while agent updates are off. Audit rows `device.update.retry` and
+        `command.queue`. Operator role, inside the caller's scope.
+      x-min-role: OP
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RetryRequest'}
+      responses:
+        '201':
+          description: The block was cleared and a new update_agent command queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RetryResponse'}
+        '200':
+          description: The block was cleared; the command of the same key, or an equal one in flight.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RetryResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/UpdateConflict'}
+  /api/v1/releases:
+    get:
+      operationId: listReleases
+      tags: [releases]
+      summary: Registered agent releases
+      description: |
+        Every registered release (ADR 0041), newest version first, with its channel, withdrawn
+        state, released and registered times, the devices that run it and its rollout counted by
+        update state (every state, zeros included). With agent updates off `updates_enabled` is
+        false and `enable` names the configuration keys that turn them on; the list is never
+        silently empty. `release_check` is the release-check job's newest run (`stale` past
+        45 minutes, the C16b threshold). Admin role; releases are fleet-wide, so a scoped account
+        gets 403.
+      x-min-role: AD
+      responses:
+        '200':
+          description: The releases.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleasesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/releases/rejected:
+    get:
+      operationId: listRejectedReleaseFiles
+      tags: [releases]
+      summary: Release files the releases directory rejected
+      description: |
+        The newest scan of the releases directory: every manifest file that was not accepted, by
+        file name only (never a path), with a fixed reason code and a sentence a person can act
+        on, and the id release-check's log lines carry for it. `registered_differs` is a file
+        whose version is registered with other bytes. `unreadable` when the directory could not
+        be listed. Admin role, all customers.
+      x-min-role: AD
+      responses:
+        '200':
+          description: The newest scan.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RejectedResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/releases/scan:
+    post:
+      operationId: scanReleases
+      tags: [releases]
+      summary: Scan now
+      description: |
+        Runs release-check at once and answers without waiting: the job registers what it
+        verifies (audited by the system as `release.register`) and the rejected files are read
+        again after its pass. 409 `updates_off` while agent updates are off; 409
+        `scan_unavailable` on a console that runs no release-check. Owner role, all customers.
+      x-min-role: OW
+      parameters:
+        - {$ref: '#/components/parameters/CsrfToken'}
+      responses:
+        '202':
+          description: release-check was asked to run now.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScanResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/UpdateConflict'}
+  /api/v1/releases/{version}:
+    patch:
+      operationId: patchRelease
+      tags: [releases]
+      summary: Promote to stable, or withdraw
+      description: |
+        `{"channel":"stable"}` promotes a pilot release, so stable devices take it at their next
+        hourly release check; `{"withdrawn":true}` stops it being offered to any device (devices
+        that run it keep it: there is no downgrade). One change per request; a release never goes
+        back to pilot or un-withdraws (400). A withdrawn release cannot be promoted (409
+        `withdrawn`). Repeating a change changes nothing (`changed` false, no audit row). One audit
+        row `release.promote` or `release.withdraw`. Owner role, all customers.
+      x-min-role: OW
+      parameters:
+        - {name: version, in: path, required: true, description: The release version X.Y.Z., schema: {type: string}}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReleasePatchRequest'}
+      responses:
+        '200':
+          description: The release after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleasePatchResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/UpdateConflict'}
+  /api/v1/releases/{version}/rollout:
+    get:
+      operationId: getReleaseRollout
+      tags: [releases]
+      summary: A release's rollout
+      description: |
+        Every device the release applies to (its target, a device that reported about it, or one
+        it rolled back on), by hostname, with ring, pin, running version, update state and reason
+        in words, attempt, since and when it last reported; `not_seen` when the device never
+        reported about this release. 404 for a version that is not registered. Admin role, all
+        customers.
+      x-min-role: AD
+      parameters:
+        - {name: version, in: path, required: true, description: The release version X.Y.Z., schema: {type: string}}
+      responses:
+        '200':
+          description: The rollout.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RolloutResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/devices/{id}/restores:
     post:
       operationId: createRestore
@@ -2671,6 +2925,11 @@ components:
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/CommandConflictProblem'}
+    UpdateConflict:
+      description: An agent-update conflict with a machine-readable `reason` and a sentence in `detail`.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/UpdateConflictProblem'}
     PolicyConflict:
       description: A policy conflict. `errors` names the field (`impact_token`, `policy`) and `customers` lists the customers that block a delete.
       content:
@@ -4398,6 +4657,192 @@ components:
         verified_at: {$ref: '#/components/schemas/Timestamp'}
         last_attempt_at: {$ref: '#/components/schemas/Timestamp'}
         proves: {type: string, description: The fixed sentence of what a verdict means.}
+    UpdateConflictProblem:
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          properties:
+            reason:
+              type: string
+              description: updates_off, no_release_target, not_blocked, withdrawn, scan_unavailable, device_retired, conflict.
+            detail: {type: string, description: A fixed sentence that says why and what to do; never a path.}
+    UpdateBlock:
+      type: object
+      required: [version, reason, reason_text, blocked_at]
+      properties:
+        version: {type: string}
+        reason: {type: string, enum: [not_confirmed, install_failed]}
+        reason_text: {type: string}
+        blocked_at: {$ref: '#/components/schemas/Timestamp'}
+    DeviceUpdateResponse:
+      type: object
+      required: [computed_at, updates_enabled, device_id, ring, agent_version, state, state_text, blocked]
+      properties:
+        computed_at: {$ref: '#/components/schemas/Timestamp'}
+        updates_enabled: {type: boolean}
+        device_id: {type: string}
+        ring: {type: string, enum: [stable, pilot]}
+        pin: {type: string, description: The pinned release; absent when the device follows its ring.}
+        agent_version: {type: string}
+        target: {type: string, description: The release the device should run; absent when there is none.}
+        held: {type: string, enum: [pin_unregistered, pin_withdrawn, pin_blocked]}
+        held_text: {type: string}
+        target_version: {type: string, description: The release the reported state is about.}
+        state: {type: string, enum: [not_seen, pending, waiting, downloading, verifying, installing, updated, failed, rolled_back]}
+        state_text: {type: string}
+        reason: {type: string}
+        reason_text: {type: string}
+        attempt: {type: integer}
+        install_exit_code: {type: integer}
+        since: {$ref: '#/components/schemas/Timestamp'}
+        last_reported_at: {$ref: '#/components/schemas/Timestamp'}
+        blocked:
+          type: array
+          items: {$ref: '#/components/schemas/UpdateBlock'}
+    PinRequest:
+      type: object
+      required: [version]
+      properties:
+        version: {type: string, description: A registered release X.Y.Z; empty follows the ring.}
+    PinResponse:
+      type: object
+      required: [computed_at, device_id, changed]
+      properties:
+        computed_at: {$ref: '#/components/schemas/Timestamp'}
+        device_id: {type: string}
+        pin: {type: string}
+        changed: {type: boolean}
+    UpdateNowRequest:
+      type: object
+      properties:
+        idempotency_key: {type: string}
+    RetryRequest:
+      type: object
+      properties:
+        version: {type: string, description: The blocked release; optional when exactly one is blocked.}
+        idempotency_key: {type: string}
+    RetryResponse:
+      allOf:
+        - $ref: '#/components/schemas/CommandResponse'
+        - type: object
+          required: [version, unblocked]
+          properties:
+            version: {type: string}
+            unblocked: {type: boolean}
+    ReleaseCheckRun:
+      type: object
+      required: [never_ran, stale]
+      properties:
+        never_ran: {type: boolean}
+        last_run_at: {$ref: '#/components/schemas/Timestamp'}
+        stale: {type: boolean, description: Never ran, or not for 45 minutes (C16b).}
+        failed_class: {type: string, description: The newest run failed with this class.}
+    Release:
+      type: object
+      required: [version, channel, withdrawn, released_at, registered_at, artifact, sha256, restic_version, min_windows_build, running, states]
+      properties:
+        version: {type: string}
+        channel: {type: string, enum: [pilot, stable]}
+        withdrawn: {type: boolean}
+        withdrawn_at: {$ref: '#/components/schemas/Timestamp'}
+        released_at: {$ref: '#/components/schemas/Timestamp'}
+        registered_at: {$ref: '#/components/schemas/Timestamp'}
+        promoted_at: {$ref: '#/components/schemas/Timestamp'}
+        artifact: {type: string, description: The MSI's file name, never a path.}
+        sha256: {type: string}
+        restic_version: {type: string}
+        min_windows_build: {type: string}
+        notes: {type: string}
+        running: {type: integer}
+        states:
+          type: object
+          description: Devices of the rollout by update state; every state is present.
+          additionalProperties: {type: integer}
+    ReleasesResponse:
+      type: object
+      required: [computed_at, updates_enabled, rejected_files, releases]
+      properties:
+        computed_at: {$ref: '#/components/schemas/Timestamp'}
+        updates_enabled: {type: boolean}
+        enable: {type: string, description: While updates are off, the configuration keys that turn them on.}
+        release_check: {$ref: '#/components/schemas/ReleaseCheckRun'}
+        rejected_files: {type: integer}
+        releases:
+          type: array
+          items: {$ref: '#/components/schemas/Release'}
+    RolloutDevice:
+      type: object
+      required: [device_id, customer_id, hostname, ring, agent_version, target, running, blocked, state, state_text, not_seen]
+      properties:
+        device_id: {type: string}
+        customer_id: {type: string}
+        hostname: {type: string}
+        friendly_name: {type: string}
+        ring: {type: string}
+        pin: {type: string}
+        agent_version: {type: string}
+        target: {type: boolean}
+        running: {type: boolean}
+        blocked: {type: boolean}
+        state: {type: string}
+        state_text: {type: string}
+        reason: {type: string}
+        reason_text: {type: string}
+        attempt: {type: integer}
+        install_exit_code: {type: integer}
+        since: {$ref: '#/components/schemas/Timestamp'}
+        last_reported_at: {$ref: '#/components/schemas/Timestamp'}
+        not_seen: {type: boolean}
+    RolloutResponse:
+      type: object
+      required: [computed_at, updates_enabled, release, devices]
+      properties:
+        computed_at: {$ref: '#/components/schemas/Timestamp'}
+        updates_enabled: {type: boolean}
+        release: {$ref: '#/components/schemas/Release'}
+        devices:
+          type: array
+          items: {$ref: '#/components/schemas/RolloutDevice'}
+    RejectedReleaseFile:
+      type: object
+      required: [file, file_id, reason, detail]
+      properties:
+        file: {type: string, description: The manifest's file name, never a path.}
+        file_id: {type: string, description: The id release-check's log lines carry for this file.}
+        reason: {type: string}
+        detail: {type: string}
+    RejectedResponse:
+      type: object
+      required: [computed_at, updates_enabled, unreadable, files, rejected]
+      properties:
+        computed_at: {$ref: '#/components/schemas/Timestamp'}
+        updates_enabled: {type: boolean}
+        enable: {type: string}
+        scanned_at: {$ref: '#/components/schemas/Timestamp'}
+        unreadable: {type: boolean}
+        files: {type: integer}
+        rejected:
+          type: array
+          items: {$ref: '#/components/schemas/RejectedReleaseFile'}
+    ScanResponse:
+      type: object
+      required: [computed_at, started]
+      properties:
+        computed_at: {$ref: '#/components/schemas/Timestamp'}
+        started: {type: boolean}
+    ReleasePatchRequest:
+      type: object
+      properties:
+        channel: {type: string, enum: [stable]}
+        withdrawn: {type: boolean, enum: [true]}
+    ReleasePatchResponse:
+      allOf:
+        - $ref: '#/components/schemas/Release'
+        - type: object
+          required: [computed_at, changed]
+          properties:
+            computed_at: {$ref: '#/components/schemas/Timestamp'}
+            changed: {type: boolean}
     DeviceRetireResponse:
       type: object
       required: [computed_at, id, customer_id, hostname, retired, changed, tokens_revoked, logins_revoked, commands_cancelled]

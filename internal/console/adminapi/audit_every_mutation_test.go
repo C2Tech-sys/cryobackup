@@ -64,6 +64,9 @@ type mutation struct {
 	// what closes it. The test expects the failure and fails once it is fixed,
 	// so the gap cannot be forgotten and cannot silently stay open.
 	knownGap string
+	// env changes the case's Service before it serves (newEnv's opts): ADR 0041's routes need
+	// agent updates on.
+	env []func(*Service)
 }
 
 const refuseAudits = `CREATE TRIGGER refuse_audits BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'audit refused by the test'); END`
@@ -780,6 +783,65 @@ func auditMutationCases() map[string]mutation {
 				return func() call { return call{method: "POST", path: "/api/v1/devices/" + e.dev.ID + "/escrow/verify"} }
 			},
 		},
+		// ---- ADR 0041: releases and device updates ----
+		PatternReleaseScan: {
+			status:  202,
+			env:     updatesOn,
+			zeroWhy: "Scan now only signals release-check; what the pass registers is audited by the job (release.register, by the system)",
+			build: func(e *env, s *session) func() call {
+				return func() call { return call{method: "POST", path: "/api/v1/releases/scan"} }
+			},
+		},
+		PatternReleasePatch: {
+			env: updatesOn,
+			build: func(e *env, s *session) func() call {
+				return func() call {
+					return call{method: "PATCH", path: "/api/v1/releases/1.5.0", body: map[string]any{"channel": "stable"}}
+				}
+			},
+		},
+		PatternReleasePatch + "#withdraw": {
+			env: updatesOn,
+			build: func(e *env, s *session) func() call {
+				return func() call {
+					return call{method: "PATCH", path: "/api/v1/releases/1.5.0", body: map[string]any{"withdrawn": true}}
+				}
+			},
+		},
+		PatternDeviceUpdatePin: {
+			env: updatesOn,
+			build: func(e *env, s *session) func() call {
+				return func() call {
+					return call{method: "PUT", path: "/api/v1/devices/" + e.dev.ID + "/update/pin", body: PinRequest{Version: "1.5.0"}}
+				}
+			},
+		},
+		PatternDeviceUpdateNow: {
+			status: 201,
+			env:    updatesOn,
+			build: func(e *env, s *session) func() call {
+				e.pin(e.dev.ID, "1.5.0") // the stable ring has no release in LoadFixtures: the pin gives a target
+				n := 0
+				return func() call {
+					n++ // a fresh key per attempt: the refused one queued nothing to replay
+					return call{method: "POST", path: "/api/v1/devices/" + e.dev.ID + "/update/now", hdr: []string{"Idempotency-Key", fmt.Sprintf("audit-now-%d", n)}}
+				}
+			},
+		},
+		PatternDeviceUpdateRetry: {
+			status: 201,
+			audits: 2, // device.update.retry (the block cleared) and command.queue (update_agent)
+			env:    updatesOn,
+			build: func(e *env, s *session) func() call {
+				e.rollBack(e.dev.ID, "1.5.0")
+				n := 0
+				return func() call {
+					n++
+					return call{method: "POST", path: "/api/v1/devices/" + e.dev.ID + "/update/retry", body: RetryRequest{Version: "1.5.0"},
+						hdr: []string{"Idempotency-Key", fmt.Sprintf("audit-retry-%d", n)}}
+				}
+			},
+		},
 		// ---- restores ----
 		PatternRestoreCreate: {
 			status: 202,
@@ -847,7 +909,7 @@ func TestEveryAdminAPIMutationIsAudited(t *testing.T) {
 	for _, pattern := range names {
 		m := cases[pattern]
 		t.Run(pattern, func(t *testing.T) {
-			e := newEnv(t)
+			e := newEnv(t, m.env...)
 			owner := e.login("admin", pw)
 			mk := m.build(e, owner)
 			wantStatus := m.status

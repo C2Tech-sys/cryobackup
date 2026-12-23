@@ -1031,10 +1031,13 @@ func (f healthFacts) releaseAttempts() []attempt {
 	case r == nil:
 		a.Why = "the console does not supply the release check"
 	case r.NotInBuild:
-		a.Outside, a.Why = statusNotInBuild, "this build does not run release-check, so no release manifest is checked"
+		// ADR 0041: agent updates are off (no releases_dir), so release-check is not scheduled.
+		a.Outside, a.Why = statusNotInBuild, "release-check is not in this console's build of jobs: agent updates are off (no releases_dir), so no release manifest is checked"
+	case r.FailedClass != "": // C16b: the directory was not read, so nothing is known about its files
+		a.Why = "the newest release-check failed (" + r.FailedClass + ")"
 	case r.CheckedAt == 0:
 	case r.Rejected:
-		a.Result, a.At, a.Why = failed, millisTime(r.CheckedAt), "a release manifest was rejected"
+		a.Result, a.At, a.Why = failed, millisTime(r.CheckedAt), "a release file in the releases directory was rejected (see Releases)"
 	default:
 		a.Result, a.At = passed, millisTime(r.CheckedAt)
 	}

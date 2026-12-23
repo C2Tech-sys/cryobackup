@@ -72,6 +72,12 @@ var fleetMutationRoutes = map[string]bool{
 	PatternDigestSend:      true,
 	// P22-H: a verification sets the key's verified_at, which the escrow state reads (ADR 0030).
 	PatternDeviceEscrowVerify: true,
+	// ADR 0041: a promotion, a withdrawal, a pin and a retry's cleared block change a device's
+	// release target, which OUTDATED reads; Update now and Retry queue a command.
+	PatternReleasePatch:      true,
+	PatternDeviceUpdatePin:   true,
+	PatternDeviceUpdateNow:   true,
+	PatternDeviceUpdateRetry: true,
 }
 
 func TestEveryFleetMutationAdvancesTheChangeGeneration(t *testing.T) { // r4 MEDIUM-1
@@ -115,7 +121,7 @@ func TestEveryFleetMutationAdvancesTheChangeGeneration(t *testing.T) { // r4 MED
 		m := cases[key]
 		t.Run(key, func(t *testing.T) {
 			t.Parallel() // each case has its own env (store, server, hub): B.e, the run time
-			e := newEnv(t)
+			e := newEnv(t, m.env...)
 			src := &fakeSource{}
 			e.svc.Events, e.svc.sseRefresh, e.svc.sseGap, e.svc.sseShare = src, time.Hour, 10*time.Millisecond, time.Hour
 			if base == PatternStorageTargetProbe {
