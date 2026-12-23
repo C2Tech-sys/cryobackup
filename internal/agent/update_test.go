@@ -191,6 +191,46 @@ func TestBackupDueWithin(t *testing.T) {
 	}
 }
 
+// A start anywhere in the next 30 minutes counts, not only at now and at
+// now + 30 minutes: a backup due in 11 minutes in a window that closes again
+// before the 30 minutes are up, and the edges of an overnight window.
+func TestBackupDueWithinSeesEveryStartInTheNext30Minutes(t *testing.T) {
+	day := func(h, m int) time.Time { return time.Date(2026, 12, 22, h, m, 0, 0, time.Local) }
+	pol := policy.Default(policy.ClassDesktop)
+	pol.Schedule.JitterMinutes = 0
+	pol.Schedule.StartupDelayS = 0
+	pol.Schedule.FixedTimes = nil
+	pol.Schedule.Mode = policy.ModeInterval
+	pol.Schedule.IntervalMinutes = 24 * 60
+	interval := 24 * time.Hour
+	offset := policy.StableOffset(testDeviceID, time.Hour)
+	cases := []struct {
+		name   string
+		now    time.Time
+		window string
+		dueIn  time.Duration // when the interval makes the next backup due, from now
+		want   bool
+	}{
+		{"due in 11 minutes, the window closes at +20", day(12, 0), "*/12-12:20", 11 * time.Minute, true},
+		{"due in 11 minutes, no window", day(12, 0), "", 11 * time.Minute, true},
+		{"due in 31 minutes", day(12, 0), "", 31 * time.Minute, false},
+		{"overdue, the overnight window opens in 10 minutes", day(21, 50), "*/22-6", -2 * time.Hour, true},
+		{"overdue, the overnight window is open", day(5, 45), "*/22-6", -2 * time.Hour, true},
+		{"overdue, the overnight window closed 10 minutes ago", day(6, 10), "*/22-6", -2 * time.Hour, false},
+		{"overdue, the overnight window opens in 40 minutes", day(21, 20), "*/22-6", -2 * time.Hour, false},
+	}
+	for _, c := range cases {
+		p := pol
+		p.Schedule.Window = c.window
+		in := scheduler.Input{Now: c.now, DeviceID: testDeviceID, Policy: p, BootAt: c.now.Add(-48 * time.Hour)}
+		in.LastSuccess = c.now.Add(c.dueIn - interval - offset)
+		in.LastAttemptStart = in.LastSuccess.Add(-time.Minute)
+		if got := backupDueWithin(in, c.now, updater.BeforeBackup); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestUpdateWindowIsDeviceLocal(t *testing.T) {
 	fc := newFakeConsole(t)
 	r := start(t, fakeOptions(t, enroll(t, fc)))
@@ -394,4 +434,58 @@ func TestSelfUpdateThroughTheAgent(t *testing.T) {
 		}
 	}
 	t.Logf("reported states: %v", states)
+}
+
+// A misbuilt build (a malformed release key) says self-update is off as a
+// warning in agent.log and as Event 1037, once, at start.
+func TestMisbuiltSelfUpdateIsWarnedInTheLogAndTheEventLog(t *testing.T) {
+	fc := newFakeConsole(t)
+	fakerestic.Use(t, "backup_ok")
+	dir := enroll(t, fc)
+	o := fakeOptions(t, dir)
+	sink := &plbEventSink{}
+	o.eventHook = sink.hook
+	o.updateDeps = &updateDeps{trust: func() (updater.Trust, updater.Mode) {
+		return updater.Evaluate("0.5.0", "not a key", "Pub")
+	}}
+	a, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	a.Close()
+	got := sink.with(updater.EventOff)
+	if len(got) != 1 || !strings.HasPrefix(got[0], "warning 1037 self-update is off: this build is misbuilt") {
+		t.Fatalf("Event Log 1037 lines %q, want one warning", got)
+	}
+	log := readFile(t, config.Layout{Root: dir}.AgentLog())
+	if !strings.Contains(log, `"level":"WARN","msg":"self-update is off: this build is misbuilt`) || !strings.Contains(log, "self-update is off: this build is misbuilt") {
+		t.Fatalf("agent.log carries no misbuilt warning:\n%s", log)
+	}
+}
+
+// update_agent's version text is the console's: only a release X.Y.Z is
+// logged as it is, anything else as "unknown".
+func TestUpdateAgentLogsOnlyAReleaseVersion(t *testing.T) {
+	fc := newFakeConsole(t)
+	fakerestic.Use(t, "backup_ok")
+	rf := newReleaseFixture(t, fc)
+	dir := enroll(t, fc)
+	o := fakeOptions(t, dir)
+	o.updateDeps = &updateDeps{trust: func() (updater.Trust, updater.Mode) {
+		return updater.Trust{Version: "0.4.2", Keys: []release.PublicKey{rf.key}, Publisher: "Pub"}, updater.Mode{On: true}
+	}}
+	a, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for _, v := range []string{"0.5.0", "C:\\Users\\someone\\forged"} {
+		if ok, why := a.cmdUpdateAgent(context.Background(), v); !ok {
+			t.Fatalf("update_agent %q refused: %s", v, why)
+		}
+	}
+	a.Close()
+	log := readFile(t, config.Layout{Root: dir}.AgentLog())
+	if !strings.Contains(log, `"version":"0.5.0"`) || !strings.Contains(log, `"version":"unknown"`) || strings.Contains(log, "forged") {
+		t.Fatalf("agent.log:\n%s", log)
+	}
 }

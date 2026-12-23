@@ -8,6 +8,7 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/agent/scheduler"
 	"github.com/c2tech-sys/cryobackup/internal/agent/updater"
 	"github.com/c2tech-sys/cryobackup/internal/buildinfo"
+	"github.com/c2tech-sys/cryobackup/internal/release"
 )
 
 // Self-update wiring (ADR 0041, internal/agent/updater). The updater owns its
@@ -83,7 +84,13 @@ func (a *Agent) cmdUpdateAgent(_ context.Context, version string) (bool, string)
 		a.log.Warn("update_agent refused: self-update is off on this agent")
 		return false, commands.ReasonSelfUpdateOff
 	}
-	a.log.Info("update_agent: checking for the release now", "version", version)
+	// The command's text is the console's claim: only a release X.Y.Z is
+	// logged as it is.
+	shown := "unknown"
+	if release.IsRelease(version) {
+		shown = version
+	}
+	a.log.Info("update_agent: checking for the release now", "version", shown)
 	return true, ""
 }
 
@@ -99,10 +106,12 @@ func (h updateHost) Idle() bool {
 	return a.running == nil && a.restoring == nil && !a.stopping
 }
 
-// BackupDueWithin asks the scheduler's own rules: the plan for now, and the
-// plan for now + d with nothing running. A start, or a slot waiting out its
-// jitter, in either is a backup due within d. No policy, or an agent that is
-// refused backups, has none due.
+// BackupDueWithin asks the scheduler's own rules whether a backup starts
+// within d: the plan for now as it stands, then the plan, with nothing
+// running, at every minute up to now + d (and at each NextCheck the planner
+// names in between). A start, or a slot waiting out its jitter, at any of
+// them is a backup due within d. No policy, or an agent that is refused
+// backups, has none due.
 func (h updateHost) BackupDueWithin(now time.Time, d time.Duration) bool {
 	in, ok := h.a.plannerInput(context.Background(), now)
 	if !ok {
@@ -111,17 +120,38 @@ func (h updateHost) BackupDueWithin(now time.Time, d time.Duration) bool {
 	return backupDueWithin(in, now, d)
 }
 
+// dueStep is the widest step backupDueWithin takes between plans: the
+// scheduler's tick, so no start between two plans is missed.
+const dueStep = time.Minute
+
 // backupDueWithin is BackupDueWithin on a planner input (pure).
 func backupDueWithin(in scheduler.Input, now time.Time, d time.Duration) bool {
 	due := func(out scheduler.Output) bool {
 		return out.Action == scheduler.ActionStart || out.Reason == scheduler.ReasonJitter
 	}
-	if out := scheduler.Plan(in); due(out) {
+	if due(scheduler.Plan(in)) {
 		return true
 	}
-	in.Now = now.Add(d).In(time.Local)
 	in.Running, in.ForceNow = false, false
-	return due(scheduler.Plan(in))
+	end := now.Add(d)
+	for t := now; ; {
+		in.Now = t.In(time.Local)
+		out := scheduler.Plan(in)
+		if due(out) {
+			return true
+		}
+		if !t.Before(end) {
+			return false
+		}
+		next := t.Add(dueStep)
+		if nc := out.NextCheck; nc.After(t) && nc.Before(next) {
+			next = nc
+		}
+		if next.After(end) {
+			next = end
+		}
+		t = next
+	}
 }
 
 // InUpdateWindow evaluates the policy's update window on device-local time.
