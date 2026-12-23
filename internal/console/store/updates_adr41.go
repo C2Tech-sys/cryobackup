@@ -58,6 +58,9 @@ type UpdateStatus struct {
 	InstallExitCode *int
 	Since           *time.Time // by the agent's clock
 	ReportedAt      *time.Time // server time of the heartbeat that carried it
+
+	// rollbackEvaluated is device_update_state.rollback_evaluated (AgentRecordUpdateStatus).
+	rollbackEvaluated bool
 }
 
 // UpdateBlock is a release that rolled back on a device and is not offered to it again until
@@ -68,17 +71,17 @@ type UpdateBlock struct {
 	BlockedAt time.Time
 }
 
-const updateStateCols = `target_version, state, reason, attempt, install_exit_code, since, reported_at`
+const updateStateCols = `target_version, state, reason, attempt, install_exit_code, since, reported_at, rollback_evaluated`
 
 func scanUpdateStatus(sc scanner) (UpdateStatus, error) {
 	var u UpdateStatus
 	var reason sql.NullString
 	var code sql.NullInt64
-	var since, reported int64
-	if err := sc.Scan(&u.TargetVersion, &u.State, &reason, &u.Attempt, &code, &since, &reported); err != nil {
+	var since, reported, evaluated int64
+	if err := sc.Scan(&u.TargetVersion, &u.State, &reason, &u.Attempt, &code, &since, &reported, &evaluated); err != nil {
 		return UpdateStatus{}, err
 	}
-	u.Reason = reason.String
+	u.Reason, u.rollbackEvaluated = reason.String, evaluated != 0
 	if code.Valid {
 		c := int(code.Int64)
 		u.InstallExitCode = &c
@@ -120,12 +123,16 @@ type UpdateRecorded struct {
 // AgentRecordUpdateStatus stores the update state the authenticated device reported in a
 // heartbeat, replacing the one before. A report of rolled_back blocks its target version for
 // the device (ADR 0041 decision 5) and writes one "device.update.rolled_back" audit row, once per
-// rollback: the agent repeats the same report in every heartbeat until it starts another
-// attempt, so a report equal to the stored one (same target, state, attempt and since) blocks
-// nothing again. That is also why an operator's retry, which clears the block, is not undone by
-// the next heartbeat. Only a registered release is blocked: a version the console never offered
-// would let a device token write blocks and audit rows without bound, so it is stored as the
-// state and reported back as Unregistered. A heartbeat without an update state does not call this.
+// rollback. Only a registered release is blocked: a version the console never offered would let
+// a device token write blocks and audit rows without bound, so it is stored as the state and
+// reported back as Unregistered.
+//
+// The agent repeats the same report in every heartbeat until it starts another attempt. A repeat
+// (same target, attempt and since as the stored rolled_back report) blocks nothing again once that
+// report was judged against a registered release (rollback_evaluated): that is why an operator's
+// retry, which clears the block and marks the report judged, is not undone by the next heartbeat,
+// while a report first seen when its version was not registered is judged again once it is. A
+// heartbeat without an update state does not call this.
 func (s *Store) AgentRecordUpdateStatus(ctx context.Context, deviceID string, r UpdateReport) (UpdateRecorded, error) {
 	if !release.IsRelease(r.TargetVersion) || r.Attempt < 1 || r.State == "" {
 		return UpdateRecorded{}, invalidf("update status: target version, state and attempt are required")
@@ -142,28 +149,30 @@ func (s *Store) AgentRecordUpdateStatus(ctx context.Context, deviceID string, r 
 		}
 		now := tx.nowMS()
 		since := r.Since.UnixMilli()
-		if _, err := tx.Exec(`INSERT INTO device_update_state (device_id, target_version, state, reason, attempt, install_exit_code, since, reported_at, created_at, updated_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?)
+		repeat := r.State == updateStateRolledBack && prev.State == updateStateRolledBack && prev.TargetVersion == r.TargetVersion &&
+			prev.Attempt == r.Attempt && prev.Since != nil && prev.Since.UnixMilli() == since
+		judged := repeat && prev.rollbackEvaluated
+		if r.State == updateStateRolledBack && !judged {
+			switch _, err := getRelease(tx, r.TargetVersion); {
+			case errors.Is(err, ErrNotFound):
+				out.Unregistered = true
+			case err != nil:
+				return err
+			default:
+				judged = true
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO device_update_state (device_id, target_version, state, reason, attempt, install_exit_code, since, reported_at,
+				rollback_evaluated, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(device_id) DO UPDATE SET target_version = excluded.target_version, state = excluded.state, reason = excluded.reason,
 				attempt = excluded.attempt, install_exit_code = excluded.install_exit_code, since = excluded.since,
-				reported_at = excluded.reported_at, updated_at = excluded.updated_at`,
-			deviceID, r.TargetVersion, r.State, nullStr(r.Reason), r.Attempt, nullInt(r.InstallExitCode), since, now, now, now); err != nil {
+				reported_at = excluded.reported_at, rollback_evaluated = excluded.rollback_evaluated, updated_at = excluded.updated_at`,
+			deviceID, r.TargetVersion, r.State, nullStr(r.Reason), r.Attempt, nullInt(r.InstallExitCode), since, now,
+			boolInt(judged), now, now); err != nil {
 			return err
 		}
-		if r.State != updateStateRolledBack {
+		if r.State != updateStateRolledBack || out.Unregistered || (repeat && prev.rollbackEvaluated) {
 			return nil
-		}
-		repeat := prev.State == updateStateRolledBack && prev.TargetVersion == r.TargetVersion && prev.Attempt == r.Attempt &&
-			prev.Since != nil && prev.Since.UnixMilli() == since
-		if repeat {
-			return nil
-		}
-		switch _, err := getRelease(tx, r.TargetVersion); {
-		case errors.Is(err, ErrNotFound):
-			out.Unregistered = true
-			return nil
-		case err != nil:
-			return err
 		}
 		res, err := tx.Exec(`INSERT INTO device_update_blocks (device_id, version, reason, blocked_at, created_at, updated_at) VALUES (?,?,?,?,?,?)
 			ON CONFLICT(device_id, version) DO NOTHING`, deviceID, r.TargetVersion, r.Reason, now, now, now)
@@ -570,6 +579,13 @@ func (s *Store) RetryDeviceUpdateAudited(ctx context.Context, scope Scope, devic
 		}
 		res, err := tx.Exec(`DELETE FROM device_update_blocks WHERE device_id = ? AND version = ?`, dev.ID, version)
 		if err != nil {
+			return err
+		}
+		// The stored rolled_back report of this version is answered by the retry: a repeat of it in
+		// the next heartbeats must not block the version again (AgentRecordUpdateStatus); only a new
+		// rollback does.
+		if _, err := tx.Exec(`UPDATE device_update_state SET rollback_evaluated = 1, updated_at = ? WHERE device_id = ? AND state = 'rolled_back'
+			AND target_version = ?`, tx.nowMS(), dev.ID, version); err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {

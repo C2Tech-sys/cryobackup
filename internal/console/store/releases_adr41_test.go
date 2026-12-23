@@ -293,6 +293,36 @@ func TestRollbackOfAnUnregisteredVersionBlocksNothing(t *testing.T) {
 	if info.Status.State != "rolled_back" || info.Status.TargetVersion != "9.9.11111" {
 		t.Fatalf("the state was not stored as reported: %+v", info.Status)
 	}
+	// (a) The same report, repeated after its version was registered, is judged again: blocked.
+	last := UpdateReport{TargetVersion: "9.9.11111", State: "rolled_back", Reason: "not_confirmed", Attempt: 1, Since: t0.Add(5 * time.Minute)}
+	registerRelease(t, w, "9.9.11111", ReleaseChannelPilot)
+	if out := recordUpdate(t, w, dev, last); !out.Blocked || out.Unregistered {
+		t.Fatalf("a repeat after registration: %+v, want blocked", out)
+	}
+	if n := countWhere(w, `SELECT count(*) FROM device_update_blocks WHERE device_id = ? AND version = '9.9.11111'`, dev); n != 1 {
+		t.Fatalf("blocks after registration = %d", n)
+	}
+	// (b) After the operator's retry the stale repeat does not block again; (c) a new rollback does.
+	must[RetryResult](t)(w.s.RetryDeviceUpdateAudited(w.ctx, ScopeAll(), dev, "9.9.11111", "", wActor))
+	if out := recordUpdate(t, w, dev, last); out.Blocked {
+		t.Fatalf("a stale repeat after the retry blocked again: %+v", out)
+	}
+	again := last
+	again.Since = last.Since.Add(time.Minute)
+	if out := recordUpdate(t, w, dev, again); !out.Blocked {
+		t.Fatalf("a new rollback after the retry: %+v, want blocked", out)
+	}
+	// Retry of a report first seen unregistered, before any repeat: the repeat stays answered.
+	other := w.devB.ID
+	early := UpdateReport{TargetVersion: "9.8.0", State: "rolled_back", Reason: "install_failed", Attempt: 2, Since: t0}
+	if out := recordUpdate(t, w, other, early); !out.Unregistered {
+		t.Fatalf("unregistered: %+v", out)
+	}
+	registerRelease(t, w, "9.8.0", ReleaseChannelPilot)
+	must[RetryResult](t)(w.s.RetryDeviceUpdateAudited(w.ctx, ScopeAll(), other, "9.8.0", "", wActor))
+	if out := recordUpdate(t, w, other, early); out.Blocked {
+		t.Fatalf("a stale repeat after a retry of an unjudged report blocked: %+v", out)
+	}
 	// A registered release is blocked as before.
 	registerRelease(t, w, "0.5.0", ReleaseChannelStable)
 	if out := recordUpdate(t, w, dev, UpdateReport{TargetVersion: "0.5.0", State: "rolled_back", Reason: "install_failed", Attempt: 1, Since: t0.Add(time.Hour)}); !out.Blocked || out.Unregistered {

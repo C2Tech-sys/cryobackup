@@ -994,6 +994,7 @@ CREATE TABLE device_update_state (
   install_exit_code  INTEGER,                                                                   -- msiexec's exit code, only with reason install_failed
   since              INTEGER NOT NULL,                                                          -- when the agent entered state, by the agent's clock
   reported_at        INTEGER NOT NULL CHECK (reported_at >= 1000000000000),                     -- server time of the heartbeat that carried it
+  rollback_evaluated INTEGER NOT NULL DEFAULT 0 CHECK (rollback_evaluated IN (0,1)),            -- 1: this rolled_back report was judged against a registered release (blocked, or its block retried); a repeat of it blocks nothing
   created_at         INTEGER NOT NULL,
   updated_at         INTEGER NOT NULL,
   CHECK ((state IN ('waiting','failed','rolled_back')) = (reason IS NOT NULL)),                 -- a reason exactly with waiting, failed and rolled_back
