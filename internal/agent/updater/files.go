@@ -92,7 +92,13 @@ type State struct {
 // readJSON reads one record. ok is false when the file does not exist; a
 // file that does not parse is an error.
 func readJSON(path string, v any) (ok bool, err error) {
+	// A read that meets a rename in progress (another process replacing
+	// the file) fails on Windows for a moment: a few short retries first.
 	b, err := readFile(path)
+	for i := 1; err != nil && !errors.Is(err, os.ErrNotExist) && i < 5; i++ {
+		time.Sleep(time.Duration(i) * writeRetryDelay)
+		b, err = readFile(path)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
