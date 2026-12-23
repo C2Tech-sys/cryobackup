@@ -62,6 +62,7 @@ type Handoff struct {
 	To             string    `json:"to"`
 	MSI            string    `json:"msi"`
 	MSISHA256      string    `json:"msi_sha256"`
+	MSISize        int64     `json:"msi_size"` // the manifest's; with MSISHA256 it checks the rollback copy made from MSI
 	RollbackMSI    string    `json:"rollback_msi"`
 	RollbackSHA256 string    `json:"rollback_sha256"`
 	HandoffAt      time.Time `json:"handoff_at"`

@@ -59,6 +59,11 @@ func msgNoRollback(to, running string) string {
 		" in the update\\current folder (run the RMM installer once on this device to provide it)"
 }
 
+func msgRollbackCopyPending(to string) string {
+	return "self-update: updated to " + to + ", but its MSI could not be kept in the update\\current folder as the rollback copy yet; " +
+		"it is tried again at each check-in, and no further update starts until it is in place"
+}
+
 func msgGuardFailed(to, from string, step string, exit int) string {
 	return "self-update guard: putting " + from + " back in place of " + to + " failed at " + step + " (msiexec exit " + strconv.Itoa(exit) +
 		"); the guard tries again at its next run (every 10 minutes and at boot), " + strconv.Itoa(maxGuardAttempts) + " times in all"

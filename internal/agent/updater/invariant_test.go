@@ -33,7 +33,11 @@ import (
 //	I4 afterwards the agent is updatable: no record, the lock free, no hold,
 //	   nothing in flight, a new hand-off starts (except a rolled-back version,
 //	   which is not retried: the no-retry rule);
-//	I5 after a confirmation update\current holds the running version's MSI;
+//	I5 after a confirmation update\current holds the running version's MSI,
+//	   and at every step: update\current is never empty, and a confirmed
+//	   hand-off's record is not cleared before update\current holds the
+//	   target's MSI (the staged MSI may be held open by Windows Installer:
+//	   the msi_locked fault);
 //	I6 an unproven error (the lock busy, a read, parse or write failure)
 //	   deletes nothing.
 
@@ -73,7 +77,7 @@ var invPhases = []startPhase{
 var invRunning = []string{"from", "to", "other"}
 var invActors = []string{"agent", "install", "guard"}
 var invFaults = []string{"none", "lock_busy", "read_error", "parse_error", "write_error", "crash_after_write",
-	"msi_0", "msi_3010", "msi_1641", "msi_1603"}
+	"msi_0", "msi_3010", "msi_1641", "msi_1603", "msi_locked"}
 
 var errCrash = errors.New("injected crash")
 
@@ -152,9 +156,19 @@ func run(fn func()) (crashed bool) {
 	return false
 }
 
-// checkI2 is the guard-armed invariant, after every step.
+// checkI2 is the guard-armed invariant, after every step, with I5's
+// every-step part.
 func (w *world) checkI2(when string) {
 	w.t.Helper()
+	cur := dirNames(w.t, w.f.paths.CurrentDir())
+	if len(cur) == 0 {
+		w.t.Fatalf("I5 %s: update\\current is empty", when)
+	}
+	if st := w.persisted(); st.Handoff == w.id+"/"+string(PhaseConfirmed) && st.Status != nil && st.Status.State == api.UpdateUpdated {
+		if _, ok, err := w.f.paths.readHandoff(); err == nil && !ok && !slices.Equal(cur, []string{testMSIName}) {
+			w.t.Fatalf("I5 %s: the confirmed record is gone with update\\current = %v", when, cur)
+		}
+	}
 	if w.running != "to" {
 		return
 	}
@@ -247,6 +261,17 @@ func invariantCase(t *testing.T, ph startPhase, running, actor, fault string) {
 			}
 			return config.WriteFileAtomic(p, data, perm)
 		}
+	case "msi_locked":
+		// Windows Installer still holds the staged MSI: every copy out of
+		// staging fails for the step.
+		oldOpen := openCopySource
+		openCopySource = func(p string) (*os.File, error) {
+			if filepath.Dir(p) == f.paths.StagingDir() {
+				return nil, errors.New("injected sharing violation")
+			}
+			return oldOpen(p)
+		}
+		t.Cleanup(func() { openCopySource = oldOpen })
 	case "crash_after_write":
 		var done atomic.Bool
 		writeFile = func(p string, data []byte, perm os.FileMode) error {
@@ -269,6 +294,9 @@ func invariantCase(t *testing.T, ph startPhase, running, actor, fault string) {
 	}
 	close(release)
 	readFile, writeFile = os.ReadFile, config.WriteFileAtomic
+	if fault == "msi_locked" {
+		openCopySource = func(p string) (*os.File, error) { return os.Open(p) } //nolint:gosec // test
+	}
 	after := w.snapshot()
 
 	// I1 and I6: an unproven error changes and deletes nothing. (A record
@@ -311,7 +339,8 @@ func invariantCase(t *testing.T, ph startPhase, running, actor, fault string) {
 				f.u.installing != nil, f.u.confirming != nil, f.u.retryStartup)
 		}
 		if h, ok, _ := f.paths.readHandoff(); ok && f.u.rebootPending(h) {
-			f.boot = f.clock.Now() // the restart the rollback asked for
+			f.clock.Add(time.Minute)
+			f.boot = f.clock.Now() // the restart the rollback asked for, after its record
 			if w.running != "other" {
 				w.running = "from"
 			}

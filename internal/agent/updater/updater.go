@@ -147,6 +147,7 @@ type Updater struct {
 	// error); Run looks again.
 	retryStartup bool
 	rebootLogged string // the hand-off whose wait for a restart was logged
+	copyLogged   string // the hand-off whose pending rollback copy was logged
 	badStatus    bool   // a status that does not validate (logged once)
 
 	kick        chan struct{}
@@ -611,9 +612,12 @@ func (u *Updater) unverifiedLocked(raw string, reason api.UpdateReason, forced b
 	}
 	d = min(d, maxBackoff)
 	u.verifyNext = now.Add(d)
-	u.o.Log.Warn("self-update: the release the console offers does not verify; not used", "target", v,
+	// Marked unverified wherever it is shown: the version is the console's
+	// claim, not a signed one.
+	shown := v + " (unverified)"
+	u.o.Log.Warn("self-update: the release the console offers does not verify; not used", "target", shown,
 		"reason", string(reason), "retry_after_s", int(d/time.Second))
-	u.o.Event("warning", EventFailed, msgFailed(v, reason, u.verifyFails, nil))
+	u.o.Event("warning", EventFailed, msgFailed(shown, reason, u.verifyFails, nil))
 	if u.target != nil || v == unverifiedVersion {
 		return
 	}
@@ -1000,7 +1004,7 @@ func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
 	}
 	now := u.now().Truncate(time.Second)
 	h := Handoff{
-		ID: id, Phase: PhaseInstalling, From: running, To: t.m.Version, MSI: staged, MSISHA256: t.art.SHA256,
+		ID: id, Phase: PhaseInstalling, From: running, To: t.m.Version, MSI: staged, MSISHA256: t.art.SHA256, MSISize: t.art.Size,
 		RollbackMSI: rb, RollbackSHA256: rbSum, HandoffAt: now, Deadline: now.Add(ConfirmWindow), Attempt: attempt, UpdatedAt: now,
 	}
 	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
@@ -1059,6 +1063,9 @@ func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
 // errRebootPending: the record waits for the restart its rollback asked for.
 var errRebootPending = errors.New("updater: the rollback waits for a restart")
 
+// errNotTarget: the record's target is not the version that runs.
+var errNotTarget = errors.New("updater: the running version is not the hand-off's target")
+
 // errHandoffLive: a new hand-off found the record of one that has not ended.
 var errHandoffLive = errors.New("updater: another hand-off has not ended")
 
@@ -1069,7 +1076,8 @@ func reportKey(r Handoff) string { return r.ID + "/" + string(r.Phase) }
 
 // rebootPending: the guard's msiexec asked for a restart (3010 or 1641) and
 // the machine has not restarted since, so which version runs is not known
-// yet. Such a record is kept, and acted on after the restart.
+// yet (or the boot time is not known). Such a record is kept, and acted on
+// after the restart.
 func (u *Updater) rebootPending(r Handoff) bool {
 	if r.Phase != PhaseRolledBack {
 		return false
@@ -1078,8 +1086,9 @@ func (u *Updater) rebootPending(r Handoff) bool {
 	if !asks(r.UninstallExitCode) && !asks(r.ReinstallExitCode) {
 		return false
 	}
+	// A boot time that is not known proves no restart: still pending.
 	boot := u.o.BootTime()
-	return !boot.IsZero() && boot.Before(r.UpdatedAt)
+	return boot.IsZero() || !boot.After(r.UpdatedAt)
 }
 
 // waitForReboot keeps a rollback that waits for its restart: the record and
@@ -1469,6 +1478,12 @@ func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 	var prev Phase
 	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	r, ok, err := p.transition(lctx, mine.ID, phasesConfirm, u.now(), func(h *Handoff) error {
+		// Only the target version confirms, and a rollback that waits for
+		// its restart is left to the rollback path (rolled_back is
+		// confirmable only once the machine restarted after it).
+		if h.To != u.o.Trust.Version {
+			return errNotTarget
+		}
 		if u.rebootPending(*h) {
 			return errRebootPending
 		}
@@ -1481,6 +1496,14 @@ func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 	case err == nil:
 	case errors.Is(err, errRebootPending):
 		u.waitForReboot(r)
+		return
+	case errors.Is(err, errNotTarget):
+		u.o.Log.Warn("self-update: this version is not the hand-off's target; not confirming")
+		u.mu.Lock()
+		if u.confirming == mine {
+			u.confirming = nil
+		}
+		u.mu.Unlock()
 		return
 	case errors.Is(err, errNoMatch) && ok && r.ID == mine.ID && r.Phase == PhaseRollingBack:
 		u.o.Log.Warn("self-update: the guard is rolling this version back; not confirming")
@@ -1503,13 +1526,43 @@ func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 	u.finishConfirm(ctx, r, prev)
 }
 
+// errCopyPending: the confirmed version's rollback copy is not in place
+// yet; the record stays confirmed.
+var errCopyPending = errors.New("updater: the rollback copy is not in place yet")
+
+// placeRollbackCopy makes the confirmed hand-off's MSI update\current's
+// rollback copy: copied from staging (copyChecked: a temporary file, flushed,
+// checked against the manifest's size and SHA-256, then renamed over its
+// final name), unless a checked copy is there already (an earlier try got
+// that far). Only then are the other, older copies removed (best effort), so
+// update\current is never without a rollback copy.
+func placeRollbackCopy(p Paths, r Handoff) error {
+	dst := filepath.Join(p.CurrentDir(), filepath.Base(r.MSI))
+	if sum, n, err := fileSHA256(dst); err != nil || sum != r.MSISHA256 || n != r.MSISize {
+		if err := copyChecked(r.MSI, dst, r.MSISHA256, r.MSISize); err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(p.CurrentDir())
+	if err != nil {
+		return nil // the copy is in place; the older ones go next time
+	}
+	for _, e := range entries {
+		if e.Name() != filepath.Base(dst) {
+			_ = os.RemoveAll(filepath.Join(p.CurrentDir(), e.Name()))
+		}
+	}
+	return nil
+}
+
 // finishConfirm completes a confirmed hand-off. Persist first: confirmed is
 // in the record already; updated is written to state.json before the record
 // is cleared, so a crash or a failed write in between finishes at the next
 // start or check-in, and reports nothing twice (state.json names the
-// hand-off). Then both tasks go, the new MSI becomes update\current's
-// rollback copy (the old copy is removed only after the new one is in place),
-// staging and the guard copy are cleared and the record removed. A rollback
+// hand-off). Then both tasks go, a checked copy of the new MSI becomes
+// update\current's rollback copy (placeRollbackCopy; until it is in place
+// the record stays confirmed), staging and the guard copy are cleared and the
+// record removed. A rollback
 // that had failed before (guard_failed) is reported separately in the log and
 // the Event Log.
 func (u *Updater) finishConfirm(ctx context.Context, r Handoff, prev Phase) {
@@ -1550,24 +1603,31 @@ func (u *Updater) finishConfirm(ctx context.Context, r Handoff, prev Phase) {
 			return errNoMatch
 		}
 		u.deleteTasks(ctx)
-		if _, err := os.Stat(r.MSI); err == nil {
-			dst := filepath.Join(p.CurrentDir(), filepath.Base(r.MSI))
-			_ = removeFile(dst)
-			if err := os.Rename(r.MSI, dst); err != nil {
-				u.o.Log.Warn("self-update: the new MSI could not be kept as the rollback copy; the next update needs the RMM installer once", "err", err.Error())
-			} else if entries, err := os.ReadDir(p.CurrentDir()); err == nil {
-				for _, e := range entries {
-					if e.Name() != filepath.Base(dst) {
-						_ = os.RemoveAll(filepath.Join(p.CurrentDir(), e.Name()))
-					}
-				}
+		// Invariant I5: update\current holds the running version's MSI
+		// before the record goes. Windows Installer may still hold the
+		// staged MSI open (the new service starts before msiexec exits), so
+		// it is copied, not moved; a copy that fails keeps the record
+		// confirmed (the guard stays disarmed) and is tried again at the
+		// next check-in or start.
+		if err := placeRollbackCopy(p, r); err != nil {
+			u.mu.Lock()
+			first := u.copyLogged != r.ID
+			u.copyLogged = r.ID
+			u.mu.Unlock()
+			if first {
+				u.o.Log.Warn("self-update: the new MSI could not be kept as the rollback copy yet; trying again at the next check-in", "err", err.Error())
+				u.o.Event("warning", EventNoRollback, msgRollbackCopyPending(r.To))
 			}
+			return errCopyPending
 		}
-		_ = emptyDir(p.StagingDir())
+		_ = emptyDir(p.StagingDir()) // best effort: msiexec may still hold it; the next download empties it
 		_ = emptyDir(p.GuardDir())
 		return removeFile(p.Handoff())
 	})
 	cancel()
+	if errors.Is(err, errCopyPending) {
+		return
+	}
 	if err != nil && !errors.Is(err, errNoMatch) {
 		u.o.Log.Warn("self-update: the confirmed hand-off could not be cleaned up; trying again", "err", err.Error())
 		return

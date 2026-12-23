@@ -395,7 +395,7 @@ func TestUnverifiedVersionTextIsNeverUsed(t *testing.T) {
 			t.Fatalf("unverified text reached a log: %q", l)
 		}
 	}
-	if !strings.Contains(strings.Join(f.ev.lines, "\n"), "release "+unverifiedVersion+" failed: signature_invalid") {
+	if !strings.Contains(strings.Join(f.ev.lines, "\n"), "release "+unverifiedVersion+" (unverified) failed: signature_invalid") {
 		t.Fatalf("events %q", f.ev.lines)
 	}
 	// Inside its own backoff it is not logged again.
@@ -424,6 +424,11 @@ func TestUnverifiedAnswerKeepsAVerifiedTarget(t *testing.T) {
 		c.resp = &api.ReleaseResponse{Version: "0.6.0", Manifest: raw, Signature: "ed25519:0000000000000000:AAAA"}
 	})
 	f.u.Check(ctx, false)
+	// A release-shaped version is shown, marked as the console's claim.
+	if !strings.Contains(strings.Join(f.ev.lines, "\n"), "release 0.6.0 (unverified) failed: ") ||
+		!strings.Contains(f.log.String(), "target=\"0.6.0 (unverified)\"") {
+		t.Fatalf("not marked unverified: events %q\nlog:\n%s", f.ev.lines, f.log)
+	}
 	f.clock.Add(2 * time.Hour)
 	f.u.Check(ctx, false)
 	after := f.wantState(api.UpdateWaiting, api.UpdateReasonBeforeBackup)

@@ -188,47 +188,68 @@ func fileSHA256(path string) (string, int64, error) {
 // copyFile copies src to dst through a temporary file and checks the copy
 // against the source's hash before it is renamed into place.
 func copyFile(src, dst string) (string, error) {
-	want, _, err := fileSHA256(src)
+	want, n, err := fileSHA256(src)
 	if err != nil {
 		return "", err
 	}
-	in, err := os.Open(src) //nolint:gosec // the running agent's own executable
-	if err != nil {
+	if err := copyChecked(src, dst, want, n); err != nil {
 		return "", err
+	}
+	return want, nil
+}
+
+// openCopySource opens a copy's source (a variable so tests can make it fail
+// as a file Windows Installer still holds open would).
+var openCopySource = func(path string) (*os.File, error) { return os.Open(path) } //nolint:gosec // a file under the protected update folder or the agent's own executable
+
+// errCopyMismatch: a copy is not the size or the SHA-256 it must be.
+var errCopyMismatch = errors.New("updater: the copy does not match its expected size and hash")
+
+// copyChecked copies src to dst: into a temporary file next to dst
+// (dst + ".tmp", which no *.msi glob matches), flushed, checked against the
+// size and the SHA-256 the caller expects (a download's: the manifest's),
+// then renamed over dst (MoveFileEx with MOVEFILE_REPLACE_EXISTING on
+// Windows). dst is never removed first: until the rename it is untouched,
+// and after it it is the checked copy.
+func copyChecked(src, dst, wantSHA256 string, wantSize int64) error {
+	in, err := openCopySource(src)
+	if err != nil {
+		return err
 	}
 	defer in.Close()
 	tmp := dst + ".tmp"
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o700) //nolint:gosec // under the protected update folder
 	if err != nil {
-		return "", err
+		return err
+	}
+	fail := func(err error) error {
+		_ = out.Close()
+		_ = os.Remove(tmp)
+		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
-		return "", err
+		return fail(err)
 	}
 	if err := out.Sync(); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
-		return "", err
+		return fail(err)
 	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(tmp)
-		return "", err
+		return err
 	}
-	got, _, err := fileSHA256(tmp)
-	if err != nil || got != want {
+	got, n, err := fileSHA256(tmp)
+	if err == nil && (got != wantSHA256 || n != wantSize) {
+		err = errCopyMismatch
+	}
+	if err != nil {
 		_ = os.Remove(tmp)
-		if err == nil {
-			err = errors.New("updater: the copy does not match its source")
-		}
-		return "", err
+		return err
 	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.Remove(tmp)
-		return "", err
+		return err
 	}
-	return want, nil
+	return nil
 }
 
 // installSucceeded reports whether an msiexec exit code is a success: 0,
