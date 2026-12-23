@@ -140,6 +140,7 @@ const (
 	dirCache   = "cache"
 	dirTmp     = "tmp"
 	dirLogs    = "logs"
+	dirUpdate  = "update"
 )
 
 func (l Layout) ConfigDir() string  { return filepath.Join(l.Root, dirConfig) }
@@ -166,6 +167,23 @@ func (l Layout) RootsFile() string   { return filepath.Join(l.PolicyDir(), "root
 func (l Layout) PolicyFile() string  { return filepath.Join(l.PolicyDir(), "policy.json") }
 func (l Layout) ETagFile() string    { return filepath.Join(l.PolicyDir(), "etag") }
 
+// UpdateDir holds the self-update's files (ADR 0041, internal/agent/updater):
+// the staged MSI, the rollback copy of the running version, the guard copy of
+// the agent executable and the hand-off records. It has the protected DACL
+// of every layout directory: the guard copy in it runs as SYSTEM, so nobody
+// but SYSTEM and Administrators may write there.
+func (l Layout) UpdateDir() string { return filepath.Join(l.Root, dirUpdate) }
+
+// UpdateStagingDir is where a release MSI is downloaded and verified.
+func (l Layout) UpdateStagingDir() string { return filepath.Join(l.Root, dirUpdate, "staging") }
+
+// UpdateCurrentDir holds the MSI of the running version, the rollback copy.
+func (l Layout) UpdateCurrentDir() string { return filepath.Join(l.Root, dirUpdate, "current") }
+
+// UpdateGuardDir holds the copy of the old agent executable that installs
+// the new MSI and guards the update, run by two scheduled tasks.
+func (l Layout) UpdateGuardDir() string { return filepath.Join(l.Root, dirUpdate, "guard") }
+
 // RunLog is the path of the verbatim local log of one run.
 func (l Layout) RunLog(runID string) string {
 	return filepath.Join(l.RunLogsDir(), runID+".jsonl")
@@ -178,6 +196,7 @@ func (l Layout) Children() []string {
 	return []string{
 		l.ConfigDir(), l.SecretsDir(), l.PolicyDir(), l.JournalDir(),
 		filepath.Join(l.Root, dirCache), l.CacheDir(), l.TempDir(), l.LogsDir(), l.RunLogsDir(),
+		l.UpdateDir(), l.UpdateStagingDir(), l.UpdateCurrentDir(), l.UpdateGuardDir(),
 	}
 }
 

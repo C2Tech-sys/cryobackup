@@ -79,8 +79,8 @@ func TestDecideState(t *testing.T) {
 func TestVerifyLayoutChecksEveryDirectory(t *testing.T) {
 	l := config.Layout{Root: filepath.Join(t.TempDir(), "CryoBackup")}
 	all := l.All()
-	if len(all) != 10 {
-		t.Fatalf("%d layout directories, want the root and nine children", len(all))
+	if len(all) != 14 {
+		t.Fatalf("%d layout directories, want the root and thirteen children (update, update\\staging, update\\current and update\\guard included)", len(all))
 	}
 	for i, bad := range all {
 		verify := func(p string) error {
