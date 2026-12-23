@@ -7,7 +7,10 @@
 # http only with InsecureLab, no credentials or query), the .sha256 sidecar (missing,
 # malformed, mismatching), an explicit MsiSha256, the Authenticode signature rule
 # (unsigned refused unless InsecureLab), the MsiPublisher rule, the restricted
-# download directory, and the cleanup on exit. Downloads come from an HttpListener on
+# download directory, the cleanup on exit, and the self-update's rollback copy in
+# update\current (placed, kept, replaced, skipped while a self-update is in flight,
+# refused in an untrusted directory: all in temp directories, never the real
+# ProgramData). Downloads come from an HttpListener on
 # 127.0.0.1 only, serving files generated here: nothing leaves this machine, nothing
 # is installed, and no elevation is needed. The one thing it cannot cover without a
 # certificate bound to a local port is a real TLS handshake; the https gate itself is
@@ -34,7 +37,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -
 if ($errors.Count -gt 0) { Say "$Wrapper does not parse: $($errors[0].Message)"; exit 2 }
 $want = 'Remove-CryoDownloadDir', 'Get-CryoSourceKind', 'Test-CryoUrl', 'Get-CryoSha256FromText', 'Get-CryoSubjectValues',
         'Test-CryoSignature', 'Set-CryoTls', 'Test-CryoRedirectTarget', 'Save-CryoUrl', 'New-CryoRestrictedDir', 'Test-CryoDirTrust', 'New-CryoDownloadDir',
-        'Resolve-CryoMsi', 'Invoke-Com', 'Get-CryoMsiVersion', 'Get-CryoMsiAction', 'Done', 'Say'
+        'Resolve-CryoMsi', 'Invoke-Com', 'Get-CryoMsiVersion', 'Get-CryoMsiAction', 'Set-CryoRollbackCopy', 'Assert-CryoDirTrusted', 'Done', 'Say'
 $funcs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
 foreach ($name in $want) {
     if (-not ($funcs | Where-Object { $_.Name -eq $name })) { Say "$name is not defined in $Wrapper"; exit 2 }
@@ -567,6 +570,102 @@ try {
     Check ($ids.Count -eq 2 -and $ids -contains 'S-1-5-18' -and $ids -contains 'S-1-5-32-544') "restricted dir: only SYSTEM and Administrators ($($ids -join ','))"
     Check (-not ($a.Access | Where-Object { $_.FileSystemRights -ne 'FullControl' })) 'restricted dir: both are FullControl'
     & icacls.exe $acl /grant "*${me}:(OI)(CI)F" | Out-Null      # test cleanup only: the owner takes its own directory back
+
+    # ---- the self-update's rollback copy in update\current (ADR 0041) -------------
+    function Files($d) { @(Get-ChildItem -LiteralPath $d -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object) }
+    $rbMsi = Join-Path $root 'rb-new.msi'
+    New-TestMsi $rbMsi '1.2.4'
+    $rbSha = Sha ([IO.File]::ReadAllBytes($rbMsi))
+    $sr = Join-Path $root 'rbstate'
+    New-CryoRestrictedDir $sr $me                                   # an installed agent's state directory
+    $cur = Join-Path $sr 'update\current'
+
+    # in flight: handoff.json present -> nothing touched, not an error
+    New-CryoRestrictedDir (Join-Path $sr 'update') $me
+    Set-Content -LiteralPath (Join-Path $sr 'update\handoff.json') -Value '{}'
+    $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr $me
+    Check ($c.Skipped -and -not $c.Error -and ($c.Notes -join ' ') -match 'in flight' -and -not (Test-Path -LiteralPath $cur)) 'rollback copy: update\handoff.json present -> update\ left alone, said so, no error'
+    Remove-Item -LiteralPath (Join-Path $sr 'update\handoff.json')
+    Remove-Item -LiteralPath (Join-Path $sr 'update') -Recurse -Force
+
+    # first placement: update and current are missing and created restricted
+    $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr $me
+    Check (-not $c.Error -and -not $c.Skipped) "rollback copy: placed without an error ($($c.Error))"
+    Check ((Files $cur) -join '|' -eq 'cryobackup-agent-1.2.4.msi') "rollback copy: update\current holds exactly cryobackup-agent-1.2.4.msi ($((Files $cur) -join '|'))"
+    Check ((Sha ([IO.File]::ReadAllBytes((Join-Path $cur 'cryobackup-agent-1.2.4.msi')))) -eq $rbSha) 'rollback copy: the placed file is the verified MSI, byte for byte'
+    Check ((Get-CryoMsiVersion (Join-Path $cur 'cryobackup-agent-1.2.4.msi')) -eq [version]'1.2.4') 'rollback copy: the placed file reads as ProductVersion 1.2.4 (what the agent matches)'
+    Check ($null -eq (Test-CryoDirTrust (Join-Path $sr 'update') $me) -and $null -eq (Test-CryoDirTrust $cur $me)) 'rollback copy: the created update and current directories pass the state-directory rule'
+    $a = Get-Acl -LiteralPath $cur
+    Check ($a.AreAccessRulesProtected) 'rollback copy: update\current has a protected DACL'
+    Check (($c.Notes -join ' ') -match 'placed the rollback copy' -and ($c.Notes -join ' ') -match 'created') 'rollback copy: says what it did (created, placed)'
+
+    # idempotent: the same MSI again -> kept, nothing copied
+    $before = (Get-Item -LiteralPath (Join-Path $cur 'cryobackup-agent-1.2.4.msi')).LastWriteTimeUtc
+    $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr $me
+    Check (-not $c.Error -and ($c.Notes -join ' ') -match 'already this MSI' -and (Files $cur).Count -eq 1 -and (Get-Item -LiteralPath (Join-Path $cur 'cryobackup-agent-1.2.4.msi')).LastWriteTimeUtc -eq $before) 'rollback copy: a second run keeps the copy as it is'
+
+    # an agent-kept copy under another name with these bytes is kept, older ones removed
+    Rename-Item -LiteralPath (Join-Path $cur 'cryobackup-agent-1.2.4.msi') -NewName 'agent-kept.msi'
+    [IO.File]::WriteAllBytes((Join-Path $cur 'cryobackup-agent-1.2.3.msi'), $unsigned)
+    Set-Content -LiteralPath (Join-Path $cur 'notes.txt') -Value 'not an msi'
+    $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr $me
+    Check (-not $c.Error -and (Files $cur) -join '|' -eq 'agent-kept.msi|notes.txt') "rollback copy: an MSI with the same bytes is kept under its name; the older MSI is removed, other files stay ($((Files $cur) -join '|'))"
+    Check (($c.Notes -join ' ') -match 'removed 1 older') 'rollback copy: says how many older MSIs it removed'
+
+    # an upgrade: the new MSI is placed first, then the older one (and a stale partial) removed
+    $rbMsi2 = Join-Path $root 'rb-newer.msi'
+    New-TestMsi $rbMsi2 '1.2.5'
+    $rbSha2 = Sha ([IO.File]::ReadAllBytes($rbMsi2))
+    Set-Content -LiteralPath (Join-Path $cur 'cryobackup-agent-0123.partial') -Value 'left by a crashed run'
+    $c = Set-CryoRollbackCopy $rbMsi2 $rbSha2 '1.2.5' $sr $me
+    Check (-not $c.Error -and (Files $cur) -join '|' -eq 'cryobackup-agent-1.2.5.msi|notes.txt') "rollback copy: after an upgrade only the new version's MSI remains ($((Files $cur) -join '|'))"
+
+    # the name is taken by other bytes (a rebuilt package of the same version): a new name, then the old goes
+    [IO.File]::WriteAllBytes((Join-Path $cur 'cryobackup-agent-1.2.4.msi'), $unsigned)
+    Remove-Item -LiteralPath (Join-Path $cur 'cryobackup-agent-1.2.5.msi')
+    $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr $me
+    $names = @(Files $cur | Where-Object { $_ -like '*.msi' })
+    Check (-not $c.Error -and $names.Count -eq 1 -and $names[0] -match '^cryobackup-agent-1\.2\.4-[0-9a-f]{8}\.msi$' -and (Sha ([IO.File]::ReadAllBytes((Join-Path $cur $names[0])))) -eq $rbSha) "rollback copy: a taken name with other bytes gets a new name; the old file goes only after ($($names -join '|'))"
+
+    # a copy that does not match the verified hash (the source changed): warning, the temp file goes, the old copy stays
+    $keepName = $names[0]
+    $c = Set-CryoRollbackCopy $rbMsi2 ('0' * 64) '1.2.5' $sr $me
+    Check ($c.Error -match 'not placed' -and $c.Error -match '1038' -and (Files $cur) -join '|' -eq "$keepName|notes.txt") "rollback copy: a copy that fails its check is an error text, leaves no partial file and keeps the existing copy ($((Files $cur) -join '|'))"
+    # a missing source: warning, nothing removed
+    $c = Set-CryoRollbackCopy (Join-Path $root 'gone.msi') $rbSha '1.2.4' $sr $me
+    Check ($c.Error -match 'not placed' -and (Files $cur) -join '|' -eq "$keepName|notes.txt") 'rollback copy: a missing source is an error text and removes nothing'
+
+    # untrusted update\current (Users may write): refused, unchanged
+    $sr2 = Join-Path $root 'rbstate2'
+    New-CryoRestrictedDir $sr2 $me
+    New-CryoRestrictedDir (Join-Path $sr2 'update') $me
+    New-CryoRestrictedDir (Join-Path $sr2 'update\current') $me
+    & icacls.exe (Join-Path $sr2 'update\current') /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+    $sd = (Get-Acl -LiteralPath (Join-Path $sr2 'update\current')).Sddl
+    $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr2 $me
+    Check ($c.Error -match 'not trusted' -and $c.Error -match 'S-1-5-32-545' -and (Files (Join-Path $sr2 'update\current')).Count -eq 0 -and (Get-Acl -LiteralPath (Join-Path $sr2 'update\current')).Sddl -eq $sd) 'rollback copy: an untrusted update\current is refused, not re-ACLed, nothing copied'
+    # update\ is a junction: refused
+    $sr3 = Join-Path $root 'rbstate3'
+    New-CryoRestrictedDir $sr3 $me
+    & cmd.exe /c mklink /J "$(Join-Path $sr3 'update')" "$(Join-Path $sr 'update')" | Out-Null
+    $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr3 $me
+    Check ($c.Error -match 'reparse point') 'rollback copy: update\ as a junction is refused'
+    # an untrusted state root is refused before anything is created in it
+    $sr4 = Join-Path $root 'rbstate4'
+    New-Item -ItemType Directory -Path $sr4 | Out-Null
+    $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr4 $null
+    Check ($c.Error -match 'not trusted' -and -not (Test-Path -LiteralPath (Join-Path $sr4 'update'))) 'rollback copy: an untrusted state directory is refused and nothing is created in it'
+
+    # Resolve-CryoMsi hands over the hash and whether the signature is Valid
+    $r = Resolve $local $unsignedSha '' '1'
+    Check (-not $r.Error -and $r.Sha256 -eq $unsignedSha -and $r.Signed -eq $false) 'Resolve-CryoMsi: an unsigned lab MSI reports its SHA-256 and Signed = false (no rollback copy is placed for it)'
+    if ($haveSigned) {
+        $r = Resolve $signedSrc '' '' ''
+        Check (-not $r.Error -and $r.Signed -eq $true -and $r.Sha256 -eq (Sha ([IO.File]::ReadAllBytes($signedSrc)))) 'Resolve-CryoMsi: a Valid-signed file reports Signed = true and its SHA-256'
+    }
+    # the main flow places the copy only from the verified, signed MSI and never fails the run for it
+    Check ($wtext.Contains('$copy = Set-CryoRollbackCopy $MsiPath $MsiSha $pkgVersion $StateRoot $null') -and $wtext.Contains('elseif (-not $MsiSigned)')) 'wrapper: the main flow calls Set-CryoRollbackCopy with the verified MSI and skips an unsigned one'
+    Check (-not $wtext.Contains('does not update itself: run this script')) 'wrapper header: no longer says the agent does not update itself'
 
     # ---- Done: cleanup on the exit path, in a child process ------------------------
     $dd = Join-Path $base 'donecheck'
