@@ -358,6 +358,8 @@ func TestADR19CompletePurgeDeletesTheDeviceAndEverythingItOwnsAndNothingElse(t *
 			fmt.Sprintf("01J9Y4K3A0B1C2D3E4F5G6HE%02d", n), d)
 		adr19Exec(w, `INSERT INTO offline_periods (id, device_id, started_at, ended_at, created_at) VALUES (?, ?, 1700000000000, 1700000600000, 1)`,
 			fmt.Sprintf("01J9Y4K3A0B1C2D3E4F5G6HF%02d", n), d)
+		adr19Exec(w, `INSERT INTO device_update_state (device_id, target_version, state, attempt, since, reported_at, created_at, updated_at) VALUES (?, '0.5.0', 'pending', 1, 1700000000000, 1700000000000, 1, 1)`, d)
+		adr19Exec(w, `INSERT INTO device_update_blocks (device_id, version, reason, blocked_at, created_at, updated_at) VALUES (?, '0.4.9', 'not_confirmed', 1700000000000, 1, 1)`, d)
 		adr19Exec(w, `INSERT INTO notification_rules (id, scope, device_id, name, channel, destination, created_at, updated_at) VALUES (?, 'device', ?, 'r', 'email', 'ops@example.invalid', 1, 1)`,
 			fmt.Sprintf("01J9Y4K3A0B1C2D3E4F5G6HN%02d", n), d)
 		adr19Exec(w, `INSERT INTO device_policy_overrides (id, device_id, patch, reason, created_at, updated_at) VALUES (?, ?, '{}', 'big first backup', 1, 1)`,
@@ -382,7 +384,8 @@ func TestADR19CompletePurgeDeletesTheDeviceAndEverythingItOwnsAndNothingElse(t *
 		"repo_key_escrow.device_id": true, "device_policy_overrides.device_id": true, "runs.device_id": true, "snapshots.device_id": true,
 		"usage_samples.device_id": true, "maintenance_schedule.device_id": true, "commands.device_id": true, "restore_requests.device_id": true,
 		"restore_requests.target_device_id": true, "alarm_acks.device_id": true, "notification_rules.device_id": true, "start_leases.device_id": true,
-		"alarm_episodes.device_id": true, "offline_periods.device_id": true}
+		"alarm_episodes.device_id": true, "offline_periods.device_id": true,
+		"device_update_state.device_id": true, "device_update_blocks.device_id": true}
 	for _, r := range adr19Refs(w, "devices") {
 		tc, rule, _ := strings.Cut(r, " ")
 		if !seeded[tc] {
