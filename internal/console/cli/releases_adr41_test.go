@@ -16,7 +16,8 @@ import (
 
 // ADR 0041 wiring: releases_dir and release_public_keys reach the agent API and the
 // release-check job; a configured directory that does not exist stops the start; updates off
-// leaves both empty and the job scheduled with nothing to do; a drill copy reads no directory.
+// leaves the directory empty and schedules no release-check; a drill copy reads no directory
+// and schedules no release-check either.
 func TestBuildWiresTheReleaseConfig(t *testing.T) {
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -26,7 +27,7 @@ func TestBuildWiresTheReleaseConfig(t *testing.T) {
 
 	off, _ := drillConfig(t, false)
 	app, _ := buildDrill(t, off)
-	if app.Agent.ReleasesDir != "" || app.ReleaseCheck == nil || app.ReleaseCheck.Dir != "" || !hasJob(app, jobs.NameReleaseCheck) {
+	if app.Agent.ReleasesDir != "" || app.ReleaseCheck != nil || hasJob(app, jobs.NameReleaseCheck) {
 		t.Fatalf("updates off: agent dir %q, job %+v", app.Agent.ReleasesDir, app.ReleaseCheck)
 	}
 
@@ -36,7 +37,8 @@ func TestBuildWiresTheReleaseConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	app, _ = buildDrill(t, on)
-	if app.Agent.ReleasesDir != on.ReleasesDir || app.ReleaseCheck.Dir != on.ReleasesDir || len(app.ReleaseCheck.Keys) != 1 || app.ReleaseCheck.Sig == nil {
+	if app.Agent.ReleasesDir != on.ReleasesDir || app.ReleaseCheck == nil || app.ReleaseCheck.Dir != on.ReleasesDir || len(app.ReleaseCheck.Keys) != 1 ||
+		app.ReleaseCheck.Sig == nil || !hasJob(app, jobs.NameReleaseCheck) {
 		t.Fatalf("updates on: agent dir %q, job %+v", app.Agent.ReleasesDir, app.ReleaseCheck)
 	}
 
@@ -52,7 +54,7 @@ func TestBuildWiresTheReleaseConfig(t *testing.T) {
 	drill, _ := drillConfig(t, true)
 	drill.ReleasesDir, drill.ReleasePublicKeys = filepath.Join(t.TempDir(), "nope"), k.String()
 	app, _ = buildDrill(t, drill)
-	if app.Agent.ReleasesDir != "" || hasJob(app, jobs.NameReleaseCheck) {
+	if app.Agent.ReleasesDir != "" || app.ReleaseCheck != nil || hasJob(app, jobs.NameReleaseCheck) {
 		t.Fatalf("drill: agent dir %q, release-check scheduled %v", app.Agent.ReleasesDir, hasJob(app, jobs.NameReleaseCheck))
 	}
 }

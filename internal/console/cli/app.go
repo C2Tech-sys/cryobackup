@@ -76,7 +76,10 @@ type App struct {
 	// mode too: it only reads the clocks.
 	HostWatch *health.HostWatch
 	Htpasswd  *jobs.HtpasswdSync
-	// ReleaseCheck is the release-check job (ADR 0041; nil in fixtures mode). Its Sig runs it at once.
+	// ReleaseCheck is the release-check job (ADR 0041). Its Sig runs it at once. Nil while updates
+	// are off (no releases_dir), in fixtures mode and in a drill copy: then the job is not
+	// scheduled and the System page's release check keeps its "not in build" marker
+	// (health.NotInBuild), which is true of such a console.
 	ReleaseCheck *jobs.ReleaseCheck
 	// Display is the live display zone and refresh interval (M2-W3A) shared by the UI and the API.
 	Display *store.DisplayPrefs
@@ -356,7 +359,6 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 		a.Admin.Prober = a.Prober
 	}
 	if !fix {
-		a.ReleaseCheck = &jobs.ReleaseCheck{Store: a.Store, Dir: releasesDir, Keys: releaseKeys, Log: a.log, Sig: &jobs.Signal{}}
 		for _, j := range []jobs.Job{
 			a.Htpasswd.Job(),
 			(&jobs.HeartbeatRingTrim{Store: a.Store}).Job(),
@@ -364,12 +366,15 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 			(&jobs.SessionExpire{Store: a.Store}).Job(),
 			(&jobs.CommandExpiry{Store: a.Store}).Job(),
 			(&jobs.DevicePurge{Store: a.Store, Purger: a.Backend, ArtifactsDir: artifacts, Log: a.log}).Job(), // ADR 0019
-			a.ReleaseCheck.Job(), // ADR 0041: scheduled with updates off too, when it has nothing to do
 		} {
 			if drill && !DrillRunsJob(j.Name) {
 				continue
 			}
 			a.Runner.Add(j)
+		}
+		if releasesDir != "" { // ADR 0041; releaseConfig leaves it empty in a drill copy
+			a.ReleaseCheck = &jobs.ReleaseCheck{Store: a.Store, Dir: releasesDir, Keys: releaseKeys, Log: a.log, Sig: &jobs.Signal{}}
+			a.Runner.Add(a.ReleaseCheck.Job())
 		}
 		if !drill {
 			a.addMonitorJobs(cfg, fleet) // every one of them is off in a drill copy (drillJobs)
@@ -428,7 +433,6 @@ var drillJobs = []DrillJob{
 	{jobs.NameNotificationRetry, false, "sends failed mail again"},
 	{jobs.NameAbandonedRunSweeper, false, "no agent can report to a drill copy, so it would mark open runs abandoned because of the drill itself"},
 	{jobs.NameHealthcheckPing, false, "pings the external heartbeat monitor"},
-	{jobs.NameReleaseCheck, false, "registers agent releases for the agent listener, which a drill copy does not open"},
 }
 
 // DrillJobs returns the drill job table (a copy), for the tests and the record.
