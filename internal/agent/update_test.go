@@ -88,9 +88,9 @@ func TestCheckInReportsTheStatusAndTouchesNothing(t *testing.T) {
 	st := updater.State{Status: &api.UpdateStatus{TargetVersion: "0.5.0", State: api.UpdateInstalling, Since: time.Now().UTC(), Attempt: 1}}
 	b, _ := json.Marshal(st)
 	_ = os.WriteFile(filepath.Join(l.UpdateDir(), "state.json"), b, 0o600)
-	pend := updater.Pending{From: "0.4.2", To: "dev", Attempt: 1}
-	pb, _ := json.Marshal(pend)
-	_ = os.WriteFile(filepath.Join(l.UpdateDir(), "pending.json"), pb, 0o600)
+	rec := updater.Handoff{ID: "00000000000000aa", Phase: updater.PhaseInstalled, From: "0.4.2", To: "dev", Attempt: 1}
+	pb, _ := json.Marshal(rec)
+	_ = os.WriteFile(filepath.Join(l.UpdateDir(), "handoff.json"), pb, 0o600)
 	o := fakeOptions(t, dir)
 	if err := CheckIn(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -103,8 +103,8 @@ func TestCheckInReportsTheStatusAndTouchesNothing(t *testing.T) {
 	if string(after) != string(b) {
 		t.Fatal("check-in changed state.json")
 	}
-	if _, err := os.Stat(filepath.Join(l.UpdateDir(), "confirmed.json")); err == nil {
-		t.Fatal("check-in confirmed a hand-off")
+	if after, _ := os.ReadFile(filepath.Join(l.UpdateDir(), "handoff.json")); string(after) != string(pb) {
+		t.Fatal("check-in changed the hand-off record")
 	}
 }
 
@@ -353,8 +353,16 @@ func TestSelfUpdateThroughTheAgent(t *testing.T) {
 		t.Fatalf("guard copy: %v", err)
 	}
 	// msiexec fails; Windows Installer's rollback left this service running.
-	res, _ := json.Marshal(updater.InstallResult{Version: "0.5.0", ExitCode: 1603, FinishedAt: time.Now().UTC()})
-	if err := os.WriteFile(filepath.Join(l.UpdateDir(), "install_result.json"), res, 0o600); err != nil {
+	// (The install task's own transition, done here by hand.)
+	var rec updater.Handoff
+	b, _ := os.ReadFile(filepath.Join(l.UpdateDir(), "handoff.json"))
+	if err := json.Unmarshal(b, &rec); err != nil || rec.Phase != updater.PhaseInstalling {
+		t.Fatalf("handoff.json %s: %v", b, err)
+	}
+	code := 1603
+	rec.Phase, rec.Reason, rec.InstallExitCode = updater.PhaseInstallFailed, api.UpdateReasonInstallFailed, &code
+	b, _ = json.Marshal(rec)
+	if err := os.WriteFile(filepath.Join(l.UpdateDir(), "handoff.json"), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "a heartbeat saying install_failed", 20*time.Second, func() bool {

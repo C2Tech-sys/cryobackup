@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -127,8 +128,8 @@ type Updater struct {
 	mu         sync.Mutex
 	st         State
 	target     *target
-	installing *Pending // the old agent's hand-off in progress
-	confirming *Pending // the new agent, waiting for its first accepted check-in
+	installing *Handoff // the old agent's hand-off in progress (its id)
+	confirming *Handoff // the new agent's hand-off, waiting for its first accepted check-in
 	lastWait   api.UpdateReason
 	routeGone  bool // the console has no release route (logged once)
 	// A response that failed release.Verify has its own backoff: what the
@@ -377,13 +378,14 @@ func (u *Updater) CheckedIn(sent *api.UpdateStatus) {
 		return
 	}
 	u.mu.Lock()
-	defer u.mu.Unlock()
 	if sent != nil && u.st.Status != nil && !u.st.Reported && sameStatus(*sent, *u.st.Status) {
 		u.st.Reported = true
 		u.saveLocked()
 	}
-	if u.confirming != nil {
-		u.confirmLocked(context.Background())
+	mine := u.confirming
+	u.mu.Unlock()
+	if mine != nil {
+		u.confirm(context.Background(), mine)
 	}
 }
 
@@ -923,7 +925,7 @@ func versionCore(pv string) (release.Version, bool) {
 
 // handoff runs ADR 0041 decision 5's preparation and hands the MSI to the
 // install task: the verified rollback copy, the guard copy of this
-// executable, pending.json, then the guard task and the install task. It
+// executable, handoff.json, then the guard task and the install task. It
 // reports whether the hand-off happened (the caller releases the hold when
 // not).
 func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
@@ -957,60 +959,75 @@ func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
 		u.fail(t, failReason(err), attempt, nil)
 		return false
 	}
-	for _, f := range []string{p.Confirmed(), p.InstallResult(), p.RolledBack(), p.RollbackLock()} {
-		_ = removeFile(f)
+	// One record for the whole hand-off, with a fresh id the tasks carry. It
+	// replaces whatever record is left (no hand-off runs in this process, so
+	// any other record is stale). Whole seconds: the guard task's
+	// StartBoundary has no fraction, so the trigger and the deadline are the
+	// same instant.
+	id, err := newHandoffID()
+	if err != nil {
+		u.fail(t, api.UpdateReasonInternal, attempt, nil)
+		return false
 	}
-	// Whole seconds: the guard task's StartBoundary has no fraction, so the
-	// trigger and pending.json's deadline are exactly the same instant.
 	now := u.now().Truncate(time.Second)
-	pend := Pending{
-		From: running, To: t.m.Version, MSI: staged, MSISHA256: t.art.SHA256,
-		RollbackMSI: rb, RollbackSHA256: rbSum, HandoffAt: now, Deadline: now.Add(ConfirmWindow), Attempt: attempt,
+	h := Handoff{
+		ID: id, Phase: PhaseInstalling, From: running, To: t.m.Version, MSI: staged, MSISHA256: t.art.SHA256,
+		RollbackMSI: rb, RollbackSHA256: rbSum, HandoffAt: now, Deadline: now.Add(ConfirmWindow), Attempt: attempt, UpdatedAt: now,
 	}
-	if err := writeJSON(p.Pending(), pend); err != nil {
-		u.o.Log.Error("self-update: pending.json could not be written", "err", err.Error())
-		u.abortHandoff(ctx, t, attempt, failReason(err))
+	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	err = p.withLock(lctx, func() error { return writeJSON(p.Handoff(), h) })
+	cancel()
+	if err != nil {
+		u.o.Log.Error("self-update: handoff.json could not be written", "err", err.Error())
+		_ = emptyDir(p.GuardDir())
+		u.fail(t, failReason(err), attempt, nil)
 		return false
 	}
 	// installing is persisted before the install task exists: the task
 	// stops this service within moments of its registration.
 	u.mu.Lock()
-	u.installing = &pend
+	u.installing = &h
 	u.successLog = false
 	u.setLocked(t.m.Version, api.UpdateInstalling, "", attempt, nil)
 	u.mu.Unlock()
-	args := func(cmd string) []string { return []string{cmd, "--state-dir", u.o.StateDir} }
+	args := func(cmd string) []string { return []string{cmd, "--state-dir", u.o.StateDir, "--handoff", id} }
 	if err := u.o.Tasks.Create(ctx, TaskGuard, TaskDef{
-		Exe: p.GuardExe(), Args: args("update-guard"), WorkDir: p.GuardDir(), At: pend.Deadline, AtBoot: true,
+		Exe: p.GuardExe(), Args: args("update-guard"), WorkDir: p.GuardDir(), At: h.Deadline, AtBoot: true,
 		RepeatEvery: GuardRepeat,
 	}); err != nil {
 		u.o.Log.Error("self-update: the guard task could not be created", "err", err.Error())
-		u.abortHandoff(ctx, t, attempt, api.UpdateReasonInternal)
+		u.abortHandoff(ctx, t, &h, attempt)
 		return false
 	}
 	u.o.Log.Info("self-update: handing the MSI to Windows Installer", "from", running, "to", t.m.Version, "attempt", attempt,
-		"deadline", pend.Deadline.Format(time.RFC3339))
+		"handoff", id, "deadline", h.Deadline.Format(time.RFC3339))
 	u.o.Event("info", EventInstalling, msgInstalling(running, t.m.Version, attempt))
 	if err := u.o.Tasks.Create(ctx, TaskInstall, TaskDef{
 		Exe: p.GuardExe(), Args: args("update-install"), WorkDir: p.GuardDir(), AtRegistration: true,
 	}); err != nil {
 		u.o.Log.Error("self-update: the install task could not be created", "err", err.Error())
-		u.abortHandoff(ctx, t, attempt, api.UpdateReasonInternal)
+		u.abortHandoff(ctx, t, &h, attempt)
 		return false
 	}
 	return true
 }
 
+// agentLockWait bounds the agent's wait for the hand-off lock. The guard
+// holds it through a rollback; an agent that cannot get it tries again at its
+// next poll or check-in.
+const agentLockWait = 5 * time.Second
+
 // abortHandoff undoes a hand-off that did not reach Windows Installer.
-func (u *Updater) abortHandoff(ctx context.Context, t *target, attempt int, why api.UpdateReason) {
+func (u *Updater) abortHandoff(ctx context.Context, t *target, h *Handoff, attempt int) {
 	u.deleteTasks(ctx)
-	p := u.o.Paths
-	_ = removeFile(p.Pending())
-	_ = emptyDir(p.GuardDir())
+	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	_ = u.o.Paths.clearRecord(lctx, h.ID, []Phase{PhaseInstalling})
+	cancel()
+	_ = emptyDir(u.o.Paths.GuardDir())
 	u.mu.Lock()
 	u.installing = nil
 	if u.target == t {
-		u.failLocked(t.m.Version, why, attempt, nil)
+		u.failLocked(t.m.Version, api.UpdateReasonInternal, attempt, nil)
 	}
 	u.mu.Unlock()
 }
@@ -1023,93 +1040,165 @@ func (u *Updater) deleteTasks(ctx context.Context) {
 	}
 }
 
-// PollInstall is the old agent's watch on the install task while it still
-// runs: a failed msiexec (this service was never stopped, or Windows
-// Installer's rollback started it again) ends the attempt as install_failed
-// and lets runs start again.
+// staleRollback: a record in rolling_back that nobody holds the lock for
+// this long (the guard holds it for a whole rollback) has no guard coming
+// back: the task time limit, plus one repetition.
+const staleRollback = 2*time.Hour + GuardRepeat
+
+// PollInstall is the old agent's watch on its hand-off while it still runs:
+// it reports and clears an ended hand-off (install_failed, rolled_back,
+// guard_failed) and lets runs start again. A hand-off still installing well
+// past the deadline, with no rollback, is given up (install_failed, reason
+// internal) instead of holding the runs for ever.
 func (u *Updater) PollInstall(ctx context.Context) {
 	u.mu.Lock()
-	pend := u.installing
+	mine := u.installing
 	u.mu.Unlock()
-	if pend == nil {
+	if mine == nil {
 		return
 	}
-	var gf GuardFailedRecord
-	if ok, _ := readJSON(u.o.Paths.GuardFailed(), &gf); ok && gf.Version == pend.To {
-		u.guardGaveUp(ctx, gf)
-		u.endInstall(ctx, pend, "", nil)
-		return
-	}
-	var r InstallResult
-	ok, err := readJSON(u.o.Paths.InstallResult(), &r)
+	p := u.o.Paths
+	r, ok, err := p.readHandoff()
 	if err != nil {
-		u.o.Log.Warn("self-update: install_result.json is unreadable", "err", err.Error())
+		u.o.Log.Warn("self-update: handoff.json is unreadable", "err", err.Error())
+		return
 	}
-	if ok && r.Version == pend.To {
-		if !installSucceeded(r.ExitCode) {
-			u.endInstall(ctx, pend, api.UpdateReasonInstallFailed, &r.ExitCode)
-			return
-		}
+	if !ok || r.ID != mine.ID {
+		// The record is gone or another hand-off's: this one ended without
+		// a word. Say so and carry on.
+		u.endOld(ctx, mine, "", nil)
+		u.mu.Lock()
+		u.failLocked(mine.To, api.UpdateReasonInternal, mine.Attempt, nil)
+		u.mu.Unlock()
+		return
+	}
+	now := u.now()
+	switch r.Phase {
+	case PhaseInstalled:
 		u.mu.Lock()
 		if !u.successLog {
 			u.successLog = true
-			u.o.Log.Info("self-update: msiexec reported success; Windows Installer is replacing this agent", "exit_code", r.ExitCode)
+			u.o.Log.Info("self-update: msiexec reported success; Windows Installer is replacing this agent")
 		}
 		u.mu.Unlock()
+	case PhaseRollingBack:
+		u.staleRollbackCheck(ctx, r)
+		return
 	}
-	if u.now().After(pend.Deadline.Add(installGrace)) {
-		u.o.Log.Error("self-update: still the old version well past the deadline, with no rollback; giving the hand-off up")
-		u.endInstall(ctx, pend, api.UpdateReasonInternal, nil)
+	if slices.Contains(phasesTerminal, r.Phase) {
+		u.reportOld(ctx, r)
+		return
+	}
+	if now.After(r.Deadline.Add(installGrace)) {
+		lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+		r2, _, err := p.transition(lctx, r.ID, []Phase{PhaseInstalling, PhaseInstalled}, now, func(h *Handoff) error {
+			h.Phase, h.Reason = PhaseInstallFailed, api.UpdateReasonInternal
+			return nil
+		})
+		cancel()
+		if err == nil {
+			u.o.Log.Error("self-update: still the old version well past the deadline, with no rollback; giving the hand-off up")
+			u.reportOld(ctx, r2)
+		}
 	}
 }
 
-// endInstall ends a hand-off that left this (old) agent running: both tasks
-// and the staged files go, the attempt is failed, runs may start again.
-func (u *Updater) endInstall(ctx context.Context, pend *Pending, why api.UpdateReason, exit *int) {
-	u.deleteTasks(ctx)
-	p := u.o.Paths
-	_ = emptyDir(p.StagingDir())
-	_ = emptyDir(p.GuardDir())
-	_ = removeFile(p.InstallResult())
-	_ = removeFile(p.Pending())
-	u.mu.Lock()
-	u.installing = nil
-	u.target = nil
-	if why != "" {
-		u.failLocked(pend.To, why, pend.Attempt, exit)
+// staleRollbackCheck ends a rolling_back record that no guard holds and none
+// will come back for (staleRollback): guard_failed, which the agent running
+// reports.
+func (u *Updater) staleRollbackCheck(ctx context.Context, r Handoff) {
+	now := u.now()
+	if now.Sub(r.UpdatedAt) < staleRollback {
+		return
 	}
-	u.mu.Unlock()
-	u.o.Host.Release()
+	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	defer cancel()
+	_, _, err := u.o.Paths.transition(lctx, r.ID, []Phase{PhaseRollingBack}, now, func(h *Handoff) error {
+		if now.Sub(h.UpdatedAt) < staleRollback {
+			return errNoMatch
+		}
+		h.Phase, h.GuardStep = PhaseGuardFailed, "abandoned"
+		return nil
+	})
+	if err == nil {
+		u.o.Log.Error("self-update: a rollback was left unfinished by its guard; reporting it as failed")
+		u.deleteTasks(ctx)
+	}
 }
 
-// guardGaveUp reports a guard that gave up after repeated rollbacks that did
-// not complete (guard_failed.json): failed, with the reason it was rolling
-// back for, and the normal retry backoff. The record goes; self-update stays
-// usable.
-func (u *Updater) guardGaveUp(_ context.Context, gf GuardFailedRecord) {
-	reason := gf.Reason
-	if reason != api.UpdateReasonNotConfirmed && reason != api.UpdateReasonInstallFailed {
-		reason = api.UpdateReasonNotConfirmed
+// reportOld is the old version running after its hand-off ended: the record
+// is cleared first (a compare-and-swap on its id and phase), then the outcome
+// reported: install_failed, rolled_back (and the local no-retry record),
+// guard_failed (failed with the reason). The staged files and both tasks go,
+// runs may start again, and self-update stays usable.
+func (u *Updater) reportOld(ctx context.Context, r Handoff) {
+	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	err := u.o.Paths.clearRecord(lctx, r.ID, []Phase{r.Phase})
+	cancel()
+	if err != nil {
+		return // changed or busy: the next poll sees it as it is then
 	}
 	var exit *int
-	if reason == api.UpdateReasonInstallFailed && gf.InstallExitCode != nil {
-		c := *gf.InstallExitCode
+	if r.InstallExitCode != nil && r.Reason == api.UpdateReasonInstallFailed {
+		c := *r.InstallExitCode
 		exit = &c
 	}
-	u.o.Log.Error("self-update: the guard could not roll the update back and gave up", "target", gf.Version,
-		"reason", string(reason), "step", gf.Step, "exit_code", gf.ExitCode, "attempts", gf.Attempts)
+	reason := r.Reason
 	u.mu.Lock()
-	u.failLocked(gf.Version, reason, max(gf.Attempt, 1), exit)
+	switch r.Phase {
+	case PhaseInstallFailed:
+		if reason == "" {
+			reason = api.UpdateReasonInstallFailed
+		}
+		u.failLocked(r.To, reason, r.Attempt, exit)
+	case PhaseRolledBack:
+		if reason != api.UpdateReasonInstallFailed {
+			reason = api.UpdateReasonNotConfirmed
+		}
+		if u.st.RolledBack == nil {
+			u.st.RolledBack = map[string]api.UpdateReason{}
+		}
+		u.st.RolledBack[r.To] = reason
+		u.st.Forced = ""
+		u.setLocked(r.To, api.UpdateRolledBack, reason, r.Attempt, exit)
+		u.saveLocked()
+		u.o.Log.Warn("self-update: the guard rolled the update back", "target", r.To, "reason", string(reason))
+		u.o.Event("warning", EventRolledBack, msgRolledBack(r.To, u.o.Trust.Version, reason))
+	case PhaseGuardFailed:
+		if reason != api.UpdateReasonInstallFailed {
+			reason = api.UpdateReasonNotConfirmed
+		}
+		u.o.Log.Error("self-update: the guard could not roll the update back and gave up", "target", r.To,
+			"reason", string(reason), "step", r.GuardStep, "exit_code", r.GuardExitCode, "attempts", r.GuardAttempts)
+		u.failLocked(r.To, reason, r.Attempt, exit)
+	case PhaseConfirmed:
+		u.o.Log.Warn("self-update: a confirmed hand-off record found with the old version running; cleared", "target", r.To)
+	}
 	u.mu.Unlock()
-	_ = removeFile(u.o.Paths.GuardFailed())
+	u.endOld(ctx, &r, "", nil)
+}
+
+// endOld clears what the old agent's hand-off left and lets runs start.
+func (u *Updater) endOld(ctx context.Context, _ *Handoff, _ api.UpdateReason, _ *int) {
+	u.deleteTasks(ctx)
+	_ = emptyDir(u.o.Paths.StagingDir())
+	_ = emptyDir(u.o.Paths.GuardDir())
+	u.mu.Lock()
+	was := u.installing != nil
+	u.installing = nil
+	u.target = nil
+	u.mu.Unlock()
+	if was {
+		u.o.Host.Release()
+	}
 }
 
 // ---- start and confirmation --------------------------------------------
 
-// Startup reads what an earlier process left in update\: a rollback the
-// guard finished, a hand-off this (old) agent started, or one whose new
-// version this is and that must confirm itself. Call it once, before the
-// first heartbeat.
+// Startup reads the hand-off record an earlier process left: a hand-off this
+// (old) agent started, one whose new version this is and that must confirm
+// itself, or one that has ended and is reported now. Call it once, before
+// the first heartbeat.
 func (u *Updater) Startup(ctx context.Context) {
 	if u == nil || u.o.Passive {
 		return
@@ -1118,146 +1207,129 @@ func (u *Updater) Startup(ctx context.Context) {
 	if err := p.ensure(); err != nil {
 		u.o.Log.Error("self-update: the update folder cannot be created", "err", err.Error())
 	}
+	sctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	p.sweepTemp(sctx)
+	cancel()
 	running := u.o.Trust.Version
-	var rb RolledBack
-	if ok, err := readJSON(p.RolledBack(), &rb); err != nil {
-		u.o.Log.Error("self-update: rolled_back.json is unreadable", "err", err.Error())
-	} else if ok {
-		u.restoredAfterRollback(ctx, rb)
-		return
-	}
-	var gf GuardFailedRecord
-	if ok, err := readJSON(p.GuardFailed(), &gf); err != nil {
-		u.o.Log.Error("self-update: guard_failed.json is unreadable", "err", err.Error())
-		_ = removeFile(p.GuardFailed())
-	} else if ok {
-		u.guardGaveUp(ctx, gf)
-		u.clearHandoff(ctx)
-		return
-	}
-	if lockHeld(p, u.now()) {
-		// A guard run is rolling back right now (it stops this service
-		// first); leave its files alone.
-		u.o.Log.Warn("self-update: the guard is rolling an update back")
-	}
-	var pend Pending
-	ok, err := readJSON(p.Pending(), &pend)
+	r, ok, err := p.readHandoff()
 	if err != nil {
-		u.o.Log.Error("self-update: pending.json is unreadable; clearing the hand-off", "err", err.Error())
+		u.o.Log.Error("self-update: handoff.json is unreadable; removing it", "err", err.Error())
+		lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+		_ = p.withLock(lctx, func() error { return removeFile(p.Handoff()) })
+		cancel()
+		ok = false
 	}
 	if !ok {
 		u.mu.Lock()
 		if cur := u.st.Status; cur != nil && cur.State == api.UpdateInstalling {
-			// A hand-off that never wrote pending.json, or whose records
-			// were removed: it did not happen.
+			// A hand-off whose record is gone: it did not happen.
 			u.failLocked(cur.TargetVersion, api.UpdateReasonInternal, cur.Attempt, nil)
 		}
 		u.mu.Unlock()
 		return
 	}
-	switch running {
-	case pend.To:
-		var c Confirmed
-		if ok, _ := readJSON(p.Confirmed(), &c); ok && c.Version == pend.To {
+	switch {
+	case running == r.To:
+		switch {
+		case r.Phase == PhaseConfirmed:
 			// Confirmed by an earlier start that stopped before cleaning up.
+			u.finishConfirm(ctx, r, PhaseConfirmed)
+		case slices.Contains(phasesConfirm, r.Phase):
 			u.mu.Lock()
-			u.confirming = &pend
-			u.confirmLocked(ctx)
+			u.confirming = &r
+			u.setLocked(r.To, api.UpdateInstalling, "", r.Attempt, nil)
 			u.mu.Unlock()
-			return
+			u.o.Log.Info("self-update: this is the new version; it confirms itself after its first accepted check-in",
+				"from", r.From, "phase", string(r.Phase), "deadline", r.Deadline.Format(time.RFC3339))
+		case r.Phase == PhaseRollingBack:
+			u.mu.Lock()
+			u.confirming = &r // confirms only if the rollback ends as guard_failed
+			u.mu.Unlock()
+			u.staleRollbackCheck(ctx, r)
+			u.o.Log.Warn("self-update: the guard is rolling this version back")
+		default:
+			u.clearStale(ctx, r)
 		}
-		u.mu.Lock()
-		u.confirming = &pend
-		u.setLocked(pend.To, api.UpdateInstalling, "", pend.Attempt, nil)
-		u.mu.Unlock()
-		u.o.Log.Info("self-update: this is the new version; it confirms itself after its first accepted check-in",
-			"from", pend.From, "deadline", pend.Deadline.Format(time.RFC3339))
-	case pend.From:
-		// The old agent started again during its own hand-off (a reboot,
-		// or Windows Installer's rollback): hold the runs and watch for the
-		// install task's result.
+	case running == r.From:
+		// The old agent started again during or after its own hand-off.
 		u.o.Host.Hold()
 		u.mu.Lock()
-		u.installing = &pend
-		u.setLocked(pend.To, api.UpdateInstalling, "", pend.Attempt, nil)
+		u.installing = &r
+		if !slices.Contains(phasesTerminal, r.Phase) {
+			u.setLocked(r.To, api.UpdateInstalling, "", r.Attempt, nil)
+		}
 		u.mu.Unlock()
+		u.PollInstall(ctx)
 	default:
-		u.o.Log.Warn("self-update: a hand-off record names neither this version nor its target; clearing it",
-			"from", pend.From, "to", pend.To, "running", running)
-		u.clearHandoff(ctx)
+		u.clearStale(ctx, r)
 	}
 }
 
-// restoredAfterRollback is the previous version, put back by the guard: it
-// reports rolled_back, keeps the local record so a normal check never offers
-// the version again, and clears the hand-off.
-func (u *Updater) restoredAfterRollback(ctx context.Context, rb RolledBack) {
-	reason := rb.Reason
-	if reason != api.UpdateReasonNotConfirmed && reason != api.UpdateReasonInstallFailed {
-		reason = api.UpdateReasonNotConfirmed
+// clearStale removes a record that names neither this version nor its
+// target as the one to act on.
+func (u *Updater) clearStale(ctx context.Context, r Handoff) {
+	u.o.Log.Warn("self-update: a hand-off record this version has nothing to do with; clearing it",
+		"from", r.From, "to", r.To, "phase", string(r.Phase), "running", u.o.Trust.Version)
+	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	err := u.o.Paths.clearRecord(lctx, r.ID, []Phase{r.Phase})
+	cancel()
+	if err == nil {
+		u.deleteTasks(ctx)
+		_ = emptyDir(u.o.Paths.StagingDir())
+		_ = emptyDir(u.o.Paths.GuardDir())
 	}
-	var exit *int
-	if reason == api.UpdateReasonInstallFailed && rb.InstallExitCode != nil {
-		c := *rb.InstallExitCode
-		exit = &c
-	}
-	u.mu.Lock()
-	if u.st.RolledBack == nil {
-		u.st.RolledBack = map[string]api.UpdateReason{}
-	}
-	u.st.RolledBack[rb.Version] = reason
-	u.st.Forced = ""
-	if release.IsRelease(rb.Version) {
-		u.setLocked(rb.Version, api.UpdateRolledBack, reason, rb.Attempt, exit)
-	}
-	u.saveLocked()
-	u.mu.Unlock()
-	u.o.Log.Warn("self-update: the guard rolled the update back", "target", rb.Version, "reason", string(reason),
-		"uninstall_exit_code", rb.UninstallExitCode, "reinstall_exit_code", rb.ReinstallExitCode)
-	u.o.Event("warning", EventRolledBack, msgRolledBack(rb.Version, u.o.Trust.Version, reason))
-	u.clearHandoff(ctx)
-	_ = removeFile(u.o.Paths.RolledBack())
 }
 
-// clearHandoff removes every hand-off record and file and both tasks.
-func (u *Updater) clearHandoff(ctx context.Context) {
-	u.deleteTasks(ctx)
+// confirm is the new version's confirmation (ADR 0041 decision 5),
+// after its first accepted check-in: a compare-and-swap of its own record
+// (same id, phase installing, installed, or guard_failed: the rollback never
+// removed this version) to confirmed. A guard that holds the lock or has set
+// rolling_back wins: then nothing is confirmed, and the next check-in looks
+// again.
+func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 	p := u.o.Paths
-	for _, f := range []string{p.Pending(), p.InstallResult(), p.Confirmed(), p.RollbackLock(), p.GuardFailed()} {
-		_ = removeFile(f)
-	}
-	_ = emptyDir(p.StagingDir())
-	_ = emptyDir(p.GuardDir())
-}
-
-// confirmLocked is the new version's confirmation (ADR 0041 decision 5):
-// confirmed.json first (the guard reads it), then both tasks go, the new MSI
-// becomes the rollback copy (the old copy is removed only after the new one
-// is in place), and the guard copy and staging are cleared. A guard that has
-// already claimed the rollback wins: then nothing is confirmed.
-func (u *Updater) confirmLocked(ctx context.Context) {
-	pend := u.confirming
-	p := u.o.Paths
-	if lockHeld(p, u.now()) {
+	var prev Phase
+	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	r, ok, err := p.transition(lctx, mine.ID, phasesConfirm, u.now(), func(h *Handoff) error {
+		prev = h.Phase
+		h.Phase = PhaseConfirmed
+		return nil
+	})
+	cancel()
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrLockBusy):
+		u.o.Log.Warn("self-update: the hand-off lock is busy (the guard?); confirming at the next check-in")
+		return
+	case errors.Is(err, errNoMatch) && ok && r.ID == mine.ID && r.Phase == PhaseRollingBack:
 		u.o.Log.Warn("self-update: the guard is rolling this version back; not confirming")
 		return
-	}
-	if err := writeJSON(p.Confirmed(), Confirmed{Version: pend.To, ConfirmedAt: u.now()}); err != nil {
-		u.o.Log.Error("self-update: confirmed.json could not be written; trying again at the next check-in", "err", err.Error())
+	case errors.Is(err, errNoMatch) && ok && r.ID == mine.ID && r.Phase == PhaseConfirmed:
+		prev = PhaseConfirmed
+	default:
+		u.o.Log.Warn("self-update: the hand-off record changed; nothing to confirm")
+		u.mu.Lock()
+		if u.confirming == mine {
+			u.confirming = nil
+		}
+		u.mu.Unlock()
 		return
 	}
-	if lockHeld(p, u.now()) {
-		// The guard claimed the rollback while this wrote: it did not see
-		// the confirmation, so withdraw it and let the rollback run.
-		_ = removeFile(p.Confirmed())
-		u.o.Log.Warn("self-update: the guard claimed the rollback during the confirmation; not confirming")
-		return
-	}
+	u.finishConfirm(ctx, r, prev)
+}
+
+// finishConfirm completes a confirmed hand-off: both tasks go, the new MSI
+// becomes update\current's rollback copy (the old copy is removed only after
+// the new one is in place), staging and the guard copy are cleared, the
+// record is removed and updated is reported. A rollback that had failed
+// before (guard_failed) is reported separately in the log and Event Log.
+func (u *Updater) finishConfirm(ctx context.Context, r Handoff, prev Phase) {
+	p := u.o.Paths
 	u.deleteTasks(ctx)
-	if _, err := os.Stat(pend.MSI); err == nil {
-		dst := filepath.Join(p.CurrentDir(), filepath.Base(pend.MSI))
+	if _, err := os.Stat(r.MSI); err == nil {
+		dst := filepath.Join(p.CurrentDir(), filepath.Base(r.MSI))
 		_ = removeFile(dst)
-		if err := os.Rename(pend.MSI, dst); err != nil {
+		if err := os.Rename(r.MSI, dst); err != nil {
 			u.o.Log.Warn("self-update: the new MSI could not be kept as the rollback copy; the next update needs the RMM installer once", "err", err.Error())
 		} else if entries, err := os.ReadDir(p.CurrentDir()); err == nil {
 			for _, e := range entries {
@@ -1269,13 +1341,19 @@ func (u *Updater) confirmLocked(ctx context.Context) {
 	}
 	_ = emptyDir(p.StagingDir())
 	_ = emptyDir(p.GuardDir())
-	_ = removeFile(p.InstallResult())
-	if err := removeFile(p.Pending()); err == nil {
-		_ = removeFile(p.Confirmed())
+	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	_ = p.clearRecord(lctx, r.ID, []Phase{PhaseConfirmed})
+	cancel()
+	if prev == PhaseGuardFailed {
+		u.o.Log.Warn("self-update: an earlier rollback of this version failed and was given up; this version runs and confirmed itself",
+			"step", r.GuardStep, "exit_code", r.GuardExitCode, "attempts", r.GuardAttempts)
+		u.o.Event("warning", EventGuardFailed, msgGuardFailedThenConfirmed(r.To, r.GuardStep, r.GuardExitCode))
 	}
+	u.mu.Lock()
 	u.confirming = nil
 	u.st.Forced, u.st.NextAttempt = "", time.Time{}
-	u.setLocked(pend.To, api.UpdateUpdated, "", pend.Attempt, nil)
-	u.o.Log.Info("self-update: updated and confirmed", "from", pend.From, "to", pend.To)
-	u.o.Event("info", EventUpdated, msgUpdated(pend.To))
+	u.setLocked(r.To, api.UpdateUpdated, "", r.Attempt, nil)
+	u.mu.Unlock()
+	u.o.Log.Info("self-update: updated and confirmed", "from", r.From, "to", r.To)
+	u.o.Event("info", EventUpdated, msgUpdated(r.To))
 }

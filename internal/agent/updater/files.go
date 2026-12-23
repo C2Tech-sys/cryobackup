@@ -16,13 +16,9 @@ import (
 
 // File names under update\ (doc.go has the layout and the formats).
 const (
-	fileState         = "state.json"
-	filePending       = "pending.json"
-	fileInstallResult = "install_result.json"
-	fileConfirmed     = "confirmed.json"
-	fileRolledBack    = "rolled_back.json"
-	fileRollbackLock  = "rollback.lock"
-	fileGuardFailed   = "guard_failed.json"
+	fileState   = "state.json"
+	fileHandoff = "handoff.json"
+	fileLock    = "handoff.lock"
 	// GuardExeName is the copy of the running agent that runs the two tasks.
 	GuardExeName = "cryo-agent-guard.exe"
 	partSuffix   = ".part"
@@ -39,12 +35,8 @@ func (p Paths) CurrentDir() string        { return p.Layout.UpdateCurrentDir() }
 func (p Paths) GuardDir() string          { return p.Layout.UpdateGuardDir() }
 func (p Paths) GuardExe() string          { return filepath.Join(p.GuardDir(), GuardExeName) }
 func (p Paths) State() string             { return filepath.Join(p.dir(), fileState) }
-func (p Paths) Pending() string           { return filepath.Join(p.dir(), filePending) }
-func (p Paths) InstallResult() string     { return filepath.Join(p.dir(), fileInstallResult) }
-func (p Paths) Confirmed() string         { return filepath.Join(p.dir(), fileConfirmed) }
-func (p Paths) RolledBack() string        { return filepath.Join(p.dir(), fileRolledBack) }
-func (p Paths) RollbackLock() string      { return filepath.Join(p.dir(), fileRollbackLock) }
-func (p Paths) GuardFailed() string       { return filepath.Join(p.dir(), fileGuardFailed) }
+func (p Paths) Handoff() string           { return filepath.Join(p.dir(), fileHandoff) }
+func (p Paths) Lock() string              { return filepath.Join(p.dir(), fileLock) }
 func (p Paths) Staged(name string) string { return filepath.Join(p.StagingDir(), name) }
 func (p Paths) Part(name string) string   { return filepath.Join(p.StagingDir(), name+partSuffix) }
 func (p Paths) TaskXML(task string) string {
@@ -91,95 +83,6 @@ type State struct {
 	// on this device, with the reason. A normal check never installs one of
 	// them again; only update_agent naming the version clears it.
 	RolledBack map[string]api.UpdateReason `json:"rolled_back,omitempty"`
-}
-
-// Pending is update\pending.json, written by the old agent at the hand-off
-// and read by the install task, the guard and the new agent.
-type Pending struct {
-	From           string    `json:"from"`
-	To             string    `json:"to"`
-	MSI            string    `json:"msi"`
-	MSISHA256      string    `json:"msi_sha256"`
-	RollbackMSI    string    `json:"rollback_msi"`
-	RollbackSHA256 string    `json:"rollback_sha256"`
-	HandoffAt      time.Time `json:"handoff_at"`
-	Deadline       time.Time `json:"deadline"`
-	Attempt        int       `json:"attempt"`
-}
-
-// InstallResult is update\install_result.json, written by "update-install"
-// when msiexec returned. ExitCode -1 means msiexec could not be run or ran
-// out of its time limit.
-type InstallResult struct {
-	Version    string    `json:"version"`
-	ExitCode   int       `json:"exit_code"`
-	FinishedAt time.Time `json:"finished_at"`
-}
-
-// Confirmed is update\confirmed.json, written by the new agent after its
-// first check-in the console accepted.
-type Confirmed struct {
-	Version     string    `json:"version"`
-	ConfirmedAt time.Time `json:"confirmed_at"`
-}
-
-// RolledBack is update\rolled_back.json, written by the guard when it put the
-// previous version back. The exit codes are msiexec's; InstallExitCode is the
-// failed install's code (reason install_failed only).
-type RolledBack struct {
-	Version           string           `json:"version"`
-	From              string           `json:"from"`
-	Reason            api.UpdateReason `json:"reason"`
-	InstallExitCode   *int             `json:"install_exit_code,omitempty"`
-	UninstallExitCode int              `json:"uninstall_exit_code"`
-	ReinstallExitCode int              `json:"reinstall_exit_code"`
-	Attempt           int              `json:"attempt"`
-	At                time.Time        `json:"at"`
-}
-
-// rollbackLock is update\rollback.lock: the guard's claim, created before it
-// changes anything, so a confirmation that comes in during a rollback does not
-// go ahead (and a guard does not roll back an update that was just confirmed).
-type rollbackLock struct {
-	At       time.Time `json:"at"`
-	Attempts int       `json:"attempts"`
-}
-
-// maxLockAge: a claim older than the guard task's own time limit (two
-// hours) belongs to a guard run that no longer exists.
-const maxLockAge = 2 * time.Hour
-
-// lockHeld reports whether update\rollback.lock is a live claim: readable,
-// fewer than maxGuardAttempts attempts, and younger than maxLockAge. A
-// stale claim (a guard that gave up, crashed or was killed) is removed, so it
-// can never disable self-update for good.
-func lockHeld(p Paths, now time.Time) bool {
-	var l rollbackLock
-	ok, err := readJSON(p.RollbackLock(), &l)
-	if !ok && err == nil {
-		return false
-	}
-	if err == nil && l.Attempts < maxGuardAttempts && now.Sub(l.At) < maxLockAge {
-		return true
-	}
-	_ = removeFile(p.RollbackLock())
-	return false
-}
-
-// GuardFailedRecord is update\guard_failed.json: the guard gave up after
-// maxGuardAttempts rollbacks that did not complete. Reason is why it was
-// rolling back (not_confirmed or install_failed); Step and ExitCode say where
-// the rollback stopped.
-type GuardFailedRecord struct {
-	Version         string           `json:"version"`
-	From            string           `json:"from"`
-	Reason          api.UpdateReason `json:"reason"`
-	InstallExitCode *int             `json:"install_exit_code,omitempty"`
-	Step            string           `json:"step"`
-	ExitCode        int              `json:"exit_code"`
-	Attempts        int              `json:"attempts"`
-	Attempt         int              `json:"attempt"`
-	At              time.Time        `json:"at"`
 }
 
 // readJSON reads one record. ok is false when the file does not exist; a

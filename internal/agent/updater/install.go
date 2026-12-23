@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/c2tech-sys/cryobackup/internal/api"
@@ -25,8 +26,8 @@ const (
 	serviceStartTimeout   = 2 * time.Minute
 	// maxGuardAttempts bounds the guard's retries of a rollback that fails
 	// (one per run of the guard task: every GuardRepeat and at boot). After
-	// that it gives up: guard_failed.json records the outcome for the agent,
-	// the claim is released and the tasks go, so a broken device is not
+	// that it gives up: the record ends in guard_failed for the agent to report,
+	// the lock is released and the tasks go, so a broken device is not
 	// reinstalled for ever and self-update stays usable. The Event Log says so.
 	maxGuardAttempts = 3
 	// maxEarlyWait: a guard run that comes this close before the deadline
@@ -118,32 +119,53 @@ func (o InstallOptions) msiexec(ctx context.Context, args ...string) int {
 	}
 }
 
-// RunInstall is "update-install": msiexec /i of the staged MSI, quiet, no
-// restart, verbose log, then its exit code in update\install_result.json for
-// the old agent (if msiexec failed and it still runs) and the guard. Nothing
-// to do without pending.json. The staged MSI is checked against the hash
-// pending.json names before it is handed over.
-func RunInstall(ctx context.Context, o InstallOptions) error {
+// lockWait bounds how long a task waits for the hand-off lock (the other
+// actors hold it for a read and a write, the guard for its rollback).
+const lockWait = 5 * time.Minute
+
+// RunInstall is "update-install --handoff <id>": msiexec /i of the staged
+// MSI, quiet, no restart, verbose log, then the result into the record:
+// installing -> installed, or install_failed with the exit code. Nothing to do
+// unless the record is the hand-off id in phase installing. The staged MSI is
+// checked against the record's hash before it is handed over.
+func RunInstall(ctx context.Context, o InstallOptions, id string) error {
 	o.defaults()
 	p := o.Paths
-	var pend Pending
-	ok, err := readJSON(p.Pending(), &pend)
+	h, ok, err := p.readHandoff()
 	if err != nil {
 		return err
 	}
-	if !ok {
-		o.Log.Info("update-install: no hand-off pending; nothing to do")
+	if !ok || h.ID != id || h.Phase != PhaseInstalling {
+		o.Log.Info("update-install: this hand-off is not waiting for its install; nothing to do")
 		return nil
 	}
 	code := -1
-	if sum, _, err := fileSHA256(pend.MSI); err != nil || sum != pend.MSISHA256 {
-		o.Log.Error("update-install: the staged MSI does not match the hand-off record; not installing", "to", pend.To)
+	if sum, _, err := fileSHA256(h.MSI); err != nil || sum != h.MSISHA256 {
+		o.Log.Error("update-install: the staged MSI does not match the hand-off record; not installing", "to", h.To)
 	} else {
-		o.Log.Info("update-install: msiexec /i", "from", pend.From, "to", pend.To)
-		code = o.msiexec(ctx, "/i", pend.MSI, "/qn", "/norestart", "/l*v", p.installLog(pend.To))
+		o.Log.Info("update-install: msiexec /i", "from", h.From, "to", h.To)
+		code = o.msiexec(ctx, "/i", h.MSI, "/qn", "/norestart", "/l*v", p.installLog(h.To))
 	}
 	o.Log.Info("update-install: msiexec returned", "exit_code", code)
-	return writeJSON(p.InstallResult(), InstallResult{Version: pend.To, ExitCode: code, FinishedAt: o.Clock().UTC()})
+	lctx, cancel := context.WithTimeout(ctx, lockWait)
+	defer cancel()
+	// The new version may have confirmed itself already (Windows Installer
+	// starts the service before msiexec returns), or the guard taken over:
+	// then the record is not in installing any more and stays as it is.
+	_, _, err = p.transition(lctx, id, []Phase{PhaseInstalling}, o.Clock(), func(r *Handoff) error {
+		c := code
+		r.InstallExitCode = &c
+		if installSucceeded(code) {
+			r.Phase = PhaseInstalled
+		} else {
+			r.Phase, r.Reason = PhaseInstallFailed, api.UpdateReasonInstallFailed
+		}
+		return nil
+	})
+	if errors.Is(err, errNoMatch) {
+		return nil
+	}
+	return err
 }
 
 // GuardOutcome is what one guard run did.
@@ -151,120 +173,139 @@ type GuardOutcome string
 
 // Guard outcomes.
 const (
-	GuardNothing    GuardOutcome = "nothing_to_do" // no hand-off, or already rolled back
+	GuardNothing    GuardOutcome = "nothing_to_do" // no hand-off with this id, or it has ended
 	GuardConfirmed  GuardOutcome = "confirmed"     // the new version confirmed itself
 	GuardEarly      GuardOutcome = "not_yet"       // the deadline has not passed (the boot trigger)
 	GuardRolledBack GuardOutcome = "rolled_back"
-	GuardFailed     GuardOutcome = "failed" // the rollback did not complete; retried at the next boot
+	GuardFailed     GuardOutcome = "failed" // the rollback did not complete; the next run tries again
+	GuardGaveUp     GuardOutcome = "gave_up"
 )
 
-// RunGuard is "update-guard" (ADR 0041 decision 5). With a hand-off pending,
-// no confirmation and the deadline passed, it rolls back: claim the rollback
-// (rollback.lock), stop the service, remove the new version (msiexec /x of the
-// staged MSI), install the rollback copy (msiexec /i, no token: the device's
-// state in the state directory is kept), start the service, write
-// rolled_back.json and delete both tasks. Every msiexec call has a time limit
-// and a log file.
-func RunGuard(ctx context.Context, o InstallOptions) (GuardOutcome, error) {
+// RunGuard is "update-guard --handoff <id>" (ADR 0041 decision 5). Past the
+// deadline, with the record still this id in installing, installed,
+// install_failed or rolling_back, it rolls back holding the hand-off lock
+// throughout: rolling_back first, then stop the service, remove the new
+// version (msiexec /x of the staged MSI), install the rollback copy (msiexec
+// /i, no token: the device's state is kept), start the service, and
+// rolled_back with the reason. A rollback that fails stays rolling_back for
+// the next run (every GuardRepeat and at boot); the maxGuardAttempts-th
+// failure ends in guard_failed. Both tasks are deleted when it ends. Every
+// msiexec call has a time limit and a log file.
+func RunGuard(ctx context.Context, o InstallOptions, id string) (GuardOutcome, error) {
 	o.defaults()
 	p := o.Paths
-	var pend Pending
-	ok, err := readJSON(p.Pending(), &pend)
+	h, ok, err := p.readHandoff()
 	if err != nil {
 		return GuardFailed, err
 	}
 	if !ok {
-		o.Log.Info("update-guard: no hand-off pending; removing the tasks")
+		o.Log.Info("update-guard: no hand-off; removing the tasks")
 		deleteTasks(ctx, o)
 		return GuardNothing, nil
 	}
-	var done RolledBack
-	if ok, _ := readJSON(p.RolledBack(), &done); ok && done.Version == pend.To {
-		deleteTasks(ctx, o)
+	if h.ID != id {
+		// A task of an earlier hand-off: the record belongs to another one.
+		o.Log.Info("update-guard: the hand-off record is another hand-off's; nothing to do")
 		return GuardNothing, nil
 	}
-	var gaveUp GuardFailedRecord
-	if ok, _ := readJSON(p.GuardFailed(), &gaveUp); ok && gaveUp.Version == pend.To {
-		deleteTasks(ctx, o)
-		return GuardNothing, nil
-	}
-	if confirmed(p, pend.To) {
-		o.Log.Info("update-guard: the new version confirmed itself", "to", pend.To)
+	switch {
+	case h.Phase == PhaseConfirmed:
 		return GuardConfirmed, nil
+	case !slices.Contains(phasesGuard, h.Phase):
+		return GuardNothing, nil // ended: the agent reports it
 	}
-	now := o.Clock().UTC()
-	if now.Before(pend.Deadline) {
-		left := pend.Deadline.Sub(now)
+	if now := o.Clock().UTC(); now.Before(h.Deadline) {
+		left := h.Deadline.Sub(now)
 		if left > maxEarlyWait {
-			o.Log.Info("update-guard: the deadline has not passed", "deadline", pend.Deadline.Format(time.RFC3339))
+			o.Log.Info("update-guard: the deadline has not passed", "deadline", h.Deadline.Format(time.RFC3339))
 			return GuardEarly, nil
 		}
-		// A run just before the deadline waits for it: ending here would
-		// leave the rollback to the next repetition at best.
+		// A run just before the deadline waits for it; what it does after
+		// the wait is decided on the record as it is then (below, under the
+		// lock), never on the one read before the wait.
 		if err := o.Sleep(ctx, left); err != nil {
 			return GuardEarly, nil
 		}
-		if confirmed(p, pend.To) {
-			return GuardConfirmed, nil
+	}
+	lctx, cancel := context.WithTimeout(ctx, lockWait)
+	defer cancel()
+	out := GuardNothing
+	var gerr error
+	err = p.withLock(lctx, func() error {
+		h, ok, err := p.readHandoff()
+		if err != nil {
+			return err
 		}
-		now = o.Clock().UTC()
-	}
-	reason := api.UpdateReasonNotConfirmed
-	var instExit *int
-	var res InstallResult
-	if ok, _ := readJSON(p.InstallResult(), &res); ok && res.Version == pend.To && !installSucceeded(res.ExitCode) {
-		reason = api.UpdateReasonInstallFailed
-		c := res.ExitCode
-		instExit = &c
-	}
-	// Claim the rollback before anything changes, then look for a
-	// confirmation once more: a confirmation written before the claim wins.
-	var lock rollbackLock
-	_, _ = readJSON(p.RollbackLock(), &lock)
-	lock.At, lock.Attempts = now, lock.Attempts+1
-	if err := writeJSON(p.RollbackLock(), lock); err != nil {
+		now := o.Clock().UTC()
+		switch {
+		case !ok || h.ID != id:
+			return nil
+		case h.Phase == PhaseConfirmed:
+			out = GuardConfirmed
+			return nil
+		case !slices.Contains(phasesGuard, h.Phase):
+			return nil
+		case now.Before(h.Deadline):
+			out = GuardEarly
+			return nil
+		}
+		if h.Phase != PhaseRollingBack {
+			h.Reason = api.UpdateReasonNotConfirmed
+			if h.Phase == PhaseInstallFailed {
+				h.Reason = api.UpdateReasonInstallFailed
+			}
+		}
+		h.Phase = PhaseRollingBack
+		h.GuardAttempts++
+		h.UpdatedAt = now
+		if err := writeJSON(p.Handoff(), h); err != nil {
+			return err
+		}
+		out, gerr = rollBack(ctx, o, &h)
+		h.UpdatedAt = o.Clock().UTC()
+		return writeJSON(p.Handoff(), h)
+	})
+	if err != nil {
 		return GuardFailed, err
 	}
-	if confirmed(p, pend.To) {
-		_ = removeFile(p.RollbackLock())
-		return GuardConfirmed, nil
-	}
+	return out, gerr
+}
+
+// rollBack runs the rollback for h (phase rolling_back, the lock held) and
+// sets its outcome on h: rolled_back, still rolling_back after a failure, or
+// guard_failed at the last attempt.
+func rollBack(ctx context.Context, o InstallOptions, h *Handoff) (GuardOutcome, error) {
+	p := o.Paths
 	fail := func(step string, code int) (GuardOutcome, error) {
-		o.Log.Error("update-guard: the rollback failed", "step", step, "exit_code", code, "attempt", lock.Attempts)
-		o.Event("error", EventGuardFailed, msgGuardFailed(pend.To, pend.From, step, code))
-		if lock.Attempts >= maxGuardAttempts {
-			// Give up with a record the agent reads at its next start (and
-			// the running one at its next poll): failed with the reason,
-			// the claim released, self-update usable again.
-			o.Log.Error("update-guard: giving up after repeated failures; the outcome is left for the agent and the tasks are removed")
-			rec := GuardFailedRecord{
-				Version: pend.To, From: pend.From, Reason: reason, InstallExitCode: instExit,
-				Step: step, ExitCode: code, Attempts: lock.Attempts, Attempt: pend.Attempt, At: o.Clock().UTC(),
-			}
-			if err := writeJSON(p.GuardFailed(), rec); err != nil {
-				o.Log.Error("update-guard: guard_failed.json could not be written", "err", err.Error())
-			}
-			_ = removeFile(p.RollbackLock())
-			deleteTasks(ctx, o)
+		o.Log.Error("update-guard: the rollback failed", "step", step, "exit_code", code, "attempt", h.GuardAttempts)
+		o.Event("error", EventGuardFailed, msgGuardFailed(h.To, h.From, step, code))
+		h.GuardStep, h.GuardExitCode = step, code
+		if h.GuardAttempts < maxGuardAttempts {
+			return GuardFailed, errors.New("update-guard: rollback failed at " + step)
 		}
-		return GuardFailed, errors.New("update-guard: rollback failed at " + step)
+		o.Log.Error("update-guard: giving up after repeated failures; the agent reports it and the tasks are removed")
+		h.Phase = PhaseGuardFailed
+		deleteTasks(ctx, o)
+		return GuardGaveUp, errors.New("update-guard: gave up; rollback failed at " + step)
 	}
-	if sum, _, err := fileSHA256(pend.RollbackMSI); err != nil || sum != pend.RollbackSHA256 {
+	if sum, _, err := fileSHA256(h.RollbackMSI); err != nil || sum != h.RollbackSHA256 {
 		return fail("rollback copy check", -1)
 	}
-	o.Log.Info("update-guard: rolling back", "from", pend.To, "to", pend.From, "reason", string(reason))
+	o.Log.Info("update-guard: rolling back", "from", h.To, "to", h.From, "reason", string(h.Reason))
 	sctx, cancel := context.WithTimeout(ctx, serviceStopTimeout)
 	if err := o.Service.Stop(sctx); err != nil {
 		o.Log.Warn("update-guard: the service did not stop; Windows Installer stops it", "err", err.Error())
 	}
 	cancel()
-	x := o.msiexec(ctx, "/x", pend.MSI, "/qn", "/norestart", "/l*v", p.uninstallLog(pend.To))
+	x := o.msiexec(ctx, "/x", h.MSI, "/qn", "/norestart", "/l*v", p.uninstallLog(h.To))
+	h.UninstallExitCode = &x
 	switch x {
 	case 0, exitSuccessRebootRequired, exitRebootInitiated, exitUnknownProduct:
 	default:
 		return fail("uninstall", x)
 	}
-	i := o.msiexec(ctx, "/i", pend.RollbackMSI, "/qn", "/norestart", "/l*v", p.reinstallLog(pend.From))
+	i := o.msiexec(ctx, "/i", h.RollbackMSI, "/qn", "/norestart", "/l*v", p.reinstallLog(h.From))
+	h.ReinstallExitCode = &i
 	if !installSucceeded(i) && i != exitRebootInitiated {
 		return fail("reinstall", i)
 	}
@@ -273,24 +314,11 @@ func RunGuard(ctx context.Context, o InstallOptions) (GuardOutcome, error) {
 		o.Log.Warn("update-guard: the service could not be started after the reinstall", "err", err.Error())
 	}
 	cancel()
-	rb := RolledBack{
-		Version: pend.To, From: pend.From, Reason: reason, InstallExitCode: instExit,
-		UninstallExitCode: x, ReinstallExitCode: i, Attempt: pend.Attempt, At: o.Clock().UTC(),
-	}
-	if err := writeJSON(p.RolledBack(), rb); err != nil {
-		return GuardFailed, err
-	}
+	h.Phase = PhaseRolledBack
 	deleteTasks(ctx, o)
-	_ = removeFile(p.RollbackLock())
-	o.Log.Warn("update-guard: rolled back", "removed", pend.To, "restored", pend.From, "reason", string(reason))
-	o.Event("warning", EventRolledBack, msgRolledBack(pend.To, pend.From, reason))
+	o.Log.Warn("update-guard: rolled back", "removed", h.To, "restored", h.From, "reason", string(h.Reason))
+	o.Event("warning", EventRolledBack, msgRolledBack(h.To, h.From, h.Reason))
 	return GuardRolledBack, nil
-}
-
-func confirmed(p Paths, version string) bool {
-	var c Confirmed
-	ok, _ := readJSON(p.Confirmed(), &c)
-	return ok && c.Version == version
 }
 
 func deleteTasks(ctx context.Context, o InstallOptions) {

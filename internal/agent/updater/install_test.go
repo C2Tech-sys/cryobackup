@@ -76,20 +76,25 @@ func handedOff(t *testing.T) (*fixture, *fakeRunner, *fakeService, InstallOption
 	return f, r, svc, o
 }
 
-func TestUpdateInstallRunsMsiexecAndRecordsTheExitCode(t *testing.T) {
-	f, r, _, o := handedOff(t)
-	r.answer = func(string, []string) (int, error) { return 1603, nil }
-	if err := RunInstall(context.Background(), o); err != nil {
-		t.Fatal(err)
-	}
-	p := f.readPending()
-	want := []string{"msiexec.exe", "/i", p.MSI, "/qn", "/norestart", "/l*v", f.paths.installLog(testTarget)}
-	if len(r.calls) != 1 || !slices.Equal(r.calls[0], want) {
-		t.Fatalf("calls %q, want %q", r.calls, want)
-	}
-	var res InstallResult
-	if ok, _ := readJSON(f.paths.InstallResult(), &res); !ok || res.Version != testTarget || res.ExitCode != 1603 {
-		t.Fatalf("install_result.json = %+v", res)
+func TestUpdateInstallRecordsItsResultInTheRecord(t *testing.T) {
+	for _, c := range []struct {
+		code  int
+		phase Phase
+	}{{0, PhaseInstalled}, {3010, PhaseInstalled}, {1603, PhaseInstallFailed}} {
+		f, r, _, o := handedOff(t)
+		r.answer = func(string, []string) (int, error) { return c.code, nil }
+		h := f.record()
+		if err := RunInstall(context.Background(), o, h.ID); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"msiexec.exe", "/i", h.MSI, "/qn", "/norestart", "/l*v", f.paths.installLog(testTarget)}
+		if len(r.calls) != 1 || !slices.Equal(r.calls[0], want) {
+			t.Fatalf("calls %q, want %q", r.calls, want)
+		}
+		got := f.record()
+		if got.Phase != c.phase || got.InstallExitCode == nil || *got.InstallExitCode != c.code {
+			t.Fatalf("exit %d: record %+v", c.code, got)
+		}
 	}
 }
 
@@ -103,38 +108,52 @@ func TestUpdateInstallWaitsOutAnotherInstallation(t *testing.T) {
 		}
 		return 0, nil
 	}
-	if err := RunInstall(context.Background(), o); err != nil {
+	if err := RunInstall(context.Background(), o, f.record().ID); err != nil {
 		t.Fatal(err)
 	}
-	var res InstallResult
-	if _, _ = readJSON(f.paths.InstallResult(), &res); res.ExitCode != 0 || n != 3 {
-		t.Fatalf("result %+v after %d calls", res, n)
+	if f.record().Phase != PhaseInstalled || n != 3 {
+		t.Fatalf("phase %s after %d calls", f.record().Phase, n)
 	}
 }
 
 func TestUpdateInstallRefusesAStagedFileThatChanged(t *testing.T) {
 	f, r, _, o := handedOff(t)
-	if err := os.WriteFile(f.readPending().MSI, []byte("swapped"), 0o600); err != nil {
+	if err := os.WriteFile(f.record().MSI, []byte("swapped"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := RunInstall(context.Background(), o); err != nil {
+	if err := RunInstall(context.Background(), o, f.record().ID); err != nil {
 		t.Fatal(err)
 	}
-	var res InstallResult
-	_, _ = readJSON(f.paths.InstallResult(), &res)
-	if len(r.calls) != 0 || res.ExitCode != -1 {
-		t.Fatalf("calls %q result %+v: a changed MSI must not be installed", r.calls, res)
+	h := f.record()
+	if len(r.calls) != 0 || h.Phase != PhaseInstallFailed || *h.InstallExitCode != -1 {
+		t.Fatalf("calls %q record %+v: a changed MSI must not be installed", r.calls, h)
 	}
 }
 
-func TestUpdateInstallWithoutAHandoffDoesNothing(t *testing.T) {
-	f := newFixture(t)
-	r := &fakeRunner{}
-	if err := RunInstall(context.Background(), InstallOptions{Paths: f.paths, Runner: r, Tasks: f.tasks}); err != nil {
+// The install task acts only on its own hand-off, in installing.
+func TestUpdateInstallActsOnlyOnItsOwnHandoff(t *testing.T) {
+	f, r, _, o := handedOff(t)
+	if err := RunInstall(context.Background(), o, "00000000000000ff"); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.calls) != 0 || fileExists(f.paths.InstallResult()) {
-		t.Fatal("ran without pending.json")
+	if len(r.calls) != 0 || f.record().Phase != PhaseInstalling {
+		t.Fatal("a task with another hand-off's id ran msiexec")
+	}
+	// The new version confirmed itself while msiexec was still returning:
+	// the install task's result does not overwrite confirmed.
+	r.answer = func(string, []string) (int, error) {
+		f.setPhase(PhaseConfirmed, nil)
+		return 0, nil
+	}
+	if err := RunInstall(context.Background(), o, f.record().ID); err != nil {
+		t.Fatal(err)
+	}
+	if f.record().Phase != PhaseConfirmed {
+		t.Fatalf("phase %s: the install task overwrote a confirmation", f.record().Phase)
+	}
+	f2 := newFixture(t)
+	if err := RunInstall(context.Background(), InstallOptions{Paths: f2.paths, Runner: r, Tasks: f2.tasks}, "00000000000000ff"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -143,19 +162,19 @@ func TestGuardBeforeTheDeadlineAndWhenConfirmed(t *testing.T) {
 	t.Run("before the deadline (the boot trigger)", func(t *testing.T) {
 		f, r, svc, o := handedOff(t)
 		f.clock.Add(20 * time.Minute)
-		out, err := RunGuard(ctx, o)
+		out, err := RunGuard(ctx, o, f.record().ID)
 		if out != GuardEarly || err != nil || len(r.calls) != 0 || svc.stops != 0 {
 			t.Fatalf("%s, %v, calls %q", out, err, r.calls)
 		}
-		if len(f.tasks.live()) != 2 {
-			t.Fatal("the tasks must stay before the deadline")
+		if len(f.tasks.live()) != 2 || f.record().Phase != PhaseInstalling {
+			t.Fatal("the tasks and the record must stay before the deadline")
 		}
 	})
 	t.Run("confirmed, after the deadline", func(t *testing.T) {
 		f, r, svc, o := handedOff(t)
-		_ = writeJSON(f.paths.Confirmed(), Confirmed{Version: testTarget, ConfirmedAt: t0})
+		f.setPhase(PhaseConfirmed, nil)
 		f.clock.Add(2 * time.Hour)
-		out, err := RunGuard(ctx, o)
+		out, err := RunGuard(ctx, o, f.record().ID)
 		if out != GuardConfirmed || err != nil || len(r.calls) != 0 || svc.stops != 0 {
 			t.Fatalf("%s, %v, calls %q", out, err, r.calls)
 		}
@@ -164,7 +183,7 @@ func TestGuardBeforeTheDeadlineAndWhenConfirmed(t *testing.T) {
 		f := newFixture(t)
 		f.tasks.defs = map[string]TaskDef{TaskGuard: {}, TaskInstall: {}}
 		r := &fakeRunner{}
-		out, err := RunGuard(ctx, InstallOptions{Paths: f.paths, Runner: r, Tasks: f.tasks, Service: &fakeService{}})
+		out, err := RunGuard(ctx, InstallOptions{Paths: f.paths, Runner: r, Tasks: f.tasks, Service: &fakeService{}}, "00000000000000ff")
 		if out != GuardNothing || err != nil || len(r.calls) != 0 || len(f.tasks.live()) != 0 {
 			t.Fatalf("%s, %v, tasks %v", out, err, f.tasks.live())
 		}
@@ -174,33 +193,37 @@ func TestGuardBeforeTheDeadlineAndWhenConfirmed(t *testing.T) {
 func TestGuardRollsBackAnUnconfirmedUpdate(t *testing.T) {
 	cases := []struct {
 		name       string
-		result     *InstallResult
+		phase      Phase
 		wantReason api.UpdateReason
 		wantExit   *int
 	}{
-		{"not confirmed (installed, never checked in)", &InstallResult{Version: testTarget, ExitCode: 0}, api.UpdateReasonNotConfirmed, nil},
-		{"not confirmed (no install result)", nil, api.UpdateReasonNotConfirmed, nil},
-		{"install failed", &InstallResult{Version: testTarget, ExitCode: 1603}, api.UpdateReasonInstallFailed, ptr(1603)},
+		{"not confirmed (installed, never checked in)", PhaseInstalled, api.UpdateReasonNotConfirmed, nil},
+		{"not confirmed (the install task never reported)", PhaseInstalling, api.UpdateReasonNotConfirmed, nil},
+		{"install failed and the old agent never cleared it", PhaseInstallFailed, api.UpdateReasonInstallFailed, ptr(1603)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f, r, svc, o := handedOff(t)
-			if c.result != nil {
-				_ = writeJSON(f.paths.InstallResult(), *c.result)
+			switch c.phase {
+			case PhaseInstalled:
+				f.setPhase(PhaseInstalled, func(h *Handoff) { h.InstallExitCode = ptr(0) })
+			case PhaseInstallFailed:
+				f.installFailed(1603)
 			}
 			r.answer = func(_ string, args []string) (int, error) {
-				if args[0] == "/x" && c.result == nil {
+				if args[0] == "/x" && c.phase != PhaseInstalled {
 					return exitUnknownProduct, nil // the new version never got installed
 				}
 				return 0, nil
 			}
+			id := f.record().ID
 			f.clock.Add(31 * time.Minute)
-			out, err := RunGuard(context.Background(), o)
+			out, err := RunGuard(context.Background(), o, id)
 			if out != GuardRolledBack || err != nil {
 				t.Fatalf("%s, %v", out, err)
 			}
-			p := f.readPending()
-			want := []string{"/x " + filepath.Base(p.MSI), "/i " + filepath.Base(p.RollbackMSI)}
+			h := f.record()
+			want := []string{"/x " + filepath.Base(h.MSI), "/i " + filepath.Base(h.RollbackMSI)}
 			if got := r.msiexecCalls(); !slices.Equal(got, want) {
 				t.Fatalf("msiexec calls %q, want %q", got, want)
 			}
@@ -215,27 +238,25 @@ func TestGuardRollsBackAnUnconfirmedUpdate(t *testing.T) {
 			if svc.stops != 1 || svc.starts != 1 {
 				t.Fatalf("service stops %d starts %d", svc.stops, svc.starts)
 			}
-			var rb RolledBack
-			if ok, _ := readJSON(f.paths.RolledBack(), &rb); !ok || rb.Version != testTarget || rb.From != testRunning ||
-				rb.Reason != c.wantReason || !sameExit(rb.InstallExitCode, c.wantExit) {
-				t.Fatalf("rolled_back.json = %+v", rb)
+			if h.Phase != PhaseRolledBack || h.Reason != c.wantReason || h.GuardAttempts != 1 {
+				t.Fatalf("record %+v", h)
 			}
-			if len(f.tasks.live()) != 0 || fileExists(f.paths.RollbackLock()) {
-				t.Fatalf("tasks %v lock %v", f.tasks.live(), fileExists(f.paths.RollbackLock()))
+			if len(f.tasks.live()) != 0 || f.ev.count(EventRolledBack) != 1 {
+				t.Fatalf("tasks %v events %v", f.tasks.live(), f.ev.ids())
 			}
-			if f.ev.count(EventRolledBack) != 1 {
-				t.Fatalf("events %v", f.ev.ids())
-			}
-			// The restored agent reports it.
+			// The restored agent reports it and clears the record.
+			f.host.Release()
 			f.restart(testRunning)
 			f.u.Startup(context.Background())
 			s := f.wantState(api.UpdateRolledBack, c.wantReason)
 			if !sameExit(s.InstallExitCode, c.wantExit) {
 				t.Fatalf("status %+v", *s)
 			}
+			if fileExists(f.paths.Handoff()) || f.host.isHeld() {
+				t.Fatal("the rolled_back record is left, or the runs held")
+			}
 			// A second guard run (a task left behind) does nothing.
-			out, _ = RunGuard(context.Background(), o)
-			if out != GuardNothing {
+			if out, _ = RunGuard(context.Background(), o, id); out != GuardNothing || len(r.msiexecCalls()) != 2 {
 				t.Fatalf("second guard run: %s", out)
 			}
 		})
@@ -247,17 +268,17 @@ func ptr(i int) *int { return &i }
 func TestGuardFailuresAreLoudAndBounded(t *testing.T) {
 	t.Run("the rollback copy changed", func(t *testing.T) {
 		f, r, _, o := handedOff(t)
-		_ = os.WriteFile(f.readPending().RollbackMSI, []byte("swapped"), 0o600)
+		_ = os.WriteFile(f.record().RollbackMSI, []byte("swapped"), 0o600)
 		f.clock.Add(31 * time.Minute)
-		out, err := RunGuard(context.Background(), o)
-		if out != GuardFailed || err == nil || len(r.calls) != 0 {
-			t.Fatalf("%s, %v, calls %q", out, err, r.calls)
+		out, err := RunGuard(context.Background(), o, f.record().ID)
+		if out != GuardFailed || err == nil || len(r.calls) != 0 || f.record().Phase != PhaseRollingBack {
+			t.Fatalf("%s, %v, calls %q, phase %s", out, err, r.calls, f.record().Phase)
 		}
 		if f.ev.count(EventGuardFailed) != 1 {
 			t.Fatalf("events %v", f.ev.ids())
 		}
 	})
-	t.Run("the reinstall fails: retried at boot, three times at most", func(t *testing.T) {
+	t.Run("the reinstall fails: retried by the next runs, then given up", func(t *testing.T) {
 		f, r, _, o := handedOff(t)
 		r.answer = func(_ string, args []string) (int, error) {
 			if args[0] == "/i" {
@@ -265,30 +286,27 @@ func TestGuardFailuresAreLoudAndBounded(t *testing.T) {
 			}
 			return 0, nil
 		}
+		id := f.record().ID
 		f.clock.Add(31 * time.Minute)
 		for i := 1; i <= maxGuardAttempts; i++ {
-			out, err := RunGuard(context.Background(), o)
-			if out != GuardFailed || err == nil {
+			out, err := RunGuard(context.Background(), o, id)
+			if err == nil || (i < maxGuardAttempts && out != GuardFailed) || (i == maxGuardAttempts && out != GuardGaveUp) {
 				t.Fatalf("attempt %d: %s, %v", i, out, err)
 			}
-			if i < maxGuardAttempts && len(f.tasks.live()) != 2 {
-				t.Fatalf("attempt %d: the tasks must stay for the next boot", i)
+			if i < maxGuardAttempts && (len(f.tasks.live()) != 2 || f.record().Phase != PhaseRollingBack) {
+				t.Fatalf("attempt %d: the tasks and rolling_back must stay for the next run", i)
 			}
+			f.clock.Add(GuardRepeat)
 		}
-		if len(f.tasks.live()) != 0 {
-			t.Fatal("the guard does not give up")
+		h := f.record()
+		if h.Phase != PhaseGuardFailed || h.GuardStep != "reinstall" || h.GuardExitCode != 1603 || h.Reason != api.UpdateReasonNotConfirmed {
+			t.Fatalf("record %+v", h)
 		}
-		if f.ev.count(EventGuardFailed) != maxGuardAttempts || fileExists(f.paths.RolledBack()) {
-			t.Fatalf("events %v", f.ev.ids())
+		if len(f.tasks.live()) != 0 || f.ev.count(EventGuardFailed) != maxGuardAttempts {
+			t.Fatalf("tasks %v events %v", f.tasks.live(), f.ev.ids())
 		}
-	})
-	t.Run("a confirmation written just before the claim wins", func(t *testing.T) {
-		f, r, _, o := handedOff(t)
-		f.clock.Add(31 * time.Minute)
-		_ = writeJSON(f.paths.Confirmed(), Confirmed{Version: testTarget})
-		out, _ := RunGuard(context.Background(), o)
-		if out != GuardConfirmed || len(r.calls) != 0 || fileExists(f.paths.RollbackLock()) {
-			t.Fatalf("%s, calls %q", out, r.calls)
+		if out, _ := RunGuard(context.Background(), o, id); out != GuardNothing {
+			t.Fatalf("a run after giving up: %s", out)
 		}
 	})
 }

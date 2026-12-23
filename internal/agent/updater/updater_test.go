@@ -76,20 +76,21 @@ func TestHappyPathHandsOffToTheTwoTasks(t *testing.T) {
 	if b, err := os.ReadFile(f.paths.GuardExe()); err != nil || string(b) != "the running agent executable" {
 		t.Fatalf("guard copy: %q, %v", b, err)
 	}
-	p := f.readPending()
+	p := f.record()
 	if p.From != testRunning || p.To != testTarget || p.MSI != staged || p.MSISHA256 != sha(f.msi) || p.Attempt != 1 ||
 		!p.HandoffAt.Equal(t0) || !p.Deadline.Equal(t0.Add(30*time.Minute)) ||
-		filepath.Base(p.RollbackMSI) != "cryobackup-agent-0.4.2.msi" || p.RollbackSHA256 == "" {
-		t.Fatalf("pending.json = %+v", p)
+		filepath.Base(p.RollbackMSI) != "cryobackup-agent-0.4.2.msi" || p.RollbackSHA256 == "" ||
+		p.Phase != PhaseInstalling || !IsHandoffID(p.ID) {
+		t.Fatalf("handoff.json = %+v", p)
 	}
 	g, ok := f.tasks.defs[TaskGuard]
 	if !ok || g.Exe != f.paths.GuardExe() || !g.At.Equal(p.Deadline) || !g.AtBoot || g.AtRegistration ||
-		!slices.Equal(g.Args, []string{"update-guard", "--state-dir", f.paths.Layout.Root}) {
+		!slices.Equal(g.Args, []string{"update-guard", "--state-dir", f.paths.Layout.Root, "--handoff", p.ID}) {
 		t.Fatalf("guard task = %+v", g)
 	}
 	in, ok := f.tasks.defs[TaskInstall]
 	if !ok || in.Exe != f.paths.GuardExe() || !in.AtRegistration || in.AtBoot || !in.At.IsZero() ||
-		!slices.Equal(in.Args, []string{"update-install", "--state-dir", f.paths.Layout.Root}) {
+		!slices.Equal(in.Args, []string{"update-install", "--state-dir", f.paths.Layout.Root, "--handoff", p.ID}) {
 		t.Fatalf("install task = %+v", in)
 	}
 	if !slices.Equal(f.tasks.created, []string{TaskGuard, TaskInstall}) {
@@ -210,7 +211,7 @@ func TestEveryFailureReasonIsReportedAndValid(t *testing.T) {
 			if live := f.tasks.live(); len(live) != 0 {
 				t.Fatalf("tasks left: %v", live)
 			}
-			if fileExists(f.paths.Pending()) {
+			if fileExists(f.paths.Handoff()) {
 				t.Fatal("pending.json left after a failure")
 			}
 			// No tight loop: the next normal check inside the backoff does
@@ -363,7 +364,7 @@ func TestWaitingRules(t *testing.T) {
 		if s2 := f.wantState(api.UpdateWaiting, api.UpdateReasonWindow); !s2.Since.Equal(s.Since) {
 			t.Fatal("since moved while the reason stayed")
 		}
-		if fileExists(f.paths.Pending()) || f.host.isHeld() {
+		if fileExists(f.paths.Handoff()) || f.host.isHeld() {
 			t.Fatal("handed off outside the window")
 		}
 	})
@@ -397,7 +398,7 @@ func TestWaitingRules(t *testing.T) {
 		f.u.o.Host = h
 		f.u.Advance(ctx)
 		f.wantState(api.UpdateWaiting, api.UpdateReasonBusy)
-		if fileExists(f.paths.Pending()) {
+		if fileExists(f.paths.Handoff()) {
 			t.Fatal("handed off without the hold")
 		}
 	})
@@ -443,7 +444,7 @@ func TestRollbackCopyRule(t *testing.T) {
 			if f.ev.count(EventNoRollback) != 1 || !strings.Contains(f.log.String(), "no verified rollback copy") {
 				t.Fatalf("events %v / log %s: the missing rollback copy is not named", f.ev.ids(), f.log)
 			}
-			if fileExists(f.paths.Pending()) || len(f.tasks.created) != 0 || fileExists(f.paths.GuardExe()) {
+			if fileExists(f.paths.Handoff()) || len(f.tasks.created) != 0 || fileExists(f.paths.GuardExe()) {
 				t.Fatal("the update started without a rollback copy")
 			}
 			if !fileExists(f.paths.Staged(testMSIName)) {
@@ -473,15 +474,13 @@ func TestInstallFailedWhileTheOldServiceRuns(t *testing.T) {
 	f.toInstalling()
 	f.u.PollInstall(ctx)
 	f.wantState(api.UpdateInstalling, "") // no result yet
-	if err := writeJSON(f.paths.InstallResult(), InstallResult{Version: testTarget, ExitCode: 1603, FinishedAt: t0}); err != nil {
-		t.Fatal(err)
-	}
+	f.installFailed(1603)
 	f.u.PollInstall(ctx)
 	s := f.wantState(api.UpdateFailed, api.UpdateReasonInstallFailed)
 	if s.InstallExitCode == nil || *s.InstallExitCode != 1603 {
 		t.Fatalf("install_exit_code %v", s.InstallExitCode)
 	}
-	if len(f.tasks.live()) != 0 || f.host.isHeld() || fileExists(f.paths.Pending()) || fileExists(f.paths.InstallResult()) {
+	if len(f.tasks.live()) != 0 || f.host.isHeld() || fileExists(f.paths.Handoff()) {
 		t.Fatalf("not cleaned up: tasks %v held %v", f.tasks.live(), f.host.isHeld())
 	}
 	if n := dirNames(t, f.paths.StagingDir()); len(n) != 0 {
@@ -512,7 +511,7 @@ func TestOldAgentRestartedDuringItsHandoff(t *testing.T) {
 	if len(f.console.releaseQ) != 1 {
 		t.Fatal("checked during the hand-off")
 	}
-	_ = writeJSON(f.paths.InstallResult(), InstallResult{Version: testTarget, ExitCode: 1603})
+	f.installFailed(1603)
 	f.u.PollInstall(ctx)
 	f.wantState(api.UpdateFailed, api.UpdateReasonInstallFailed)
 	if f.host.isHeld() {
@@ -526,7 +525,7 @@ func TestHandoffGivenUpPastTheDeadline(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	f.toInstalling()
-	_ = writeJSON(f.paths.InstallResult(), InstallResult{Version: testTarget, ExitCode: 0})
+	f.setPhase(PhaseInstalled, nil)
 	f.clock.Add(40 * time.Minute)
 	f.u.PollInstall(ctx)
 	f.wantState(api.UpdateInstalling, "")
@@ -543,13 +542,13 @@ func TestNewVersionConfirmsAfterItsFirstCheckIn(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	f.toInstalling()
-	oldCopy := f.readPending().RollbackMSI
-	_ = writeJSON(f.paths.InstallResult(), InstallResult{Version: testTarget, ExitCode: 0})
+	oldCopy := f.record().RollbackMSI
+	f.setPhase(PhaseInstalled, nil)
 	// Windows Installer replaced the agent: the new version starts.
 	f.restart(testTarget)
 	f.u.Startup(ctx)
 	f.wantState(api.UpdateInstalling, "")
-	if fileExists(f.paths.Confirmed()) {
+	if f.record().Phase != PhaseInstalled {
 		t.Fatal("confirmed before a check-in")
 	}
 	f.u.CheckedIn(f.u.Status())
@@ -572,10 +571,8 @@ func TestNewVersionConfirmsAfterItsFirstCheckIn(t *testing.T) {
 			t.Fatalf("%s: %v", d, n)
 		}
 	}
-	for _, p := range []string{f.paths.Pending(), f.paths.InstallResult(), f.paths.Confirmed()} {
-		if fileExists(p) {
-			t.Fatalf("%s left", p)
-		}
+	if fileExists(f.paths.Handoff()) {
+		t.Fatal("the hand-off record is left")
 	}
 	if f.ev.count(EventUpdated) != 1 {
 		t.Fatalf("events %v", f.ev.ids())
@@ -589,22 +586,29 @@ func TestNewVersionConfirmsAfterItsFirstCheckIn(t *testing.T) {
 	}
 }
 
-// A guard that has claimed the rollback wins over a late confirmation.
-func TestConfirmationYieldsToAGuardThatClaimedTheRollback(t *testing.T) {
+// A guard that is rolling back wins over a late confirmation.
+func TestConfirmationYieldsToAGuardThatIsRollingBack(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	f.toInstalling()
 	f.restart(testTarget)
 	f.u.Startup(ctx)
-	_ = writeJSON(f.paths.RollbackLock(), rollbackLock{At: t0, Attempts: 1})
+	f.setPhase(PhaseRollingBack, func(h *Handoff) { h.GuardAttempts = 1 })
 	f.u.CheckedIn(f.u.Status())
 	f.wantState(api.UpdateInstalling, "")
-	if fileExists(f.paths.Confirmed()) {
+	if f.record().Phase != PhaseRollingBack {
 		t.Fatal("confirmed during a rollback")
 	}
-	_ = os.Remove(f.paths.RollbackLock())
+	// The rollback gives up (the new version was never removed): it confirms.
+	f.setPhase(PhaseGuardFailed, func(h *Handoff) { h.GuardStep, h.GuardExitCode = "uninstall", 1603 })
 	f.u.CheckedIn(f.u.Status())
 	f.wantState(api.UpdateUpdated, "")
+	if f.ev.count(EventGuardFailed) != 1 {
+		t.Fatalf("the failed rollback is not reported: %v", f.ev.ids())
+	}
+	if n := dirNames(t, f.paths.CurrentDir()); !slices.Equal(n, []string{testMSIName}) {
+		t.Fatalf("update\\current %v: the confirmed version's MSI must be the rollback copy", n)
+	}
 }
 
 // The restored agent reports rolled_back and never installs that version
@@ -614,16 +618,16 @@ func TestRolledBackVersionIsNotRetriedUntilTheOperatorAsks(t *testing.T) {
 	ctx := context.Background()
 	f.toInstalling()
 	exit := 1603
-	_ = writeJSON(f.paths.RolledBack(), RolledBack{Version: testTarget, From: testRunning, Reason: api.UpdateReasonInstallFailed,
-		InstallExitCode: &exit, Attempt: 1, At: t0})
+	f.setPhase(PhaseRolledBack, func(h *Handoff) { h.Reason, h.InstallExitCode = api.UpdateReasonInstallFailed, &exit })
+	f.host.Release()
 	f.restart(testRunning)
 	f.u.Startup(ctx)
 	s := f.wantState(api.UpdateRolledBack, api.UpdateReasonInstallFailed)
 	if s.InstallExitCode == nil || *s.InstallExitCode != 1603 {
 		t.Fatalf("status %+v", *s)
 	}
-	if f.ev.count(EventRolledBack) != 1 || fileExists(f.paths.RolledBack()) || fileExists(f.paths.Pending()) {
-		t.Fatal("rolled_back.json not taken over")
+	if f.ev.count(EventRolledBack) != 1 || fileExists(f.paths.Handoff()) || f.host.isHeld() {
+		t.Fatal("the rolled_back record is not taken over and cleared")
 	}
 	for i := 0; i < 3; i++ {
 		f.clock.Add(25 * time.Hour)
@@ -670,7 +674,8 @@ func TestSelfUpdateOff(t *testing.T) {
 	}
 	// It still confirms a hand-off made by an earlier build (a new build
 	// that is misbuilt must not be rolled back for that).
-	_ = writeJSON(f.paths.Pending(), Pending{From: testRunning, To: "0.5.0", MSI: f.paths.Staged(testMSIName), Attempt: 1})
+	_ = writeJSON(f.paths.Handoff(), Handoff{ID: "00000000000000aa", Phase: PhaseInstalled, From: testRunning, To: "0.5.0",
+		MSI: f.paths.Staged(testMSIName), Attempt: 1})
 	f.opts.Trust.Version = testTarget
 	f.u = New(f.opts)
 	f.u.Startup(context.Background())
@@ -698,7 +703,7 @@ func TestPassiveUpdaterChangesNothing(t *testing.T) {
 	f.u.Check(context.Background(), true)
 	f.wantState(api.UpdateInstalling, "")
 	after, _ := os.ReadFile(f.paths.State())
-	if string(before) != string(after) || fileExists(f.paths.Confirmed()) {
+	if string(before) != string(after) || f.record().Phase != PhaseInstalling {
 		t.Fatal("a one-shot process changed the update state")
 	}
 }
@@ -737,13 +742,13 @@ func TestRunLoopHandsOffAfterTheFirstCheckIn(t *testing.T) {
 	}
 	f.u.CheckedIn(nil)
 	deadline := time.Now().Add(20 * time.Second)
-	for !fileExists(f.paths.Pending()) {
+	for !fileExists(f.paths.Handoff()) {
 		if time.Now().After(deadline) {
 			t.Fatalf("no hand-off within 20 s; log:\n%s", f.log)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	_ = writeJSON(f.paths.InstallResult(), InstallResult{Version: testTarget, ExitCode: 1618})
+	f.installFailed(1618)
 	for {
 		if s := f.u.Status(); s != nil && s.State == api.UpdateFailed {
 			break

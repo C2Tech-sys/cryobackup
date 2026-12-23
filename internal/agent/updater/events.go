@@ -63,3 +63,8 @@ func msgGuardFailed(to, from string, step string, exit int) string {
 	return "self-update guard: putting " + from + " back in place of " + to + " failed at " + step + " (msiexec exit " + strconv.Itoa(exit) +
 		"); the guard tries again at its next run (every 10 minutes and at boot), " + strconv.Itoa(maxGuardAttempts) + " times in all"
 }
+
+func msgGuardFailedThenConfirmed(to, step string, exit int) string {
+	return "self-update: an earlier rollback of " + to + " failed at " + step + " (msiexec exit " + strconv.Itoa(exit) +
+		") and was given up; " + to + " runs and confirmed itself"
+}

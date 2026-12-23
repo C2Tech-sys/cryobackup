@@ -35,24 +35,35 @@
 //     (ProductVersion X.Y.Z) that passes the same Authenticode rule; without
 //     one the update does not start (failed, internal; Event Log 1038).
 //  7. Hand-off: copy the running executable to update\guard\
-//     cryo-agent-guard.exe, write pending.json, register the guard task (at
-//     the deadline, handoff + 30 min in whole seconds, then every 10
-//     minutes, and at boot) and the install task (at once). Status installing. If msiexec fails while this agent still
-//     runs, install_result.json says so: failed, install_failed with the exit
-//     code; both tasks and the staged files go.
-//  8. Confirmation: the new agent finds pending.json naming its version and,
-//     after its first accepted check-in, writes confirmed.json, deletes both
+//     cryo-agent-guard.exe, write update\handoff.json (phase installing, a
+//     fresh random id), register the guard task (at the deadline, handoff +
+//     30 min in whole seconds, then every 10 minutes, and at boot) and the
+//     install task (at once), both carrying the id. Status installing.
+//  8. Install task (update-install): msiexec /i, then installing ->
+//     installed or install_failed with the exit code. The old agent, if it
+//     still runs, reports install_failed and clears the record.
+//  9. Confirmation: the new agent finds the record naming its version
+//     (installing, installed, or guard_failed: never removed) and, after
+//     its first accepted check-in, moves it to confirmed, deletes both
 //     tasks, keeps the new MSI as update\current\'s rollback copy, clears
-//     staging and the guard copy, and reports updated.
-//  9. Guard (update-guard): nothing to do when confirmed or before the
-//     deadline (a run up to 2 minutes early waits for it). Otherwise roll back (stop the service, msiexec /x the new
-//     MSI, msiexec /i the rollback copy, start the service), write
-//     rolled_back.json and delete both tasks. The restored agent reports
-//     rolled_back and keeps the version in its local record: a normal check
-//     never installs it again; only update_agent naming it clears it. A
-//     rollback that fails 3 times ends in guard_failed.json: the agent
-//     reports failed with the reason and stays updatable; a claim
-//     (rollback.lock) past 3 attempts or 2 hours old is stale and ignored.
+//     staging and the guard copy and the record, and reports updated.
+//  10. Guard (update-guard): nothing to do when confirmed, ended, another
+//     hand-off's, or before the deadline (a run up to 2 minutes early waits
+//     for it and then decides on the record as it is then). Otherwise, with
+//     the lock held throughout: rolling_back, stop the service, msiexec /x
+//     the new MSI, msiexec /i the rollback copy, start the service,
+//     rolled_back, delete both tasks. A failed rollback stays rolling_back
+//     for the next run; the third failure ends in guard_failed. The agent
+//     that runs reports rolled_back (and keeps the version in its local
+//     record: a normal check never installs it again; only update_agent
+//     naming it clears it) or failed with the reason, clears the record and
+//     stays updatable.
+//
+// handoff.go has the phase diagram. The record is the only hand-off state:
+// one file written atomically (temporary file, flushed, renamed), changed only
+// by a compare-and-swap on its id and phase under one exclusive OS lock
+// (LockFileEx on update\handoff.lock), which the OS releases when its holder
+// exits or crashes. Nothing about the lock is in a file's contents.
 //
 // A release response that fails release.Verify is never trusted: its version
 // appears only when it is a release X.Y.Z ("unknown" otherwise), it never
@@ -63,19 +74,16 @@
 //
 //	state.json           State: the heartbeat's status, whether it was reported,
 //	                     the retry time, the forced version, the rolled-back record
+//	handoff.json         Handoff: id, phase, from, to, msi, msi_sha256, rollback_msi,
+//	                     rollback_sha256, handoff_at, deadline, attempt, reason,
+//	                     install_exit_code, guard_attempts, guard_step,
+//	                     guard_exit_code, uninstall_exit_code, reinstall_exit_code,
+//	                     updated_at
+//	handoff.lock         the lock file (empty; the lock is the OS's)
 //	staging\<name>.part  the download in progress
 //	staging\<name>       the downloaded MSI, size and hash verified
 //	current\<name>.msi   the running version's MSI: the rollback copy
 //	guard\cryo-agent-guard.exe  the old agent executable the tasks run
-//	pending.json         Pending: from, to, msi, msi_sha256, rollback_msi,
-//	                     rollback_sha256, handoff_at, deadline, attempt
-//	install_result.json  InstallResult: version, exit_code, finished_at
-//	confirmed.json       Confirmed: version, confirmed_at
-//	rolled_back.json     RolledBack: version, from, reason, install_exit_code,
-//	                     uninstall_exit_code, reinstall_exit_code, attempt, at
-//	rollback.lock        the guard's claim: at, attempts
-//	guard_failed.json    GuardFailedRecord: version, from, reason, install_exit_code,
-//	                     step, exit_code, attempts, attempt, at
 //	task-*.xml           a task definition, only while schtasks reads it
 //
 // msiexec logs go to logs\update-install-<v>.log, update-uninstall-<v>.log and

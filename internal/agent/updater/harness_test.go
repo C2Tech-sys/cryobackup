@@ -488,14 +488,36 @@ func (f *fixture) toInstalling() {
 	f.wantState(api.UpdateInstalling, "")
 }
 
-func (f *fixture) readPending() Pending {
+func (f *fixture) record() Handoff {
 	f.t.Helper()
-	var p Pending
-	ok, err := readJSON(f.paths.Pending(), &p)
+	h, ok, err := f.paths.readHandoff()
 	if err != nil || !ok {
-		f.t.Fatalf("pending.json: ok=%v err=%v", ok, err)
+		f.t.Fatalf("handoff.json: ok=%v err=%v", ok, err)
 	}
-	return p
+	return h
+}
+
+// setPhase is another actor's transition (the install task, the guard): a
+// compare-and-swap on the current record's id from its current phase.
+func (f *fixture) setPhase(phase Phase, mod func(*Handoff)) Handoff {
+	f.t.Helper()
+	cur := f.record()
+	h, _, err := f.paths.transition(context.Background(), cur.ID, []Phase{cur.Phase}, f.clock.Now(), func(h *Handoff) error {
+		h.Phase = phase
+		if mod != nil {
+			mod(h)
+		}
+		return nil
+	})
+	if err != nil {
+		f.t.Fatalf("transition to %s: %v", phase, err)
+	}
+	return h
+}
+
+func (f *fixture) installFailed(code int) {
+	f.t.Helper()
+	f.setPhase(PhaseInstallFailed, func(h *Handoff) { h.InstallExitCode, h.Reason = &code, api.UpdateReasonInstallFailed })
 }
 
 func fileExists(path string) bool {
