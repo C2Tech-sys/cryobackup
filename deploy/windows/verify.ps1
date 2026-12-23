@@ -38,6 +38,11 @@ $script:failed = 0
 function Say($m)  { Write-Host "verify: $m" }
 function Bad($m)  { Write-Host "verify: FAIL: $m"; $script:failed++ }
 function Good($m) { Write-Host "verify: ok: $m" }
+# Every native call whose exit code decides ok or FAIL clears $LASTEXITCODE first
+# and runs inside try/catch: a program that cannot be started is a
+# non-terminating error here ('Continue') that leaves $LASTEXITCODE as the
+# PREVIOUS program set it, so a stale 0 would print "ok" for a check that never
+# ran. Cleared, it stays $null, which no "-eq 0" accepts.
 
 # ---- discovery ---------------------------------------------------------------
 $pin = Read-ResticPin (Join-Path $PSScriptRoot 'restic.pin')
@@ -158,7 +163,8 @@ try {
                 if ($missing.Count -eq 0) { Good "cryo-agent.exe carries the self-update trust anchors ($($want.Count - [int][bool]$Publisher) key(s) and the publisher)" }
                 else { Bad "cryo-agent.exe does not carry $($missing.Count) of the self-update trust anchors set in CRYO_RELEASE_PUBLIC_KEYS / CRYO_RELEASE_PUBLISHER" }
             }
-            $ver = & $agent.FullName version
+            $ver = $null; $global:LASTEXITCODE = $null
+            try { $ver = & $agent.FullName version } catch { $ver = "could not be started: $($_.Exception.Message)" }
             if ($LASTEXITCODE -eq 0 -and "$ver" -like 'cryo-agent *') { Good "cryo-agent.exe runs: $ver" } else { Bad "cryo-agent.exe version failed: $ver" }
 
             $dll = Join-Path $tmp 'cryoca.dll'
@@ -200,20 +206,34 @@ if (-not $hasMan -and -not $hasSig) {
     Bad 'a release manifest is beside the MSI but CRYO_RELEASE_PUBLIC_KEYS is not set: it cannot be checked'
 } else {
     $toolDir = $null
-    if (-not $ReleaseTool) {
+    if ($ReleaseTool) {
+        # A named tool must be an existing file; it is used by its full path.
+        if (Test-Path -LiteralPath $ReleaseTool -PathType Leaf) {
+            $ReleaseTool = (Resolve-Path -LiteralPath $ReleaseTool).Path
+        } else {
+            Bad "CRYO_VERIFY_RELEASE_TOOL does not name a file: the release manifest was NOT checked"
+            $ReleaseTool = $null
+        }
+    } else {
         $toolDir = Join-Path ([IO.Path]::GetTempPath()) ('cryo-verify-tool-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $toolDir | Out-Null
         $ReleaseTool = Join-Path $toolDir 'cryo-release.exe'
         $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH }
         $env:GOOS = $null; $env:GOARCH = $null
         Push-Location (Join-Path $PSScriptRoot '..\..')
-        try { & go build -trimpath -o $ReleaseTool ./cmd/cryo-release } finally { Pop-Location; $env:GOOS = $saved.GOOS; $env:GOARCH = $saved.GOARCH }
-        if ($LASTEXITCODE -ne 0) { $ReleaseTool = $null; Bad 'cryo-release could not be built to check the release (go build ./cmd/cryo-release)' }
+        $global:LASTEXITCODE = $null
+        try { & go build -trimpath -o $ReleaseTool ./cmd/cryo-release }
+        catch { Write-Host "verify: go could not be started: $($_.Exception.Message)" }
+        finally { Pop-Location; $env:GOOS = $saved.GOOS; $env:GOARCH = $saved.GOARCH }
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $ReleaseTool -PathType Leaf)) { $ReleaseTool = $null; Bad 'cryo-release could not be built to check the release (go build ./cmd/cryo-release)' }
     }
     try {
         if ($ReleaseTool) {
-            & $ReleaseTool verify --pub $ReleaseKeys --manifest $manifest --sig $signature --msi $Msi
-            if ($LASTEXITCODE -eq 0) { Good "the release manifest and signature verify against CRYO_RELEASE_PUBLIC_KEYS and match the MSI" }
+            $global:LASTEXITCODE = $null
+            $launch = $null
+            try { & $ReleaseTool verify --pub $ReleaseKeys --manifest $manifest --sig $signature --msi $Msi } catch { $launch = $_.Exception.Message }
+            if ($launch -or $null -eq $LASTEXITCODE) { Bad "cryo-release could not be started ($ReleaseTool): the release manifest was NOT checked$(if ($launch) { " ($launch)" })" }
+            elseif ($LASTEXITCODE -eq 0) { Good "the release manifest and signature verify against CRYO_RELEASE_PUBLIC_KEYS and match the MSI" }
             else { Bad "the release manifest or signature does not verify, or does not match the MSI (cryo-release exit $LASTEXITCODE)" }
             try {
                 $m = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json

@@ -66,6 +66,12 @@ function Remove-ToolsDir {
     if ($script:ToolsDir) { Remove-Item -LiteralPath $script:ToolsDir -Recurse -Force -ErrorAction SilentlyContinue; $script:ToolsDir = $null }
 }
 function Die($code, $m) { Write-Host "build: FAILED: $m"; Remove-ToolsDir; exit $code }
+# Every native call whose exit code decides pass or fail clears $LASTEXITCODE
+# first and runs inside try/catch. A program that cannot be started (missing,
+# not executable) is a non-terminating error under 'Continue' that leaves
+# $LASTEXITCODE as the PREVIOUS program set it, so a stale 0 would read as
+# success; cleared, it stays $null, which every "-ne 0" check refuses. A
+# terminating launch error is caught and dies with the step's own exit code.
 
 . (Join-Path $PSScriptRoot 'pin.ps1')
 
@@ -156,16 +162,19 @@ if (-not $ReleaseKeys -and -not $Publisher) {
     $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
     $env:GOOS = $null; $env:GOARCH = $null; $env:CGO_ENABLED = '0'
     Push-Location $RepoRoot
+    $rc = $null; $global:LASTEXITCODE = $null
     try {
         & go build -trimpath -o $ReleaseTool ./cmd/cryo-release
         $rc = $LASTEXITCODE
+    } catch { $rc = $null; Write-Host "build: go could not be started: $($_.Exception.Message)"
     } finally {
         Pop-Location
         $env:GOOS = $saved.GOOS; $env:GOARCH = $saved.GOARCH; $env:CGO_ENABLED = $saved.CGO_ENABLED
     }
-    if ($rc -ne 0) { Die 4 'go build of cryo-release.exe failed' }
+    if ($rc -ne 0 -or -not (Test-Path -LiteralPath $ReleaseTool -PathType Leaf)) { Die 4 'go build of cryo-release.exe failed' }
     # Canonical form, one per line; a malformed or repeated key is exit 2 here.
-    $canon = @(& $ReleaseTool keys --pub $ReleaseKeys)
+    $global:LASTEXITCODE = $null
+    try { $canon = @(& $ReleaseTool keys --pub $ReleaseKeys) } catch { Die 4 "cryo-release could not be started: $($_.Exception.Message)" }
     if ($LASTEXITCODE -ne 0) { Die 2 'CRYO_RELEASE_PUBLIC_KEYS is not a list of release public keys (cryo-release keys says why, above)' }
     $ReleaseKeys = ($canon | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ','
     $ids = @($canon | ForEach-Object { ("$_".Trim() -split ':')[1] })
@@ -186,7 +195,8 @@ if (-not $ReleaseKeys -and -not $Publisher) {
         if (-not (Test-Path -LiteralPath $ReleaseKey -PathType Leaf)) { Die 2 'CRYO_RELEASE_KEY does not name a file' }
         if ($PassFile -and -not (Test-Path -LiteralPath $PassFile -PathType Leaf)) { Die 2 'CRYO_RELEASE_PASSPHRASE_FILE does not name a file' }
         # The key file's public half needs no passphrase.
-        $signingPub = "$(& $ReleaseTool pubkey --key $ReleaseKey)".Trim()
+        $global:LASTEXITCODE = $null
+        try { $signingPub = "$(& $ReleaseTool pubkey --key $ReleaseKey)".Trim() } catch { Die 4 "cryo-release could not be started: $($_.Exception.Message)" }
         if ($LASTEXITCODE -ne 0 -or -not $signingPub) { Die 2 'CRYO_RELEASE_KEY is not a release key file (cryo-release pubkey says why, above)' }
         if (@($canon | ForEach-Object { "$_".Trim() }) -notcontains $signingPub) {
             Die 2 "the release key $(($signingPub -split ':')[1]) is not among CRYO_RELEASE_PUBLIC_KEYS: an agent built without it refuses every release signed with it. Add its public key (cryo-release pubkey) first"
@@ -212,7 +222,9 @@ try {
 # The Event Log message table, compiled from eventlog\messages.mc into the .syso
 # go build links into cryo-agent.exe (the source's EventMessageFile). The
 # committed .syso is regenerated here, so the MSI never ships a stale table.
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'eventlog\build-messages.ps1')
+$global:LASTEXITCODE = $null
+try { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'eventlog\build-messages.ps1') }
+catch { Die 4 "powershell could not be started for eventlog\build-messages.ps1: $($_.Exception.Message)" }
 if ($LASTEXITCODE -ne 0) { Die 4 'the Event Log message table did not compile (eventlog\build-messages.ps1)' }
 
 $date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
@@ -224,9 +236,11 @@ if ($ReleaseKeys) {
 $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
 $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
 Push-Location $RepoRoot
+$rc = $null; $global:LASTEXITCODE = $null
 try {
     & go build -trimpath -ldflags $ldflags -o (Join-Path $Stage 'cryo-agent.exe') ./cmd/cryo-agent
     $rc = $LASTEXITCODE
+} catch { $rc = $null; Write-Host "build: go could not be started: $($_.Exception.Message)"
 } finally {
     Pop-Location
     $env:GOOS = $saved.GOOS; $env:GOARCH = $saved.GOARCH; $env:CGO_ENABLED = $saved.CGO_ENABLED
@@ -234,7 +248,9 @@ try {
 if ($rc -ne 0) { Die 4 'go build of cryo-agent.exe failed' }
 Say 'cryo-agent.exe built with the restic pin'
 
-& $CCompiler -O2 -Wall -Wextra -Werror -shared -s -static-libgcc -o (Join-Path $Stage 'cryoca.dll') (Join-Path $PSScriptRoot 'ca\cryoca.c') -lmsi -lbcrypt
+$global:LASTEXITCODE = $null
+try { & $CCompiler -O2 -Wall -Wextra -Werror -shared -s -static-libgcc -o (Join-Path $Stage 'cryoca.dll') (Join-Path $PSScriptRoot 'ca\cryoca.c') -lmsi -lbcrypt }
+catch { Die 4 "the C compiler could not be started: $($_.Exception.Message)" }
 if ($LASTEXITCODE -ne 0) { Die 4 'the custom-action DLL did not compile' }
 Say 'cryoca.dll built'
 
@@ -262,7 +278,8 @@ if ($WixCommand) {
     if ($WixCommand -like '*.dll') { $wix = @('dotnet', $WixCommand) } else { $wix = @($WixCommand) }
 } else {
     Push-Location $RepoRoot
-    try { & dotnet tool restore | Out-Host; $rc = $LASTEXITCODE } finally { Pop-Location }
+    $rc = $null; $global:LASTEXITCODE = $null
+    try { & dotnet tool restore | Out-Host; $rc = $LASTEXITCODE } catch { $rc = $null; Write-Host "build: dotnet could not be started: $($_.Exception.Message)" } finally { Pop-Location }
     if ($rc -ne 0) { Die 2 'dotnet tool restore failed (WiX 5.0.2 from .config\dotnet-tools.json)' }
     # Run the restored wix.dll directly: "dotnet tool run wix" drops every repeated
     # "-d" after the first, so Manufacturer and StageDir never reached WiX.
@@ -293,10 +310,12 @@ foreach ($old in @($Msi, $Manifest, $Signature)) {
     if (Test-Path -LiteralPath $old) { Die 4 "$old from an earlier build could not be removed" }
 }
 Push-Location $RepoRoot
+$rc = $null; $global:LASTEXITCODE = $null
 try {
     & $wixExe @wixPre build (Join-Path $PSScriptRoot 'CryoBackup.wxs') -arch x64 -pdbtype none `
         -d "Version=$MsiVersion" -d "Manufacturer=$Manufacturer" -d "StageDir=$Stage" -o $Msi
     $rc = $LASTEXITCODE
+} catch { $rc = $null; Write-Host "build: wix could not be started: $($_.Exception.Message)"
 } finally { Pop-Location }
 if ($rc -ne 0 -or -not (Test-Path -LiteralPath $Msi)) { Die 4 'wix build failed' }
 Say "MSI built: $Msi"
@@ -308,7 +327,9 @@ if ($Signing) {
 # ---- verify ------------------------------------------------------------------
 $env:CRYO_VERIFY_MSI = $Msi
 $env:CRYO_VERIFY_SIGNED = $(if ($Signing) { '1' } else { '0' })
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'verify.ps1')
+$global:LASTEXITCODE = $null
+try { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'verify.ps1') }
+catch { Die 6 "powershell could not be started for verify.ps1: $($_.Exception.Message)" }
 if ($LASTEXITCODE -ne 0) { Die 6 'the built MSI did not verify' }
 
 # ---- release manifest (only with CRYO_RELEASE_KEY) ---------------------------
@@ -342,10 +363,12 @@ if ($Releasing) {
         '--restic-version', $pin.version, '--restic-sha256', $pin.exe_sha256,
         '--min-windows-build', $minBuild, '--out-dir', $OutDir)
     if ($PassFile) { $signArgs += @('--passphrase-file', $PassFile) }
-    & $ReleaseTool @signArgs
+    $global:LASTEXITCODE = $null
+    try { & $ReleaseTool @signArgs } catch { Die 7 "cryo-release could not be started: $($_.Exception.Message)" }
     if ($LASTEXITCODE -ne 0) { Die 7 "cryo-release sign failed (exit $LASTEXITCODE)" }
     # Checked against the keys built into the agent, the way the agent checks it.
-    & $ReleaseTool verify --pub $ReleaseKeys --manifest $Manifest --sig $Signature --msi $Msi
+    $global:LASTEXITCODE = $null
+    try { & $ReleaseTool verify --pub $ReleaseKeys --manifest $Manifest --sig $Signature --msi $Msi } catch { Die 7 "cryo-release could not be started: $($_.Exception.Message)" }
     if ($LASTEXITCODE -ne 0) { Die 7 'the signed release does not verify against the keys built into the agent' }
     Say "release signed: copy $MsiName and $Stem.manifest.sig first, then $Stem.manifest.json, to the console's releases directory"
 }
