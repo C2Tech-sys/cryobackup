@@ -516,6 +516,18 @@ func (s *Service) pinDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, changed, err := s.Store.SetDevicePinAudited(r.Context(), p.Scope, r.PathValue("id"), strings.TrimSpace(req.Version), actorOf(r, p))
+	if fe := store.FieldErrors(err); len(fe) > 0 {
+		// The store names the column (target_version); the request's field is "version".
+		named := make([]store.FieldError, len(fe))
+		for i, f := range fe {
+			if f.Field == "target_version" {
+				f.Field = "version"
+			}
+			named[i] = f
+		}
+		s.failM2(w, r, &store.ValidationError{Fields: named})
+		return
+	}
 	if err != nil {
 		s.failCommand(w, r, err)
 		return
@@ -638,6 +650,27 @@ func (s *Service) retryDeviceUpdate(w http.ResponseWriter, r *http.Request) {
 		s.failM2(w, r, &store.ValidationError{Fields: []store.FieldError{{Field: "version", Message: "Use a release version X.Y.Z."}}})
 		return
 	}
+	// A repeat of an earlier retry's key is answered with that retry's command (200) before the
+	// block is judged: the first request cleared it, so judging again would call a queued retry
+	// "not blocked" to a client whose first answer was lost. The store is not asked again either:
+	// a new rollback of the same version since then must stay blocked until a new retry. A repeat
+	// that names another version goes to the store, which refuses the reused key (409).
+	if key != "" {
+		prev, err := s.Store.UpdateAgentCommandByKey(r.Context(), p.Scope, id, key)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if pv := CommandVersion(prev); prev != nil && (version == "" || version == pv) {
+			s.writeQueued(w, id, store.QueueResult{Command: *prev}, func(c CommandResponse) any {
+				return RetryResponse{CommandResponse: c, Version: pv, Unblocked: false}
+			})
+			return
+		} else if prev != nil {
+			s.retryInStore(w, r, p, id, version, key)
+			return
+		}
+	}
 	blocked := false
 	for _, b := range info.Blocks {
 		blocked = blocked || b.Version == version
@@ -653,9 +686,13 @@ func (s *Service) retryDeviceUpdate(w http.ResponseWriter, r *http.Request) {
 		writeUpdateProblem(w, r, "not_blocked", notBlockedWhy(version))
 		return
 	}
-	// The block is cleared and the command queued in one store transaction; a block cleared by
-	// another retry since the read above only makes this one queue the command (no second block
-	// row is touched).
+	s.retryInStore(w, r, p, id, version, key)
+}
+
+// retryInStore clears the block and queues the command in one store transaction; a block
+// cleared by another retry since the caller's read only makes this one queue the command (no
+// second block row is touched).
+func (s *Service) retryInStore(w http.ResponseWriter, r *http.Request, p *auth.Principal, id, version, key string) {
 	res, err := s.Store.RetryDeviceUpdateAudited(r.Context(), p.Scope, id, version, key, actorOf(r, p))
 	if err != nil {
 		s.failCommand(w, r, err)
@@ -664,6 +701,19 @@ func (s *Service) retryDeviceUpdate(w http.ResponseWriter, r *http.Request) {
 	s.writeQueued(w, id, res.Queue, func(c CommandResponse) any {
 		return RetryResponse{CommandResponse: c, Version: version, Unblocked: res.Unblocked}
 	})
+}
+
+// CommandVersion is the version an update_agent command names ("" for nil or none); the pages
+// use it for their own replay of a retry.
+func CommandVersion(c *store.Command) string {
+	if c == nil {
+		return ""
+	}
+	var params struct {
+		Version string `json:"version"`
+	}
+	_ = json.Unmarshal(c.Params, &params)
+	return params.Version
 }
 
 // notBlockedWhy is the 409 of a retry with nothing to retry.

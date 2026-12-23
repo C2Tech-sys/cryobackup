@@ -1492,8 +1492,11 @@ paths:
         the block is cleared and an `update_agent` command with the version is queued, in one
         transaction. `version` may be left out when exactly one release is blocked (400 when more
         are). 409 `not_blocked` when the version did not roll back on the device (use Update
-        now); 409 `updates_off` while agent updates are off. Audit rows `device.update.retry` and
-        `command.queue`. Operator role, inside the caller's scope.
+        now); 409 `updates_off` while agent updates are off. A repeat with the Idempotency-Key of
+        an earlier retry on the device is answered with that retry's command (200, `unblocked`
+        false) before the block is judged, with or without `version`; the same key naming another
+        version is a 409. Audit rows `device.update.retry` and `command.queue`. Operator role,
+        inside the caller's scope.
       x-min-role: OP
       parameters:
         - {$ref: '#/components/parameters/Id'}
@@ -1511,7 +1514,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RetryResponse'}
         '200':
-          description: The block was cleared; the command of the same key, or an equal one in flight.
+          description: The command of the same key (a replay, which changes nothing), or the block was cleared and an equal command was already in flight.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RetryResponse'}
@@ -4728,7 +4731,7 @@ components:
           required: [version, unblocked]
           properties:
             version: {type: string}
-            unblocked: {type: boolean}
+            unblocked: {type: boolean, description: This request cleared the block; false on a replay of an earlier key.}
     ReleaseCheckRun:
       type: object
       required: [never_ran, stale]
