@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -113,6 +114,16 @@ var (
 		"restic_version": true, "restic_sha256": true, "artifacts": true, "notes": false,
 	}
 	artifactKeys = map[string]bool{"name": true, "kind": true, "size": true, "sha256": true}
+	// manifestTypes and artifactTypes are the JSON type of each key's value.
+	// checkShape enforces them while it knows the path, so a type error is
+	// reported as "artifacts[0].size" on every Go release: what
+	// json.UnmarshalTypeError.Field holds differs between releases (Go 1.27
+	// adds array indices, Go 1.26 does not).
+	manifestTypes = map[string]valueType{
+		"format": typeInt, "product": typeString, "version": typeString, "released_at": typeString,
+		"min_windows_build": typeInt, "restic_version": typeString, "restic_sha256": typeString, "notes": typeString,
+	}
+	artifactTypes = map[string]valueType{"name": typeString, "kind": typeString, "size": typeInt64, "sha256": typeString}
 	// manifestKeyOrder is the order in which missing keys are reported.
 	manifestKeyOrder = []string{"format", "product", "version", "released_at", "min_windows_build", "restic_version", "restic_sha256", "artifacts"}
 	artifactKeyOrder = []string{"name", "kind", "size", "sha256"}
@@ -150,12 +161,10 @@ func ParseManifest(b []byte) (Manifest, error) {
 	if err := checkShape(b); err != nil {
 		return Manifest{}, err
 	}
+	// checkShape has checked every value's type, so Unmarshal cannot fail
+	// on a type; any error left is reported for the document as a whole.
 	var w manifestWire
 	if err := json.Unmarshal(b, &w); err != nil {
-		var te *json.UnmarshalTypeError
-		if errors.As(err, &te) && te.Field != "" {
-			return Manifest{}, manifestErr(fieldPath(te.Field), "has the wrong JSON type")
-		}
 		return Manifest{}, manifestErr("manifest", "is not a valid JSON object")
 	}
 	m := Manifest{
@@ -173,28 +182,10 @@ func ParseManifest(b []byte) (Manifest, error) {
 	return m, nil
 }
 
-// fieldPath rewrites encoding/json's dotted field path, which writes an
-// array index as a segment of its own ("artifacts.0.size"), into the
-// documented ManifestError form ("artifacts[0].size"), at every depth.
-func fieldPath(goPath string) string {
-	var b strings.Builder
-	for i, seg := range strings.Split(goPath, ".") {
-		switch {
-		case seg != "" && strings.Trim(seg, "0123456789") == "":
-			b.WriteString("[" + seg + "]")
-		case i > 0:
-			b.WriteString("." + seg)
-		default:
-			b.WriteString(seg)
-		}
-	}
-	return b.String()
-}
-
 // checkShape walks the JSON tokens of b and enforces the structural rules
 // encoding/json does not: exact (case-sensitive) keys, no duplicates, every
-// required key present, no null, scalars where scalars belong, one value and
-// nothing after it.
+// required key present, no null, each value of its key's JSON type (an
+// integer that fits where a number belongs), one value and nothing after it.
 func checkShape(b []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
@@ -214,7 +205,7 @@ func checkShape(b []byte) error {
 			}
 			continue
 		}
-		if err := scalar(dec, key); err != nil {
+		if err := scalar(dec, key, manifestTypes[key]); err != nil {
 			return err
 		}
 	}
@@ -255,7 +246,7 @@ func checkArtifacts(dec *json.Decoder) error {
 			if err != nil {
 				return err
 			}
-			if err := scalar(dec, path+"."+key); err != nil {
+			if err := scalar(dec, path+"."+key, artifactTypes[key]); err != nil {
 				return err
 			}
 		}
@@ -296,8 +287,20 @@ func objectKey(dec *json.Decoder, allowed, seen map[string]bool, prefix string) 
 	return key, nil
 }
 
-// scalar reads one value that must be a string, number or boolean.
-func scalar(dec *json.Decoder, path string) error {
+// valueType is the JSON type a manifest key takes.
+type valueType int
+
+const (
+	typeString valueType = iota
+	typeInt              // a JSON integer that fits in an int
+	typeInt64            // a JSON integer that fits in an int64
+)
+
+// scalar reads one value and checks that it is of type want. Integers are
+// parsed the way encoding/json parses them into an int or int64 (base 10,
+// no fraction, no exponent, within range), so Unmarshal accepts every value
+// this lets through.
+func scalar(dec *json.Decoder, path string, want valueType) error {
 	tok, err := dec.Token()
 	switch {
 	case err != nil:
@@ -307,6 +310,25 @@ func scalar(dec *json.Decoder, path string) error {
 	}
 	if _, ok := tok.(json.Delim); ok {
 		return manifestErr(path, "must not be an object or an array")
+	}
+	wrong := manifestErr(path, "has the wrong JSON type")
+	switch want {
+	case typeString:
+		if _, ok := tok.(string); !ok {
+			return wrong
+		}
+	case typeInt, typeInt64:
+		n, ok := tok.(json.Number) // dec.UseNumber is set
+		if !ok {
+			return wrong
+		}
+		bits := 64
+		if want == typeInt {
+			bits = strconv.IntSize
+		}
+		if _, err := strconv.ParseInt(string(n), 10, bits); err != nil {
+			return wrong
+		}
 	}
 	return nil
 }
