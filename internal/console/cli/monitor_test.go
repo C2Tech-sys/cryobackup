@@ -141,6 +141,20 @@ func TestNotInBuildMarksOnlyUnbuiltJobs(t *testing.T) {
 	if v := notInBuildViolations(append(registered, "release-check"), p); len(v) != 1 || !strings.Contains(v[0], "release-check") {
 		t.Fatalf("guard missed a registered release-check: %v", v)
 	}
+
+	// ADR 0041, updates on: release-check is registered and its marker is gone; every other marker stays.
+	on := updatesOnApp(t)
+	registered = append(on.Runner.Names(), health.SchedulerJob)
+	if !slices.Contains(registered, jobs.NameReleaseCheck) {
+		t.Fatalf("updates on: release-check not registered: %v", registered)
+	}
+	p = serveProbeFacts(t, on, true)
+	if marked := markedChecks(p); len(marked) != len(health.NotInBuild)-1 || slices.Contains(marked, health.CheckRelease) {
+		t.Fatalf("updates on: marked %v", marked)
+	}
+	if v := notInBuildViolations(registered, p); len(v) != 0 {
+		t.Fatal(strings.Join(v, "\n"))
+	}
 }
 
 // notInBuildViolations names each marked check whose producer job is registered.

@@ -535,6 +535,10 @@ func commandDetail(c store.Command, status string) string {
 			return "The device pulled its policy."
 		case store.CommandCheckIn:
 			return "The device checked in."
+		case store.CommandUpdateAgent:
+			// ADR 0041: the agent only starts a check; the update's own progress travels in its
+			// heartbeat and shows under Agent updates.
+			return "Update check started."
 		}
 		return "Done."
 	case "failed":
@@ -546,6 +550,8 @@ func commandDetail(c store.Command, status string) string {
 			parts = append(parts, "The device received it after it expired and dropped it.")
 		case "start_failed":
 			parts = append(parts, "The backup could not start.")
+		case "self_update_off":
+			parts = append(parts, upperFirstWord(state.UpdateReasonWords(reason))+".")
 		case "", "failed":
 			parts = append(parts, "The command failed.")
 		default:
@@ -786,4 +792,13 @@ func (s *Service) identityResolvePost(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.storeFailed(w, r, p, err)
 	}
+}
+
+// upperFirstWord capitalises a sentence's first letter (the reasons of internal/state are worded
+// to follow a colon).
+func upperFirstWord(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
