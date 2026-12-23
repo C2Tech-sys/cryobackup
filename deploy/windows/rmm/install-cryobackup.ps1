@@ -37,8 +37,9 @@
 #     CryoBackup, update or current directory must be trusted; a missing one is
 #     created restricted), copied under a temporary name, checked (size and
 #     SHA-256), renamed to cryobackup-agent-<version>.msi, checked again, and
-#     only then are the other *.msi files there removed. An MSI already there
-#     with the same SHA-256 is kept as it is. It says what it did.
+#     only then are MSIs of another version removed (never one of the same
+#     version, and nothing once update\handoff.json has appeared). An MSI already
+#     there with the same SHA-256 is kept as it is. It says what it did.
 #   - update\handoff.json present means a self-update is in flight: update\ is
 #     left alone, the output says so, and the run does not fail for it.
 #   - A copy that fails, an untrusted directory, or an MSI whose signature is
@@ -605,9 +606,15 @@ function Resolve-CryoMsi($src, $sha256, $publisher, $lab, $base, $extraSid) {
 # checked); an MSI already there with these bytes is kept; otherwise the file is
 # copied to a name the agent does not read (not *.msi), checked (size and
 # SHA-256), renamed to cryobackup-agent-<version>.msi (a new name when that one
-# is taken), checked again; only then are the other *.msi files removed. The
-# agent checks the copy's signature itself whenever it uses it. $extraSid is for
-# the tests only (see New-CryoRestrictedDir).
+# is taken), checked again; only then are older MSIs removed. Removal is narrow,
+# because the agent may start a hand-off at any moment and record one of these
+# files as its rollback copy (updater.go, handoff): handoff.json is checked
+# again immediately before, and nothing is removed once it has appeared; and only
+# an MSI whose ProductVersion X.Y.Z differs from $version is removed. An MSI of
+# the same version with other bytes (the agent's own copy, a rebuilt package) or
+# one whose version cannot be read stays: the agent can use the one, ignores the
+# other. The agent checks the copy's signature itself whenever it uses it.
+# $extraSid is for the tests only (see New-CryoRestrictedDir).
 function Set-CryoRollbackCopy($msi, $sha256, $version, $stateRoot, $extraSid) {
     $r = New-Object psobject -Property @{ Error = $null; Notes = @(); Skipped = $false }
     $update  = Join-Path $stateRoot 'update'
@@ -653,16 +660,26 @@ function Set-CryoRollbackCopy($msi, $sha256, $version, $stateRoot, $extraSid) {
             }
             $r.Notes += "placed the rollback copy update\current\$keep (version $version, SHA-256 $want)"
         }
-        # Only now, with a checked copy in place: the other MSIs, and what an
-        # earlier run of this script left half-copied.
+        # Only now, with a checked copy in place: MSIs of other versions, and what
+        # an earlier run of this script left half-copied. Not if a hand-off began
+        # since the check at the top: its record may name one of these files.
+        if (Test-Path -LiteralPath (Join-Path $update 'handoff.json')) {
+            $r.Notes += 'a self-update started while the copy was placed (update\handoff.json): no older MSI is removed this run'
+            return $r
+        }
+        $v = [version]"$version"
         $removed = 0
         foreach ($f in @(Get-ChildItem -LiteralPath $current -Force -File -ErrorAction Stop)) {
-            $old = ($f.Extension -ieq '.msi' -and $f.Name -ne $keep) -or ($f.Name -like 'cryobackup-agent-*.partial')
+            $old = $f.Name -like 'cryobackup-agent-*.partial'
+            if (-not $old -and $f.Extension -ieq '.msi' -and $f.Name -ne $keep) {
+                $fv = Get-CryoMsiVersion $f.FullName
+                $old = $fv -and ($fv.Major -ne $v.Major -or $fv.Minor -ne $v.Minor -or [Math]::Max($fv.Build, 0) -ne [Math]::Max($v.Build, 0))
+            }
             if (-not $old) { continue }
             try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; if ($f.Extension -ieq '.msi') { $removed++ } }
             catch { $r.Notes += "warning: update\current\$($f.Name) could not be removed: $($_.Exception.Message)" }
         }
-        if ($removed -gt 0) { $r.Notes += "removed $removed older MSI(s) from update\current" }
+        if ($removed -gt 0) { $r.Notes += "removed $removed MSI(s) of another version from update\current" }
     } catch {
         $r.Error = "the self-update's rollback copy was not placed in $current ($($_.Exception.Message)). The agent does not update itself until a copy of the version it runs is there (Event Log 1038); run this script again"
         if ($tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }

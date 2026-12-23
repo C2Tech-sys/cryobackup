@@ -604,13 +604,13 @@ try {
     $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr $me
     Check (-not $c.Error -and ($c.Notes -join ' ') -match 'already this MSI' -and (Files $cur).Count -eq 1 -and (Get-Item -LiteralPath (Join-Path $cur 'cryobackup-agent-1.2.4.msi')).LastWriteTimeUtc -eq $before) 'rollback copy: a second run keeps the copy as it is'
 
-    # an agent-kept copy under another name with these bytes is kept, older ones removed
+    # an agent-kept copy under another name with these bytes is kept; an MSI of another version is removed
     Rename-Item -LiteralPath (Join-Path $cur 'cryobackup-agent-1.2.4.msi') -NewName 'agent-kept.msi'
-    [IO.File]::WriteAllBytes((Join-Path $cur 'cryobackup-agent-1.2.3.msi'), $unsigned)
+    New-TestMsi (Join-Path $cur 'cryobackup-agent-1.2.3.msi') '1.2.3'
     Set-Content -LiteralPath (Join-Path $cur 'notes.txt') -Value 'not an msi'
     $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr $me
-    Check (-not $c.Error -and (Files $cur) -join '|' -eq 'agent-kept.msi|notes.txt') "rollback copy: an MSI with the same bytes is kept under its name; the older MSI is removed, other files stay ($((Files $cur) -join '|'))"
-    Check (($c.Notes -join ' ') -match 'removed 1 older') 'rollback copy: says how many older MSIs it removed'
+    Check (-not $c.Error -and (Files $cur) -join '|' -eq 'agent-kept.msi|notes.txt') "rollback copy: an MSI with the same bytes is kept under its name; the MSI of another version is removed, other files stay ($((Files $cur) -join '|'))"
+    Check (($c.Notes -join ' ') -match 'removed 1 MSI\(s\) of another version') 'rollback copy: says how many MSIs of another version it removed'
 
     # an upgrade: the new MSI is placed first, then the older one (and a stale partial) removed
     $rbMsi2 = Join-Path $root 'rb-newer.msi'
@@ -620,20 +620,43 @@ try {
     $c = Set-CryoRollbackCopy $rbMsi2 $rbSha2 '1.2.5' $sr $me
     Check (-not $c.Error -and (Files $cur) -join '|' -eq 'cryobackup-agent-1.2.5.msi|notes.txt') "rollback copy: after an upgrade only the new version's MSI remains ($((Files $cur) -join '|'))"
 
-    # the name is taken by other bytes (a rebuilt package of the same version): a new name, then the old goes
-    [IO.File]::WriteAllBytes((Join-Path $cur 'cryobackup-agent-1.2.4.msi'), $unsigned)
+    # the name is taken by a same-version MSI with other bytes (the agent's own copy, or a rebuilt
+    # package): the new copy gets a new name, and the same-version file the wrapper did not place stays
     Remove-Item -LiteralPath (Join-Path $cur 'cryobackup-agent-1.2.5.msi')
+    New-TestMsi (Join-Path $cur 'cryobackup-agent-1.2.4.msi') '1.2.4.7'                 # same X.Y.Z, other bytes
+    $agentSha = Sha ([IO.File]::ReadAllBytes((Join-Path $cur 'cryobackup-agent-1.2.4.msi')))
+    [IO.File]::WriteAllBytes((Join-Path $cur 'unreadable.msi'), $unsigned)              # no readable ProductVersion
     $c = Set-CryoRollbackCopy $rbMsi $rbSha '1.2.4' $sr $me
     $names = @(Files $cur | Where-Object { $_ -like '*.msi' })
-    Check (-not $c.Error -and $names.Count -eq 1 -and $names[0] -match '^cryobackup-agent-1\.2\.4-[0-9a-f]{8}\.msi$' -and (Sha ([IO.File]::ReadAllBytes((Join-Path $cur $names[0])))) -eq $rbSha) "rollback copy: a taken name with other bytes gets a new name; the old file goes only after ($($names -join '|'))"
+    $placed = @($names | Where-Object { $_ -match '^cryobackup-agent-1\.2\.4-[0-9a-f]{8}\.msi$' })
+    Check (-not $c.Error -and $placed.Count -eq 1 -and (Sha ([IO.File]::ReadAllBytes((Join-Path $cur $placed[0])))) -eq $rbSha) "rollback copy: a taken name with other bytes gets a new name ($($names -join '|'))"
+    Check ($names -contains 'cryobackup-agent-1.2.4.msi' -and (Sha ([IO.File]::ReadAllBytes((Join-Path $cur 'cryobackup-agent-1.2.4.msi')))) -eq $agentSha) 'rollback copy: a same-version MSI the wrapper did not place is never removed (it may be the copy a hand-off recorded)'
+    Check ($names -contains 'unreadable.msi') 'rollback copy: an MSI whose version cannot be read is not removed'
+    Remove-Item -LiteralPath (Join-Path $cur 'unreadable.msi'), (Join-Path $cur 'cryobackup-agent-1.2.4.msi')
 
     # a copy that does not match the verified hash (the source changed): warning, the temp file goes, the old copy stays
-    $keepName = $names[0]
+    $keepName = $placed[0]
     $c = Set-CryoRollbackCopy $rbMsi2 ('0' * 64) '1.2.5' $sr $me
     Check ($c.Error -match 'not placed' -and $c.Error -match '1038' -and (Files $cur) -join '|' -eq "$keepName|notes.txt") "rollback copy: a copy that fails its check is an error text, leaves no partial file and keeps the existing copy ($((Files $cur) -join '|'))"
     # a missing source: warning, nothing removed
     $c = Set-CryoRollbackCopy (Join-Path $root 'gone.msi') $rbSha '1.2.4' $sr $me
     Check ($c.Error -match 'not placed' -and (Files $cur) -join '|' -eq "$keepName|notes.txt") 'rollback copy: a missing source is an error text and removes nothing'
+
+    # a hand-off that starts while the copy is placed (handoff.json appears after the first check):
+    # the copy is placed, nothing is removed. Get-FileHash is wrapped to plant handoff.json when the
+    # placed file is checked, the step right before the removal.
+    $rbMsi3 = Join-Path $root 'rb-race.msi'
+    New-TestMsi $rbMsi3 '1.2.6'
+    $rbSha3 = Sha ([IO.File]::ReadAllBytes($rbMsi3))
+    $script:plantHandoff = Join-Path $sr 'update\handoff.json'
+    function Get-FileHash($LiteralPath, $Algorithm) {
+        if ($script:plantHandoff -and "$LiteralPath" -like '*\cryobackup-agent-1.2.6.msi') { Set-Content -LiteralPath $script:plantHandoff -Value '{}' }
+        Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm
+    }
+    try { $c = Set-CryoRollbackCopy $rbMsi3 $rbSha3 '1.2.6' $sr $me } finally { Remove-Item -Path function:Get-FileHash; $script:plantHandoff = $null }
+    Check (-not $c.Error -and (Test-Path -LiteralPath (Join-Path $sr 'update\handoff.json')) -and (Files $cur) -join '|' -eq "$keepName|cryobackup-agent-1.2.6.msi|notes.txt") "rollback copy: a hand-off that began during the run: the copy is placed, the other-version MSI is NOT removed ($((Files $cur) -join '|'))"
+    Check (($c.Notes -join ' ') -match 'no older MSI is removed') 'rollback copy: says it removed nothing because a self-update started'
+    Remove-Item -LiteralPath (Join-Path $sr 'update\handoff.json'), (Join-Path $cur 'cryobackup-agent-1.2.6.msi')
 
     # untrusted update\current (Users may write): refused, unchanged
     $sr2 = Join-Path $root 'rbstate2'
