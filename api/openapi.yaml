@@ -259,6 +259,76 @@ paths:
         '410': {$ref: '#/components/responses/RestoreExpired'}
         '429': {$ref: '#/components/responses/RateLimited'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/agent/release:
+    get:
+      operationId: agentRelease
+      tags: [agent]
+      summary: The release this device should move to
+      description: |
+        Agent self-update (ADR 0041 decisions 3 and 8). The agent names the version it runs in
+        `current`. The console answers 200 with the signed manifest of the device's target release
+        when it is newer than `current`, else 204. A pinned device's target is its pin, and only
+        while that release is registered, not withdrawn and not blocked for the device; otherwise a
+        pinned device is offered nothing (a pin means "hold here"). An unpinned device's target is
+        the newest release its ring sees (the pilot ring sees pilot and stable releases, the stable
+        ring stable only), by version, skipping withdrawn releases and any version that rolled back
+        on this device until the operator retries it.
+        `current` that is not a release X.Y.Z (a development build) gets 204, and so does every
+        device while updates are off (no `releases_dir`). `manifest` is the signed file, byte for
+        byte, in base64: the agent verifies `signature` over exactly those bytes and takes the
+        artifact's name, size and SHA-256 from nowhere else.
+      x-min-role: DEVICE
+      security:
+        - deviceToken: []
+      parameters:
+        - {name: current, in: query, required: true, description: The agent's running version (buildinfo.Version)., schema: {type: string}}
+      responses:
+        '200':
+          description: A newer release for this device.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseResponse'}
+        '204':
+          description: Nothing newer for this device.
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/agent/release/artifact/{version}/{name}:
+    get:
+      operationId: agentReleaseArtifact
+      tags: [agent]
+      summary: Download a release artifact
+      description: |
+        The MSI of a registered release that is not withdrawn (ADR 0041 decision 7), only when
+        `name` is exactly the file name its signed manifest names; the console opens that
+        registered name in its releases directory, never a path from the URL, and serves it only
+        if it is a regular file of the manifest's size. `Range` and `If-Range` work, so a broken
+        transfer resumes; the `ETag` is the file's SHA-256. The response may take up to 30
+        minutes to write. Anything else, and every artifact while updates are off, is 404
+        `not_found`.
+      x-min-role: DEVICE
+      security:
+        - deviceToken: []
+      parameters:
+        - {name: version, in: path, required: true, description: The release version X.Y.Z., schema: {type: string}}
+        - {name: name, in: path, required: true, description: The artifact's file name as the manifest names it., schema: {type: string}}
+        - {name: Range, in: header, required: false, schema: {type: string}}
+        - {name: If-Range, in: header, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: The whole file.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '206':
+          description: The requested range.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '416':
+          description: The range is not satisfiable.
+        '429': {$ref: '#/components/responses/RateLimited'}
   /api/v1/agent/start-lease:
     post:
       operationId: agentStartLease
@@ -3718,6 +3788,16 @@ components:
         gateway_secret_acked: {type: boolean}
         active_run_id: {type: string}
         update: {$ref: '#/components/schemas/UpdateStatus'}
+    ReleaseResponse:
+      type: object
+      description: The signed manifest of a release (ADR 0041). `manifest` is the exact bytes that were signed, base64; `signature` is "ed25519:<key id>:<base64>" over them. `version`, `channel` and `restic_version` are conveniences; the agent trusts the manifest's own values once the signature verifies.
+      required: [version, channel, restic_version, manifest, signature]
+      properties:
+        version: {type: string}
+        channel: {type: string, enum: [stable, pilot]}
+        restic_version: {type: string}
+        manifest: {type: string, format: byte}
+        signature: {type: string}
     UpdateStatus:
       type: object
       description: The agent's self-update state (ADR 0041 decision 6), sent while it has an update in hand; absent otherwise and from agents that never update themselves. `waiting` needs a waiting reason (busy, window, before_backup); `failed` needs a failure reason; `rolled_back` needs not_confirmed or install_failed; every other state has no reason. `install_exit_code` is msiexec's exit code and comes only with install_failed.

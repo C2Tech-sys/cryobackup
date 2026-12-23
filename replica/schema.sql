@@ -881,7 +881,7 @@ CREATE TABLE agent_releases (
   withdrawn_at     INTEGER,
   notes            TEXT,
   created_at       INTEGER NOT NULL,
-  updated_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL, promoted_at INTEGER CHECK (promoted_at IS NULL OR channel = 'stable'),
   UNIQUE (version, channel)
 );
 CREATE INDEX idx_agent_releases_channel ON agent_releases(channel, released_at DESC);
@@ -977,6 +977,39 @@ CREATE TABLE offline_periods (
   CHECK (console_started_at IS NULL OR console_started_at BETWEEN started_at AND ended_at)
 );
 CREATE INDEX idx_offline_periods_device ON offline_periods(device_id, started_at);
+
+-- -----------------------------------------------------------------------------
+-- 38. device_update_state   (0011, ADR 0041 decision 6)  the self-update state each device's agent last
+--     reported in a heartbeat; no row = "not seen". state and reason are the internal/api vocabularies.
+-- 39. device_update_blocks  (0011, ADR 0041 decision 5)  a release that rolled back on a device is not
+--     offered to that device again until the operator retries it.
+--     (0011 also adds agent_releases.promoted_at.)
+-- -----------------------------------------------------------------------------
+CREATE TABLE device_update_state (
+  device_id          TEXT    PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  target_version     TEXT    NOT NULL CHECK (length(target_version) BETWEEN 5 AND 17),        -- the release X.Y.Z the attempt is about
+  state              TEXT    NOT NULL CHECK (state IN ('pending','waiting','downloading','verifying','installing','updated','failed','rolled_back')),
+  reason             TEXT    CHECK (reason IN ('busy','window','before_backup','download_failed','size_mismatch','hash_mismatch','unknown_key','signature_invalid','manifest_invalid','authenticode_invalid','publisher_mismatch','downgrade_refused','unsupported_os','disk_full','install_failed','not_confirmed','internal')),
+  attempt            INTEGER NOT NULL CHECK (attempt >= 1),                                     -- attempts at this target, from 1
+  install_exit_code  INTEGER,                                                                   -- msiexec's exit code, only with reason install_failed
+  since              INTEGER NOT NULL,                                                          -- when the agent entered state, by the agent's clock
+  reported_at        INTEGER NOT NULL CHECK (reported_at >= 1000000000000),                     -- server time of the heartbeat that carried it
+  rollback_evaluated INTEGER NOT NULL DEFAULT 0 CHECK (rollback_evaluated IN (0,1)),            -- 1: this rolled_back report was judged against a registered release (blocked, or its block retried); a repeat of it blocks nothing
+  created_at         INTEGER NOT NULL,
+  updated_at         INTEGER NOT NULL,
+  CHECK ((state IN ('waiting','failed','rolled_back')) = (reason IS NOT NULL)),                 -- a reason exactly with waiting, failed and rolled_back
+  CHECK (install_exit_code IS NULL OR reason = 'install_failed')
+);
+
+CREATE TABLE device_update_blocks (
+  device_id   TEXT    NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  version     TEXT    NOT NULL CHECK (length(version) BETWEEN 5 AND 17),                       -- the release that rolled back on this device
+  reason      TEXT    NOT NULL CHECK (reason IN ('not_confirmed','install_failed')),           -- the rollback's reason, as the agent reported it
+  blocked_at  INTEGER NOT NULL CHECK (blocked_at >= 1000000000000),                            -- server time of the heartbeat that reported the rollback
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (device_id, version)
+);
 
 -- -----------------------------------------------------------------------------
 -- Seed rows. Only the migration marker and neutral product defaults; nothing

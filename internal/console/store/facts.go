@@ -115,7 +115,8 @@ func (s *Store) rememberCount(key string, n int) {
 //	escrow             uq_repo_key_escrow_active
 //	maintenance row    maintenance_schedule PK
 //	acknowledgement    uq_alarm_acks_active_device
-//	expected version   idx_agent_releases_channel
+//	expected version   agent_releases (not withdrawn, once per load) + device_update_blocks PK
+//	update state       device_update_state PK
 //
 // Nothing here is cached or persisted: state is computed from these facts at
 // read time (DH7).
@@ -229,12 +230,15 @@ type factLoader struct {
 	comp     *composer
 	compErr  error
 	sysDrive string
-	versions map[string]string // update ring -> newest non-withdrawn release version
-	now      time.Time         // the store clock at the start of the load: the instant states are judged at
+	now      time.Time // the store clock at the start of the load: the instant states are judged at
+
+	// releases are the releases that are not withdrawn, read once per load (expectedVersion).
+	releases     []AgentRelease
+	releasesRead bool
 }
 
 func newFactLoader(tx *Tx, opts LoadOptions) (*factLoader, error) {
-	l := &factLoader{tx: tx, sysDrive: strings.ToUpper(strings.TrimSpace(opts.SystemDrive)), versions: map[string]string{}, now: tx.Now()}
+	l := &factLoader{tx: tx, sysDrive: strings.ToUpper(strings.TrimSpace(opts.SystemDrive)), now: tx.Now()}
 	if l.sysDrive == "" {
 		l.sysDrive = "C"
 	}
@@ -413,15 +417,18 @@ func (l *factLoader) deviceFacts(ctx context.Context, d Device, c Customer) stat
 		}
 	}
 
-	// expected agent version: the pin, else the newest non-withdrawn release on the device's ring
-	if d.TargetVersion != "" {
-		f.ExpectedVersion = d.TargetVersion
-	} else {
-		v, err := l.ringVersion(d.UpdateRing)
-		if err != nil {
-			return fail("release", err)
-		}
-		f.ExpectedVersion = v
+	// expected agent version: the pin, else the release target (releases_adr41.go releaseTarget),
+	// the same rule GET /release offers by, so OUTDATED and the offer never disagree
+	if f.ExpectedVersion, err = l.expectedVersion(d); err != nil {
+		return fail("release", err)
+	}
+	// the self-update state the agent last reported (ADR 0041 decision 6)
+	us, err := deviceUpdateStatus(l.tx, d.ID)
+	if err != nil {
+		return fail("update_state", err)
+	}
+	if us.State != UpdateNotSeen {
+		f.UpdateState, f.UpdateReason, f.UpdateTargetVersion = us.State, us.Reason, us.TargetVersion
 	}
 
 	// acknowledgement, per alarm type (ADR 0020 decision 7): the newest active ack whose alarm type
@@ -502,19 +509,30 @@ func progressAdvancedAt(raw sql.NullString) state.Millis {
 	return 0
 }
 
-// ringVersion returns the newest non-withdrawn release version on a ring, "" when none.
-func (l *factLoader) ringVersion(ring string) (string, error) {
-	if v, ok := l.versions[ring]; ok {
-		return v, nil
+// expectedVersion is the version OUTDATED compares with: the pin whenever one is set (a pin
+// always wins, and a stale or failed pin stays visible as outdated), else the release target of
+// the ring ("" = none). The releases that are not withdrawn are read once per load; the device's
+// blocks by their primary key.
+func (l *factLoader) expectedVersion(d Device) (string, error) {
+	if d.TargetVersion != "" {
+		return d.TargetVersion, nil
 	}
-	var v string
-	err := l.tx.QueryRow(`SELECT version FROM agent_releases WHERE channel = ? AND withdrawn_at IS NULL
-		ORDER BY released_at DESC LIMIT 1`, ring).Scan(&v)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if !l.releasesRead {
+		rels, err := offerableReleases(l.tx)
+		if err != nil {
+			return "", err
+		}
+		l.releases, l.releasesRead = rels, true
+	}
+	if len(l.releases) == 0 {
+		return "", nil
+	}
+	blocked, err := blockedVersions(l.tx, d.ID)
+	if err != nil {
 		return "", err
 	}
-	l.versions[ring] = v
-	return v, nil
+	t, _ := releaseTarget(l.releases, d.UpdateRing, d.TargetVersion, blocked)
+	return t.Version, nil
 }
 
 // driveSet is the set of drive letters that hold a configured backup root.

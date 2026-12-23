@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/c2tech-sys/cryobackup/internal/policy"
+	"github.com/c2tech-sys/cryobackup/internal/release"
 	"github.com/c2tech-sys/cryobackup/internal/state"
 )
 
@@ -350,6 +351,21 @@ func loadFixtures(tx *Tx, now time.Time, cfg fixtureConfig) error {
 			created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`,
 		targetID, "Example Storage", "wasabi", "s3.example-storage.invalid", "us-east-1", "cryo-fixtures", "fleet",
 		"https://gateway.example-msp.internal:9443", "CRYO_FIXTURE_S3_CREDENTIALS", nowMS, nowMS)
+
+	// One registered pilot release, 1.5.0, the version DR-LAPTOP-03 is pinned to (so it is
+	// OUTDATED by the target rule, releases_adr41.go); the stable devices run 1.4.2 and see no
+	// pilot release. The signature is a placeholder: fixtures mode serves no release.
+	relManifest, err := release.Manifest{Format: release.ManifestFormat, Product: release.Product, Version: "1.5.0",
+		ReleasedAt: now.Add(-7 * 24 * time.Hour).Truncate(time.Second), MinWindowsBuild: 17763, ResticVersion: "0.19.1",
+		ResticSHA256: strings.Repeat("0", 64), Notes: "Fixture release",
+		Artifacts: []release.Artifact{{Name: "CryoBackup-1.5.0.msi", Kind: release.ArtifactKindMSI, Size: 14 << 20, SHA256: strings.Repeat("1", 64)}}}.Marshal()
+	if err != nil {
+		return err
+	}
+	exec(`INSERT INTO agent_releases (id, version, channel, sha256, signature, restic_version, restic_sha256, min_os, manifest, artifact_ref,
+			released_at, notes, created_at, updated_at) VALUES (?, '1.5.0', 'pilot', ?, 'ed25519:0000000000000000:fixture', '0.19.1', ?, '17763', ?,
+			'CryoBackup-1.5.0.msi', ?, 'Fixture release', ?, ?)`,
+		tx.id(), strings.Repeat("1", 64), strings.Repeat("0", 64), string(relManifest), now.Add(-7*24*time.Hour).Truncate(time.Second).UnixMilli(), nowMS, nowMS)
 
 	// default policy (complete document) and a sparse customer policy for Summit
 	defSections, err := policy.Encode(policy.Default(policy.ClassUnknown))

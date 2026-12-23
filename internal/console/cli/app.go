@@ -28,6 +28,7 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/console/store"
 	"github.com/c2tech-sys/cryobackup/internal/console/ui"
 	"github.com/c2tech-sys/cryobackup/internal/logx"
+	"github.com/c2tech-sys/cryobackup/internal/release"
 	"github.com/c2tech-sys/cryobackup/internal/state"
 )
 
@@ -75,6 +76,11 @@ type App struct {
 	// mode too: it only reads the clocks.
 	HostWatch *health.HostWatch
 	Htpasswd  *jobs.HtpasswdSync
+	// ReleaseCheck is the release-check job (ADR 0041). Its Sig runs it at once. Nil while updates
+	// are off (no releases_dir), in fixtures mode and in a drill copy: then the job is not
+	// scheduled and the System page's release check keeps its "not in build" marker
+	// (health.NotInBuild), which is true of such a console.
+	ReleaseCheck *jobs.ReleaseCheck
 	// Display is the live display zone and refresh interval (M2-W3A) shared by the UI and the API.
 	Display *store.DisplayPrefs
 	// Mail sends the operator mail (ADR 0020): the relay of config.json, or a mail.FakeSender in
@@ -131,6 +137,13 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 	}
 	if _, err := time.LoadLocation(cfg.DisplayTimezone); err != nil {
 		return nil, errors.New("cli: display_timezone is not an IANA zone")
+	}
+	// ADR 0041: agent self-update. Validate checked the keys; the releases directory must exist when
+	// the console starts (fail loudly). Fixtures mode serves no release and a drill copy opens no
+	// agent listener, so neither reads the directory.
+	releasesDir, releaseKeys, err := releaseConfig(cfg, fix || drill)
+	if err != nil {
+		return nil, err
 	}
 
 	var err2 error
@@ -285,7 +298,7 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 	a.Hub = ui.NewHub(refresh, a.log)
 	a.Htpasswd = &jobs.HtpasswdSync{Store: a.Store, Master: a.Master, Dir: cfg.GatewayAuthDir, Sig: &jobs.Signal{}}
 	a.Agent = &agentapi.Service{Store: a.Store, Keys: a.Keys, Backend: a.Backend, GatewayURL: cfg.GatewayURL, Clock: a.clock, Log: a.log, Pub: a.Hub,
-		HtpasswdSync: a.Htpasswd.Sig.Notify, Limits: cfg.RateLimits, Notifier: agentapi.NewNotifier()}
+		HtpasswdSync: a.Htpasswd.Sig.Notify, Limits: cfg.RateLimits, Notifier: agentapi.NewNotifier(), ReleasesDir: releasesDir}
 	wake := a.Agent.Notifier.Notify // M2-W2C: a queued command wakes the device's open long poll
 	if a.Prober != nil {
 		a.Prober.Logins = a.Htpasswd // each tick reads the deployed login file (C17)
@@ -358,6 +371,10 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 				continue
 			}
 			a.Runner.Add(j)
+		}
+		if releasesDir != "" { // ADR 0041; releaseConfig leaves it empty in a drill copy
+			a.ReleaseCheck = &jobs.ReleaseCheck{Store: a.Store, Dir: releasesDir, Keys: releaseKeys, Log: a.log, Sig: &jobs.Signal{}}
+			a.Runner.Add(a.ReleaseCheck.Job())
 		}
 		if !drill {
 			a.addMonitorJobs(cfg, fleet) // every one of them is off in a drill copy (drillJobs)
@@ -560,4 +577,21 @@ func syncFixtureEpisodes(ctx context.Context, a *App, fleet *health.Evaluator) e
 	}
 	_, err = (&notify.Notifier{Store: a.Store, Log: a.log}).Pass(ctx, f.View)
 	return err
+}
+
+// releaseConfig is the releases directory and keys the agent API and the release-check job use
+// (ADR 0041): both empty while updates are off, and in fixtures and drill mode (skip), which
+// serve no release. A configured directory that is missing or unreadable is an error at start.
+func releaseConfig(cfg config.Config, skip bool) (string, []release.PublicKey, error) {
+	if skip || !cfg.UpdatesOn() {
+		return "", nil, nil
+	}
+	if err := cfg.CheckReleasesDir(); err != nil {
+		return "", nil, err
+	}
+	keys, err := cfg.ReleaseKeys()
+	if err != nil || len(keys) == 0 {
+		return "", nil, errors.New("cli: release_public_keys must list the release public key(s) when releases_dir is set")
+	}
+	return cfg.ReleasesDir, keys, nil
 }

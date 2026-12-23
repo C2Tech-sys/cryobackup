@@ -213,6 +213,16 @@ def f_offline(did, **o):
     r.update(o); return r
 
 
+def f_upd(did, **o):
+    r = dict(device_id=did, target_version="0.5.0", state="pending", attempt=1, since=NOW, reported_at=NOW, created_at=NOW, updated_at=NOW)
+    r.update(o); return r
+
+
+def f_block(did, **o):
+    r = dict(device_id=did, version=f"0.5.{n()}", reason="not_confirmed", blocked_at=NOW, created_at=NOW, updated_at=NOW)
+    r.update(o); return r
+
+
 def f_gw(did, **o):
     r = dict(id=ulid(), device_id=did, username=did, password_hash=BCRYPT, created_at=NOW, updated_at=NOW)
     r.update(o); return r
@@ -360,6 +370,8 @@ insert("job_state", f_job())
 insert("start_leases", dict(run_id=ulid(), device_id=D, storage_target_id=S, granted_at=NOW, lease_until=NOW + 900000, created_at=NOW, updated_at=NOW))
 ep = f_episode(D); insert("alarm_episodes", ep)
 insert("offline_periods", f_offline(D))
+insert("device_update_state", f_upd(D))
+insert("device_update_blocks", f_block(D))
 
 TABLES = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
 empty = [t for t in TABLES if conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] == 0]
@@ -688,6 +700,17 @@ fire("agent_releases: sha256 format", "agent_releases", f_rel, CHK, sha256="zz")
 fire("agent_releases: json_valid(manifest)", "agent_releases", f_rel, CHK, manifest="{")
 fire("job_state: lease holder and lease_until together", "job_state", f_job, CHK, lease_holder="w1")
 fire("job_state: last_status enum", "job_state", f_job, CHK, last_status="meh")
+# device_update_state / device_update_blocks (0011, ADR 0041)
+fire("device_update_state: state enum", "device_update_state", lambda **k: f_upd(D3, **k), CHK, state="sleeping")
+fire("device_update_state: reason enum", "device_update_state", lambda **k: f_upd(D3, **k), CHK, state="failed", reason="bad_luck")
+fire("device_update_state: waiting needs a reason", "device_update_state", lambda **k: f_upd(D3, **k), CHK, state="waiting")
+fire("device_update_state: pending takes no reason", "device_update_state", lambda **k: f_upd(D3, **k), CHK, reason="busy")
+fire("device_update_state: attempt >= 1", "device_update_state", lambda **k: f_upd(D3, **k), CHK, attempt=0)
+fire("device_update_state: exit code only with install_failed", "device_update_state", lambda **k: f_upd(D3, **k), CHK, state="failed", reason="disk_full", install_exit_code=1603)
+fire("device_update_state: FK device", "device_update_state", lambda **k: f_upd(D3, **k), FK, device_id="01NOSUCHDEVICE00000000000")
+fire("device_update_blocks: reason enum", "device_update_blocks", lambda **k: f_block(D3, **k), CHK, reason="busy")
+fire("device_update_blocks: FK device", "device_update_blocks", lambda **k: f_block(D3, **k), FK, device_id="01NOSUCHDEVICE00000000000")
+dup("device_update_blocks: one block per (device, version)", "device_update_blocks", f_block(D, version=conn.execute("SELECT version FROM device_update_blocks").fetchone()[0]), UNQ)
 # ------------------------------------------------------------------ 3. cascade behaviour
 sql_ok("cascade: deleting a device removes runs/snapshots/tokens/presence/heartbeats/commands/etc.",
        [("DELETE FROM devices WHERE id = ?", (D,))],
@@ -695,8 +718,9 @@ sql_ok("cascade: deleting a device removes runs/snapshots/tokens/presence/heartb
        "(SELECT count(*) FROM device_tokens WHERE device_id = ?) + (SELECT count(*) FROM gateway_logins WHERE device_id = ?) + "
        "(SELECT count(*) FROM repo_key_escrow WHERE device_id = ?) + (SELECT count(*) FROM commands WHERE device_id = ?) + "
        "(SELECT count(*) FROM heartbeats WHERE device_id = ?) + (SELECT count(*) FROM device_presence WHERE device_id = ?) + "
-       "(SELECT count(*) FROM offline_periods WHERE device_id = ?)",
-       (D,) * 9, 0)
+       "(SELECT count(*) FROM offline_periods WHERE device_id = ?) + (SELECT count(*) FROM device_update_state WHERE device_id = ?) + "
+       "(SELECT count(*) FROM device_update_blocks WHERE device_id = ?)",
+       (D,) * 11, 0)
 # customer purge path: devices removed first, then the customer; its customer-scoped policy cascades
 cust2 = f_customer(S, policy_id=None); insert("customers", cust2)
 cpol2 = f_policy(scope="customer", customer_id=cust2["id"], name="Cust2 policy"); insert("policies", cpol2)

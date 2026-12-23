@@ -213,6 +213,12 @@ type Config struct {
 	// admin path and runs no scheduler pass. A drill copy may point at the production storage key:
 	// it reads, it never writes. Default false. Cannot be combined with fixtures.
 	Drill bool `json:"drill"`
+	// ReleasesDir and ReleasePublicKeys switch agent self-update on (ADR 0041, releases_adr41.go):
+	// the directory the operator copies signed releases into, and the release public keys
+	// (comma-separated "cryo-release-ed25519:..." strings) their signatures must verify against.
+	// Both empty: updates are off and no release is offered. One without the other is an error.
+	ReleasesDir       string `json:"releases_dir"`
+	ReleasePublicKeys string `json:"release_public_keys"`
 }
 
 // Default returns the defaults: loopback admin listener, public agent listener
@@ -483,6 +489,9 @@ func (c Config) Validate() error {
 	}
 	if _, err := ParseTrustedProxies(c.TrustedProxies); err != nil {
 		add("%s", err.Error())
+	}
+	for _, p := range c.releaseProblems() {
+		add("%s", p)
 	}
 	if c.GatewayURL != "" {
 		if u, err := url.Parse(c.GatewayURL); err != nil || u.Scheme != "https" || u.Host == "" {

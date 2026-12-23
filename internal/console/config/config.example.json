@@ -23,6 +23,8 @@
   "gateway_auth_dir": "/var/lib/cryobackup/gateway-auth",
   "artifacts_dir": "/var/lib/cryobackup/artifacts",
   "adminpath_socket": "/var/lib/cryobackup/adminpath/adminpath.sock",
+  "releases_dir": "",
+  "release_public_keys": "",
   "display_timezone": "America/Chicago",
   "refresh_interval_s": 30,
   "session": {

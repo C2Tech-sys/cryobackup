@@ -64,6 +64,8 @@ func (s *Service) handlePolicy(w http.ResponseWriter, r *http.Request, d device)
 		return
 	}
 	resp := api.PolicyResponse{PolicyID: eff.PolicyID, Policy: eff.Policy, Version: eff.Version, ETag: etag, PendingGatewaySecret: pending, Paused: paused, ServerTime: now}
+	// Informational (the agent asks GET /release for the manifest); not part of the ETag.
+	resp.ReleaseTarget = s.releaseTarget(r, d.ID)
 	if paused && dev.PausedUntil != nil {
 		u := dev.PausedUntil.UTC()
 		resp.PausedUntil = &u
@@ -128,6 +130,7 @@ func (s *Service) handleHeartbeat(w http.ResponseWriter, r *http.Request, d devi
 			s.Log.Error("heartbeat: ack failed", logx.ID("device_id", d.ID), logx.Err(err))
 		}
 	}
+	s.recordUpdate(r, d.ID, req.Update) // ADR 0041: absent leaves the stored state as it is
 	s.noteFingerprint(ctx, d.ID, req.HWFingerprint, httpx.ClientIP(r))
 	s.renewLease(ctx, d.ID, req, now)
 	resp := api.HeartbeatResponse{ServerTime: now, ClockOffsetMS: offset, CommandsPending: s.commandsPending(ctx, d.ID, now)}

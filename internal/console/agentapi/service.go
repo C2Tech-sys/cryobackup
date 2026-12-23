@@ -51,6 +51,10 @@ type Service struct {
 	// Notifier wakes long polls when a command is enqueued (see Notifier.Notify).
 	Notifier *Notifier
 	Limits   config.RateLimits
+	// ReleasesDir is the releases directory the release artifacts are served from (ADR 0041,
+	// config releases_dir); empty means updates are off: GET /release answers 204 and every
+	// artifact 404.
+	ReleasesDir string
 
 	once        sync.Once
 	ids         *ulid.Generator
@@ -67,6 +71,8 @@ type Service struct {
 	policy            *ratelimit.Bucket
 	leases            *ratelimit.Bucket
 	restoreFetch      *ratelimit.Bucket // GET /restores/{id} (P22-E, restore_p22.go)
+	release           *ratelimit.Bucket // GET /release (ADR 0041, release_adr41.go): the policy pull's allowance
+	releaseArtifact   *ratelimit.Bucket // GET /release/artifact/... (release_adr41.go)
 	pollFlight        *ratelimit.Flight
 	touchMu           sync.Mutex
 	touched           map[string]time.Time
@@ -106,6 +112,8 @@ func (s *Service) init() {
 		// least api.StartLeaseRetryMin after a refusal.
 		s.leases = ratelimit.NewBucket(api.StartLeasePerMinute, time.Minute, api.StartLeasePerMinute, now)
 		s.restoreFetch = ratelimit.NewBucket(restoreFetchPerMinute, time.Minute, restoreFetchPerMinute, now)
+		s.release = ratelimit.NewBucket(l.PolicyPerMin, time.Minute, l.PolicyPerMin, now)
+		s.releaseArtifact = ratelimit.NewBucket(releaseArtifactPerMinute, time.Minute, releaseArtifactPerMinute, now)
 		s.pollFlight = ratelimit.NewFlight()
 		s.touched = map[string]time.Time{}
 	})
@@ -113,9 +121,10 @@ func (s *Service) init() {
 
 // Register adds the agent routes to r: the api.Pattern* constants for enroll,
 // policy, heartbeat, runs, snapshots, commands and command result (M0),
-// start-lease (M1, ADR 0005) and the restore selection fetch (P22, ADR 0027).
-// The other api patterns arrive with their milestones (token rotate M5, the
-// relay artifact, progress M9, release M11, lobby M9) and answer 404 until then.
+// start-lease (M1, ADR 0005), the restore selection fetch (P22, ADR 0027) and
+// the release and its artifact (ADR 0041). The other api patterns arrive with
+// their milestones (token rotate M5, the relay artifact, progress M9, lobby M9)
+// and answer 404 until then.
 func (s *Service) Register(r httpx.Registrar) {
 	s.init()
 	r.Handle(api.PatternEnroll, http.HandlerFunc(s.handleEnroll))
@@ -127,6 +136,8 @@ func (s *Service) Register(r httpx.Registrar) {
 	r.Handle(api.PatternCommandResult, s.deviceAuth(s.handleCommandResult))
 	r.Handle(api.PatternStartLease, s.deviceAuth(s.handleStartLease))
 	r.Handle(api.PatternRestore, s.deviceAuth(s.handleRestoreFetch))
+	r.Handle(api.PatternRelease, s.deviceAuth(s.handleRelease))
+	r.Handle(api.PatternReleaseArtifact, s.deviceAuth(s.handleReleaseArtifact))
 }
 
 // ---- authentication ----

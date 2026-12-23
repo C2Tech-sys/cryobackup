@@ -102,8 +102,9 @@
 // exactly the facts of architecture §4.1 with queries pinned (INDEXED BY) to the
 // partial indexes the schema built for them: idx_runs_last_success,
 // idx_runs_last_backup_done, idx_runs_open, idx_runs_maint_done, device_presence,
-// the active escrow row, maintenance_schedule, the active alarm_ack and
-// idx_agent_releases_channel. Nothing is cached and no health state is ever
+// the active escrow row, maintenance_schedule, the active alarm_ack, the update
+// state and blocks (by primary key) and, once per load, the releases that are not
+// withdrawn (the target rule of releases_adr41.go). Nothing is cached and no health state is ever
 // written anywhere (DH7, D10). Per-device thresholds come from the effective
 // policy (default, then the customer's policy or template, then the active
 // device override, each an RFC 7386 merge patch over the nine sections, DH6) via
