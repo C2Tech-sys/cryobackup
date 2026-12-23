@@ -13,11 +13,23 @@
 #   - cryo-agent.exe in the package carries the same pin and runs;
 #   - signatures: with CRYO_VERIFY_SIGNED=1 cryo-agent.exe and the MSI must be
 #     Valid; restic.exe is never re-signed, so its signature is whatever
-#     upstream shipped (it only has to match the pin).
+#     upstream shipped (it only has to match the pin);
+#   - self-update trust anchors: with CRYO_RELEASE_PUBLIC_KEYS and
+#     CRYO_RELEASE_PUBLISHER set (build.ps1's variables), cryo-agent.exe must
+#     carry every key and the publisher;
+#   - a signed release: when the MSI's folder holds <stem>.manifest.json or
+#     <stem>.manifest.sig (stem = the MSI's name without .msi), both must be
+#     there and "cryo-release verify --msi" must accept them with
+#     CRYO_RELEASE_PUBLIC_KEYS, and the manifest's version and restic hash must
+#     be the MSI's ProductVersion and the pin. cryo-release is built from this
+#     checkout with go, or CRYO_VERIFY_RELEASE_TOOL names one.
 # Exit codes: 0 verified, 2 bad input, 6 a check failed.
 
-$Msi      = $env:CRYO_VERIFY_MSI
-$WantSign = ($env:CRYO_VERIFY_SIGNED -eq '1')
+$Msi         = $env:CRYO_VERIFY_MSI
+$WantSign    = ($env:CRYO_VERIFY_SIGNED -eq '1')
+$ReleaseKeys = "$env:CRYO_RELEASE_PUBLIC_KEYS".Trim()
+$Publisher   = "$env:CRYO_RELEASE_PUBLISHER".Trim()
+$ReleaseTool = $env:CRYO_VERIFY_RELEASE_TOOL    # optional: a cryo-release.exe; default: built from this checkout
 
 $UpgradeCode = '{04B03054-481B-47AA-A586-4F275F1D5A51}'
 . (Join-Path $PSScriptRoot 'pin.ps1')
@@ -136,6 +148,16 @@ try {
             $text = [Text.Encoding]::ASCII.GetString($bytes)
             if ($text.Contains($pin.exe_sha256)) { Good 'cryo-agent.exe carries the restic pin' }
             else { Bad 'cryo-agent.exe does not carry the restic pin (PinnedResticSHA256 ldflag missing)' }
+            # The trust anchors are -X strings, stored as their bytes; Latin-1 maps
+            # every byte to one character, so a non-ASCII publisher is found too.
+            if ($ReleaseKeys -or $Publisher) {
+                $raw = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+                $want = @($ReleaseKeys.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                if ($Publisher) { $want += [Text.Encoding]::GetEncoding(28591).GetString([Text.Encoding]::UTF8.GetBytes($Publisher)) }
+                $missing = @($want | Where-Object { -not $raw.Contains($_) })
+                if ($missing.Count -eq 0) { Good "cryo-agent.exe carries the self-update trust anchors ($($want.Count - [int][bool]$Publisher) key(s) and the publisher)" }
+                else { Bad "cryo-agent.exe does not carry $($missing.Count) of the self-update trust anchors set in CRYO_RELEASE_PUBLIC_KEYS / CRYO_RELEASE_PUBLISHER" }
+            }
             $ver = & $agent.FullName version
             if ($LASTEXITCODE -eq 0 -and "$ver" -like 'cryo-agent *') { Good "cryo-agent.exe runs: $ver" } else { Bad "cryo-agent.exe version failed: $ver" }
 
@@ -162,6 +184,48 @@ try {
 } finally {
     if ($script:failed -eq 0) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     else { Say "extract kept for inspection: $tmp" }
+}
+
+# ---- signed release (manifest and signature beside the MSI) ------------------
+$stem = [IO.Path]::GetFileNameWithoutExtension($Msi)
+$manifest  = Join-Path (Split-Path -Parent $Msi) "$stem.manifest.json"
+$signature = Join-Path (Split-Path -Parent $Msi) "$stem.manifest.sig"
+$hasMan = Test-Path -LiteralPath $manifest -PathType Leaf
+$hasSig = Test-Path -LiteralPath $signature -PathType Leaf
+if (-not $hasMan -and -not $hasSig) {
+    Say "no release manifest beside the MSI ($stem.manifest.json): not a signed release"
+} elseif (-not ($hasMan -and $hasSig)) {
+    Bad "only one of $stem.manifest.json and $stem.manifest.sig is beside the MSI: a release needs both (sign it again)"
+} elseif (-not $ReleaseKeys) {
+    Bad 'a release manifest is beside the MSI but CRYO_RELEASE_PUBLIC_KEYS is not set: it cannot be checked'
+} else {
+    $toolDir = $null
+    if (-not $ReleaseTool) {
+        $toolDir = Join-Path ([IO.Path]::GetTempPath()) ('cryo-verify-tool-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $toolDir | Out-Null
+        $ReleaseTool = Join-Path $toolDir 'cryo-release.exe'
+        $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH }
+        $env:GOOS = $null; $env:GOARCH = $null
+        Push-Location (Join-Path $PSScriptRoot '..\..')
+        try { & go build -trimpath -o $ReleaseTool ./cmd/cryo-release } finally { Pop-Location; $env:GOOS = $saved.GOOS; $env:GOARCH = $saved.GOARCH }
+        if ($LASTEXITCODE -ne 0) { $ReleaseTool = $null; Bad 'cryo-release could not be built to check the release (go build ./cmd/cryo-release)' }
+    }
+    try {
+        if ($ReleaseTool) {
+            & $ReleaseTool verify --pub $ReleaseKeys --manifest $manifest --sig $signature --msi $Msi
+            if ($LASTEXITCODE -eq 0) { Good "the release manifest and signature verify against CRYO_RELEASE_PUBLIC_KEYS and match the MSI" }
+            else { Bad "the release manifest or signature does not verify, or does not match the MSI (cryo-release exit $LASTEXITCODE)" }
+            try {
+                $m = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json
+                if ("$($m.version)" -eq "$pv") { Good "the manifest's version $($m.version) is the MSI's ProductVersion" }
+                else { Bad "the manifest's version $($m.version) is not the MSI's ProductVersion $pv (the new agent would never confirm itself)" }
+                if ("$($m.restic_sha256)" -eq $pin.exe_sha256) { Good 'the manifest names the pinned restic' }
+                else { Bad "the manifest's restic_sha256 is not the pin's ($($pin.exe_sha256))" }
+            } catch { Bad "the release manifest is not readable JSON: $($_.Exception.Message)" }
+        }
+    } finally {
+        if ($toolDir) { Remove-Item -LiteralPath $toolDir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 # ---- report ------------------------------------------------------------------
