@@ -19,7 +19,11 @@
 {{end}}{{template "md-rows-close"}}{{end}}{{else}}<tr><td style="padding:0;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px dashed {{tok "border"}};border-collapse:separate;border-radius:8px;"><tr><td style="padding:9px 12px;{{template "sans"}}font-size:12px;line-height:18px;color:{{tok "text-muted"}};">None. {{$.CheckedAs}} checked.</td></tr></table>
 </td></tr>
-{{end}}{{end}}{{template "md-sentence-open"}}<span style="font-weight:600;{{template "sans"}}">Totals:</span> {{.Totals}}</td></tr>
+{{end}}{{end}}{{if .Updates}}{{template "md-label" "Agent updates"}}{{range .Updates}}{{template "md-customer" .}}{{template "md-rows"}}{{range $i, $u := .Lines}}<tr>{{template "md-chip-cell" $i}}{{template "md-chip" (chip "warning" $u.Word)}}</td>
+<td valign="top" style="padding:9px 12px;{{template "sans"}}{{if $i}}border-top:1px solid {{tok "border"}};{{end}}"><div style="font-size:13px;line-height:18px;color:{{tok "text"}};"><span style="{{template "mono"}}font-weight:600;">{{$u.Host}}</span></div>
+<div style="font-size:12px;line-height:18px;color:{{tok "text-muted"}};">{{$u.Text}}</div>
+</td></tr>
+{{end}}{{template "md-rows-close"}}{{end}}{{end}}{{template "md-sentence-open"}}<span style="font-weight:600;{{template "sans"}}">Totals:</span> {{.Totals}}</td></tr>
 {{template "md-cta" (cta .ConsoleURL true)}}{{template "md-body-close"}}{{template "md-foot-open"}}This digest is sent every day, also when everything is green: a day without it means the console or its mail has stopped.<br>
 You receive this because this address receives the CryoBackup daily digest.
 </td></tr>

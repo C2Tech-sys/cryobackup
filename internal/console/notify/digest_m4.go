@@ -103,6 +103,58 @@ type digestPage struct {
 	Level string
 	// Tiles are the four counters of the HTML part: the same numbers the totals line is built from.
 	Tiles []digestTile
+	// Updates are the devices whose agent update failed or rolled back (ADR 0041 decision 6), by
+	// customer: warnings, never an alarm, since each device still runs a working agent.
+	Updates []digestUpdateGroup
+}
+
+// digestUpdateGroup is one customer's failed or rolled-back agent updates.
+type digestUpdateGroup struct {
+	Customer string
+	Muted    bool
+	Lines    []digestUpdate
+}
+
+// digestUpdate is one device whose agent update failed or rolled back: the host, a chip word and
+// a sentence of fixed words, the version and the reason in words (never a path or free text).
+type digestUpdate struct {
+	Host, Word, Text string
+}
+
+// updateDigestLines groups the digest's update warnings by customer, in DigestOf's order.
+func updateDigestLines(ls []state.DigestUpdateLine) []digestUpdateGroup {
+	var out []digestUpdateGroup
+	for _, l := range ls {
+		name := l.CustomerName
+		if name == "" {
+			name = "Customer " + l.CustomerID
+		}
+		if len(out) == 0 || out[len(out)-1].Customer != name {
+			out = append(out, digestUpdateGroup{Customer: name, Muted: l.Muted})
+		}
+		host := l.Hostname
+		if host == "" {
+			host = "device " + l.DeviceID
+		}
+		version := l.Version
+		if version == "" {
+			version = "a release"
+		}
+		u := digestUpdate{Host: host, Word: "UPDATE FAILED", Text: "the update to " + version + " failed"}
+		if l.State == state.UpdateStateRolledBack {
+			u.Word, u.Text = "ROLLED BACK", "the update to "+version+" was rolled back"
+		}
+		if why := state.UpdateReasonWords(l.Reason); why != "" {
+			u.Text += ": " + why
+		}
+		u.Text += "."
+		if l.State == state.UpdateStateRolledBack {
+			u.Text += " Not retried until you press Retry update on the device page."
+		}
+		g := &out[len(out)-1]
+		g.Lines = append(g.Lines, u)
+	}
+	return out
 }
 
 // digestDevices counts the devices a digest speaks for: every device of the view that is neither
@@ -429,6 +481,17 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 		summary += ", " + strings.Join(left, ", ")
 		p.Title += " " + upperFirst(strings.Join(left, ", ")) + "."
 	}
+	// Failed and rolled-back agent updates (ADR 0041 decision 6) are warnings: they are said in the
+	// headline and the subject, and a day that is otherwise all clear is not shown green, but they
+	// raise no alarm and change no state.
+	p.Updates = updateDigestLines(d.Updates)
+	if n := len(d.Updates); n > 0 {
+		summary += ", " + count(n, "agent update warning", "agent update warnings")
+		p.Title += " " + count(n, "agent update needs", "agent updates need") + " attention."
+		if p.Level == "success" {
+			p.Level = "warning"
+		}
+	}
 	parts := []string{strconv.Itoa(backedUp) + " backed up"}
 	parts = append(parts, rest...)
 	p.Totals = count(p.Checked, "device", "devices") + ": " + strings.Join(parts, ", ") + ". Exceptions: " + strconv.Itoa(critDevices) + " critical, " +
@@ -436,6 +499,9 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 		count(len(v.Customers), "customer", "customers") + ", " + strconv.Itoa(missing) + " missing."
 	if len(left) > 0 {
 		p.Totals += " " + upperFirst(strings.Join(left, ", ")) + "."
+	}
+	if n := len(d.Updates); n > 0 {
+		p.Totals += " Agent updates: " + strconv.Itoa(n) + " failed or rolled back."
 	}
 	// The tiles are the totals line again, from the same variables: backed up and devices are its
 	// first two numbers, attention is its critical and warning device counts together (the device
