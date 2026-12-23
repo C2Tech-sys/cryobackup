@@ -131,6 +131,7 @@ What lives where:
 | `tls/agent.crt`, `tls/agent.key` | your CA or ACME | agent listener (8443) |
 | `tls/gateway.crt`, `tls/gateway.key` | your CA or ACME | gateway (9443) |
 | `tls/admin.crt`, `tls/admin.key` | your CA or ACME | optional: admin UI over TLS, see [Admin UI over TLS on a mesh address](#admin-ui-over-tls-on-a-mesh-address) |
+| `releases/` | you | optional: signed agent releases, see [Agent self-update: the releases directory](#agent-self-update-the-releases-directory). `RELEASES_DIR` is mounted read-only at `/releases`. |
 
 Inside the container the admin UI listens on `0.0.0.0:8080` (`admin_listen`, with
 `admin_allow_public: true`) because Docker's port mapping needs it; what the host exposes is
@@ -323,6 +324,26 @@ is not established for 1.75.1. Until the lab test says otherwise, restart. The g
 restarts in seconds and restic retries; agents see a short deferral, never a failure.
 The agent listener (`console`) reads its certificate at start: restart `console` after
 replacing `tls/agent.*`.
+
+## Agent self-update: the releases directory
+
+Agents built with the release trust anchors update themselves from the console ([ADR 0041](../../docs/decisions/0041-agents-are-updated-from-the-console.md)).
+The console registers a release only from its releases directory, and only if the manifest's signature verifies against
+a configured release public key; the private key never comes near the console. Two `config.json` keys switch it on,
+both empty in `config.example.json` (updates off, nothing offered):
+
+| key | environment | value in this stack |
+| --- | --- | --- |
+| `releases_dir` | `CRYO_RELEASES_DIR` | `/releases` (the read-only mount of `RELEASES_DIR`, default `./releases`) |
+| `release_public_keys` | `CRYO_RELEASE_PUBLIC_KEYS` | the release public key string(s), comma-separated, as `cryo-release pubkey` prints them |
+
+- One without the other is a configuration error, and a `releases_dir` the console cannot list at start is a start-up
+  error: create `./releases` (readable by uid 10001) before you set the key.
+- Copy each release's three files into `./releases` on the host: the MSI and its `.manifest.sig` first, the
+  `.manifest.json` last (or under a temporary name, then renamed). The `release-check` job picks it up within 15
+  minutes. The directory is flat; only regular files are read, so do not use links.
+- `./releases` is git-ignored (`.gitignore` here). The whole procedure, from the release key to the rollout, is
+  [`../../docs/runbooks/agent-releases.md`](../../docs/runbooks/agent-releases.md).
 
 ## Ports
 
