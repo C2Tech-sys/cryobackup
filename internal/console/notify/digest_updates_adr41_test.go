@@ -33,6 +33,15 @@ func TestDigestListsAgentUpdateWarnings(t *testing.T) {
 			t.Errorf("text part lacks %q:\n%s", want, c.Text)
 		}
 	}
+	// A rollback whose release is the device's target again was retried: the line says so instead.
+	v.Devices[1].Detail.ExpectedVersion = "1.5.0"
+	r, err := RenderDigest(v, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Text, "reinstalled. Retry requested, waiting for the agent to report.") || strings.Contains(r.Text, "press Retry update") {
+		t.Errorf("a retried rollback:\n%s", r.Text)
+	}
 	if strings.Contains(c.Text, "SUMMIT-PC-03:") {
 		t.Errorf("an update in progress is listed:\n%s", c.Text)
 	}

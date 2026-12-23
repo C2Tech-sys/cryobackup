@@ -94,6 +94,13 @@ func TestDigestListsFailedAndRolledBackUpdates(t *testing.T) {
 	if u := d.Updates[0]; u.State != UpdateStateRolledBack || u.Reason != "not_confirmed" || u.Version != "1.5.0" || u.CustomerName != "Fixture Clinic" {
 		t.Errorf("rolled back line %+v", u)
 	}
+	if d.Updates[0].RetryRequested || d.Updates[1].RetryRequested {
+		t.Error("a rollback whose release is not the target reads as retried")
+	}
+	v.Devices[1].Detail.ExpectedVersion = "1.5.0" // PC-A's rolled-back release is its target again: the retry was pressed
+	if got := DigestOf(v, t0).Updates[0]; !got.RetryRequested {
+		t.Errorf("retried rollback %+v", got)
+	}
 	if d.AllClear != allClearBefore || len(d.Lines) != 0 {
 		t.Errorf("an update warning changed the exceptions: all clear %v (before %v), lines %+v", d.AllClear, allClearBefore, d.Lines)
 	}

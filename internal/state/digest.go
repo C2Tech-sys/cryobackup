@@ -108,6 +108,12 @@ type DigestUpdateLine struct {
 	Version, State, Reason string
 	// Muted marks a suspended customer, as on DigestLine.
 	Muted bool
+	// RetryRequested: a rollback whose release is the device's target again. A release that rolled
+	// back is blocked for the device and so is never its target until the operator presses Retry
+	// update, so this can only mean the retry was pressed and the agent has not reported since.
+	// False does not prove the opposite: a retried release that is no longer the target (a newer
+	// release, another pin) reads as not retried, and the digest then says how to retry.
+	RetryRequested bool
 }
 
 // digestKindOf maps a device to its section: by its primary state, or, when the
@@ -222,7 +228,8 @@ func DigestOf(v FleetView, now time.Time) DigestView {
 		}
 		out.Updates = append(out.Updates, DigestUpdateLine{CustomerID: d.CustomerID, CustomerName: names[d.CustomerID],
 			DeviceID: d.ID, Hostname: d.Hostname, Version: d.Detail.UpdateTargetVersion, State: d.Detail.UpdateState,
-			Reason: d.Detail.UpdateReason, Muted: muted[d.CustomerID]})
+			Reason: d.Detail.UpdateReason, Muted: muted[d.CustomerID],
+			RetryRequested: d.Detail.UpdateState == UpdateStateRolledBack && d.Detail.UpdateTargetVersion != "" && d.Detail.ExpectedVersion == d.Detail.UpdateTargetVersion})
 	}
 	sort.SliceStable(out.Updates, func(i, j int) bool {
 		a, b := &out.Updates[i], &out.Updates[j]

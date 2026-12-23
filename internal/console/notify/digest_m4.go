@@ -148,7 +148,10 @@ func updateDigestLines(ls []state.DigestUpdateLine) []digestUpdateGroup {
 			u.Text += ": " + why
 		}
 		u.Text += "."
-		if l.State == state.UpdateStateRolledBack {
+		switch {
+		case l.State == state.UpdateStateRolledBack && l.RetryRequested:
+			u.Text += " Retry requested, waiting for the agent to report."
+		case l.State == state.UpdateStateRolledBack:
 			u.Text += " Not retried until you press Retry update on the device page."
 		}
 		g := &out[len(out)-1]
