@@ -22,7 +22,7 @@ func TestADR41_Screenshots(t *testing.T) {
 	def, summit := e.policyIDs()
 	shots := []struct{ name, path, js string }{
 		{"releases_rollout", "/releases?rollout=1.5.0", ""},
-		{"releases_withdraw_confirm", "/releases", `document.querySelectorAll('details.act-confirm')[1].open=true;`},
+		{"releases_withdraw_confirm", "/releases", `location.hash = 'withdraw-1.5.0';`},
 		{"device_agent_updates_rolled_back", "/devices/" + e.dev["TECH-BENCH-07"] + "/settings", `document.getElementById('agent-updates').scrollIntoView();`},
 		{"device_agent_updates_failed", "/devices/" + e.dev["FRONTDESK-01"] + "/settings", `document.getElementById('agent-updates').scrollIntoView();`},
 		{"device_agent_updates_held", "/devices/" + e.dev["KIOSK-WAIT-01"] + "/settings", `document.getElementById('agent-updates').scrollIntoView();`},

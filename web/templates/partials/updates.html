@@ -8,6 +8,7 @@
 {{if .Held}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Held by its pin.</b> {{.Held}}</div></div>{{end}}
 {{if .SelfUpdateOff}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>No self-update.</b> {{.SelfUpdateOffText}}</div></div>{{end}}
 {{if .RetryRequested}}<div class="banner info dense" role="status"><i class="g g-info" aria-hidden="true"></i><div class="b-text"><b>{{.RetryRequested}}</b></div></div>{{end}}
+{{if .RolledBackNote}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Rolled back.</b> {{.RolledBackNote}}</div></div>{{end}}
 {{range .Retries}}<div class="banner warn dense updretry" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Rolled back.</b> {{.Text}}</div>
   <form class="inl" method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="version" value="{{.Version}}"><input type="hidden" name="key" value="{{.Key}}"><button class="btn sm primary" type="submit">Retry update</button></form></div>{{end}}
 {{if .Retired}}<p class="meta-mono">This device is retired; it takes no agent update.</p>
@@ -18,11 +19,11 @@
       <span class="help" id="upd-pin-help">Follow ring takes the newest release of the device's ring. A pinned device is offered only that version, from either ring.</span></div>
     {{if .Pin.CanEdit}}<div class="actions"><button class="btn sm" type="submit">Save pin</button></div>{{else if .PinWhy}}<p class="meta-mono">{{.PinWhy}}</p>{{end}}
   </form>
-  <div class="stack">
-    <span class="lbl">Update now</span>
+  <div class="stack updnow">
     {{if .CanNow}}<form class="inl" method="post" action="{{.NowAction}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="key" value="{{.NowKey}}"><button class="btn sm primary" type="submit" aria-describedby="upd-now-help">Update now</button></form>
     <span class="meta-mono" id="upd-now-help">Asks the agent to check for its release at once and ignore its update window. It still waits until no backup, restore or forget is running.</span>
-    {{else}}<p class="meta-mono">{{if .ActionsWhy}}{{.ActionsWhy}}{{else}}{{.NowWhy}}{{end}}</p>{{end}}
+    {{else}}<button class="btn sm" type="button" disabled aria-describedby="upd-now-help">Update now</button>
+    <p class="meta-mono" id="upd-now-help">{{if .ActionsWhy}}{{.ActionsWhy}}{{else}}{{.NowWhy}}{{end}}</p>{{end}}
   </div>
 </div>{{end}}
 </section>{{end}}

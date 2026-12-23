@@ -12,36 +12,37 @@
 {{with .Notice}}{{template "inline_banner" .}}{{end}}
 {{with .Off}}{{template "panel_state" .}}{{else}}
 {{with .CheckWarn}}{{template "inline_banner" .}}{{end}}
-<div class="row relcheck">{{if .Check}}<p class="meta-mono">{{.Check}}</p>{{end}}
-  {{if .CanScan}}<form class="inl" method="post" action="{{.ScanAction}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn sm" type="submit" aria-describedby="scan-help">Scan now</button></form>
-  <span class="meta-mono" id="scan-help">Reads the releases directory now and registers each signed release on the pilot ring.</span>{{end}}</div>
+{{if .Check}}<p class="meta-mono">{{.Check}}</p>{{end}}
+{{if .CanScan}}<div class="row scanrow"><form class="inl" method="post" action="{{.ScanAction}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn sm" type="submit" aria-describedby="scan-help">Scan now</button></form>
+  <span class="meta-mono" id="scan-help">Reads the releases directory now and registers each signed release on the pilot ring.</span></div>{{end}}
 {{with .Empty}}{{template "panel_state" .}}{{end}}
 {{if .Rows}}<section class="relsec" aria-labelledby="h-rel"><h3 class="h-label" id="h-rel">Registered releases <span class="count">{{len .Rows}}</span></h3>
 <div class="table-wrap" role="region" aria-label="Registered releases" tabindex="0">
 <table class="fleet reltable">
 <caption>Registered agent releases, newest version first, with their devices by update state</caption>
-<thead><tr><th scope="col">Version</th><th scope="col">Channel</th><th scope="col">Released</th><th scope="col">Registered</th><th scope="col">Devices by update state</th><th scope="col">Running it</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+<thead><tr><th scope="col">Version</th><th scope="col">Channel</th><th scope="col">Released</th><th scope="col">Devices by state</th><th scope="col"><abbr title="Devices that run this release">Running</abbr></th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
 <tbody>{{range .Rows}}<tr id="rel-{{.Version}}" class="rel{{if .Open}} open{{end}}">
 <td class="dev-cell"><a class="hostname mono" href="{{.Href}}"{{if .Open}} aria-current="true"{{end}}>{{.Version}}</a>{{with .Notes}}<small>{{.}}</small>{{end}}</td>
 <td class="state-cell">{{template "chip" .Channel}}{{with .Withdrawn}}<small>withdrawn {{.}}</small>{{end}}</td>
-<td class="due" data-label="Released"><time datetime="{{.ReleasedISO}}">{{.Released}}</time></td>
-<td class="due" data-label="Registered">{{.Registered}}</td>
+<td class="due" data-label="Released"><time datetime="{{.ReleasedISO}}">{{.Released}}</time><small>registered {{.Registered}}</small></td>
 <td class="wrap" data-label="Devices">{{if .Counts}}<span class="updcounts">{{range .Counts}}<span class="updcount"><b>{{.N}}</b> {{template "chip" .Chip}}</span>{{end}}</span>{{else}}<span class="muted">no device yet</span>{{end}}</td>
-<td class="due" data-label="Running it">{{.Running}}</td>
+<td class="due" data-label="Running">{{.Running}}</td>
 <td class="act"><div class="relacts"><a class="btn sm ghost" href="{{.Href}}">Rollout</a>
-{{if .PromoteAction}}<details class="rowmenu act-confirm"><summary class="btn sm">Promote to stable…</summary>
-  <div class="rowmenu-pop" role="group" aria-label="Promote {{.Version}} to stable">
-    <form method="post" action="{{.PromoteAction}}" class="stack"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-      <p>Offer <b class="mono">{{.Version}}</b> to every stable device? They take it at their next hourly release check. The pilot ring keeps it. One audit entry is written.</p>
-      <div class="actions"><button class="btn sm primary" type="submit">Promote to stable</button></div>
-    </form></div></details>{{end}}
-{{if .WithdrawAction}}<details class="rowmenu act-confirm"><summary class="btn sm">Withdraw…</summary>
-  <div class="rowmenu-pop" role="group" aria-label="Withdraw {{.Version}}">
-    <form method="post" action="{{.WithdrawAction}}" class="stack"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-      <p>Stop offering <b class="mono">{{.Version}}</b> to any device? Devices that already run it keep it: nothing is downgraded. A withdrawn release is never offered again; release a new version instead. One audit entry is written.</p>
-      <div class="actions"><button class="btn sm danger" type="submit">Withdraw</button></div>
-    </form></div></details>{{end}}</div></td>
+{{if .PromoteAction}}<a class="btn sm" href="#promote-{{.Version}}" aria-controls="promote-{{.Version}}">Promote to stable…</a>{{end}}
+{{if .WithdrawAction}}<a class="btn sm" href="#withdraw-{{.Version}}" aria-controls="withdraw-{{.Version}}">Withdraw…</a>{{end}}</div></td>
 </tr>
+{{/* The confirmations: a row of their own under the release, shown while it is the URL's target (no JavaScript),
+     so opening one moves nothing in the release's row. */}}
+{{if .PromoteAction}}<tr class="relconfirm" id="promote-{{.Version}}" tabindex="-1"><td colspan="6">
+  <form method="post" action="{{.PromoteAction}}" class="relconfirm-box" aria-label="Promote {{.Version}} to stable"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <p>Offer <b class="mono">{{.Version}}</b> to every stable device? They take it at their next hourly release check. The pilot ring keeps it. One audit entry is written.</p>
+    <div class="actions"><button class="btn sm primary" type="submit">Promote to stable</button><a class="btn sm ghost" href="#rel-{{.Version}}">Cancel</a></div>
+  </form></td></tr>{{end}}
+{{if .WithdrawAction}}<tr class="relconfirm" id="withdraw-{{.Version}}" tabindex="-1"><td colspan="6">
+  <form method="post" action="{{.WithdrawAction}}" class="relconfirm-box" aria-label="Withdraw {{.Version}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <p>Stop offering <b class="mono">{{.Version}}</b> to any device? Devices that already run it keep it: nothing is downgraded. A withdrawn release is never offered again; release a new version instead. One audit entry is written.</p>
+    <div class="actions"><button class="btn sm danger" type="submit">Withdraw</button><a class="btn sm ghost" href="#rel-{{.Version}}">Cancel</a></div>
+  </form></td></tr>{{end}}
 {{end}}</tbody></table></div>
 </section>{{end}}
 {{with .Rollout}}<section class="card flow relsec" id="rollout" aria-labelledby="h-roll">

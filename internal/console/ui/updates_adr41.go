@@ -166,13 +166,16 @@ type AgentUpdatesView struct {
 	State   Chip
 	// StateText is the reason in words, with the release and the attempt; Since and SinceISO when the
 	// agent entered the state, Reported when the console last heard it.
-	StateText          string
-	Since, SinceISO    string
-	Reported           string
-	Held               string // why a pinned device is offered nothing ("" when it is not held)
-	SelfUpdateOff      bool   // the newest update_agent answered self_update_off
-	SelfUpdateOffText  string // what to do about it
-	RetryRequested     string // a retry was pressed and the agent has not reported since
+	StateText         string
+	Since, SinceISO   string
+	Reported          string
+	Held              string // why a pinned device is offered nothing ("" when it is not held)
+	SelfUpdateOff     bool   // the newest update_agent answered self_update_off
+	SelfUpdateOffText string // what to do about it
+	RetryRequested    string // a retry is pending for the rolled-back version (store.RetryPending)
+	// RolledBackNote: the reported rollback has no block and no pending retry (a version the
+	// console never registered is never blocked; a retry's command may have expired or failed).
+	RolledBackNote     string
 	Retries            []RetryForm
 	Pin                PinForm
 	NowAction, NowKey  string
@@ -244,10 +247,19 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 		v.Retries = append(v.Retries, RetryForm{Action: "/ui/devices/" + dev.ID + "/update/retry", Version: b.Version, Key: newUIKey(),
 			Text: b.Version + " rolled back on this device (" + state.UpdateReasonWords(b.Reason) + "). It is not offered here again until you press Retry update."})
 	}
-	// ADR 0041 decision 5, foreman ruling 3: a rollback whose block is gone was retried; until the
-	// agent reports again, the page says so rather than offer the button that was pressed.
-	if u.State == state.UpdateStateRolledBack && u.TargetVersion != "" && !blocked[u.TargetVersion] {
-		v.RetryRequested = "Retry requested for " + u.TargetVersion + ", waiting for the agent to report."
+	// ADR 0041 decision 5: a rolled_back report with no block. The page claims a retry only on
+	// positive evidence, an update_agent command for that version queued after the console recorded
+	// the rollback and still pending (store.RetryPending); otherwise it says what it knows.
+	if u.State == state.UpdateStateRolledBack && release.IsRelease(u.TargetVersion) && !blocked[u.TargetVersion] {
+		pending, err := s.Store.RetryPending(ctx, p.Scope, dev.ID, u.TargetVersion)
+		if err != nil {
+			return nil, err
+		}
+		if pending {
+			v.RetryRequested = "Retry requested for " + u.TargetVersion + ", waiting for the agent to report."
+		} else {
+			v.RolledBackNote = u.TargetVersion + " rolled back on this device and is not blocked here, and no retry is waiting for the agent."
+		}
 	}
 	if off, err := s.selfUpdateOff(ctx, p, dev.ID); err == nil && off {
 		v.SelfUpdateOff, v.SelfUpdateOffText = true, upperFirstWord(state.UpdateReasonWords("self_update_off"))+"."
@@ -272,6 +284,15 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 		v.Pin.Options = append(v.Pin.Options, Option{Value: r.Version, Label: r.Version + " (" + r.Channel + ")", Selected: r.Version == info.Pin})
 		pinListed = pinListed || r.Version == info.Pin
 	}
+	if v.RolledBackNote != "" {
+		registered := false
+		for _, r := range rels {
+			registered = registered || r.Version == u.TargetVersion
+		}
+		if !registered {
+			v.RolledBackNote = u.TargetVersion + " rolled back on this device. It is not a release this console registered, so it is not blocked here and there is nothing to retry."
+		}
+	}
 	if !pinListed {
 		v.Pin.Options = append(v.Pin.Options, Option{Value: info.Pin, Label: info.Pin + " (not registered)", Selected: true})
 	}
@@ -282,11 +303,14 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 	}
 
 	v.NowAction, v.NowKey = "/ui/devices/"+dev.ID+"/update/now", newUIKey()
-	v.CanNow = !v.Off && !v.Retired && p.Role >= auth.RoleOperator && info.Target != ""
+	current := info.Target != "" && info.Target == info.AgentVersion
+	v.CanNow = !v.Off && !v.Retired && p.Role >= auth.RoleOperator && info.Target != "" && !current
 	switch {
 	case v.Off || v.Retired:
 	case p.Role < auth.RoleOperator:
 		v.ActionsWhy = "Update now and Retry update need the operator role."
+	case current:
+		v.NowWhy = "The device already runs its target, " + info.Target + ": there is nothing to update to."
 	case info.Target == "" && v.Held == "":
 		v.NowWhy = "No release is offered to this device's ring yet, so there is nothing to update to."
 	case info.Target == "":
@@ -401,6 +425,17 @@ func (s *Service) deviceRetryPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	version := strings.TrimSpace(r.PostFormValue("version"))
+	key := formKey(r)
+	// A double submit lands on the first one's answer: a key that already queued this retry is
+	// answered as done before the block is judged (the first submit cleared it), and the store is
+	// not asked again (a new rollback since must stay blocked until a new retry).
+	if prev, err := s.Store.UpdateAgentCommandByKey(r.Context(), p.Scope, id, key); err != nil {
+		s.storeFailed(w, r, p, err)
+		return
+	} else if prev != nil && adminapi.CommandVersion(prev) == version {
+		back(w, r, id, "settings", "upd_retry")
+		return
+	}
 	info, err := s.Store.DeviceUpdateStatus(r.Context(), p.Scope, id)
 	if err != nil {
 		s.storeFailed(w, r, p, err)
@@ -414,7 +449,7 @@ func (s *Service) deviceRetryPost(w http.ResponseWriter, r *http.Request) {
 		back(w, r, id, "settings", "err_upd_not_blocked")
 		return
 	}
-	res, err := s.Store.RetryDeviceUpdateAudited(r.Context(), p.Scope, id, version, formKey(r), s.actor(r, p))
+	res, err := s.Store.RetryDeviceUpdateAudited(r.Context(), p.Scope, id, version, key, s.actor(r, p))
 	switch {
 	case err == nil:
 		if res.Queue.Created {

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -56,12 +57,14 @@ func TestReleasesPageShowsReleasesRolloutAndRejectedFiles(t *testing.T) {
 		"Promote to stable", "Withdraw", "Devices that already run it keep it: nothing is downgraded.",
 		"Rejected files", fixtures.ReleaseRejectedFile, "Signature does not verify", "the file was changed after signing")
 	// Promote is offered for the pilot release only, Withdraw for every release not yet withdrawn.
-	if n := strings.Count(body, ">Promote to stable…</summary>"); n != 1 {
+	if n := strings.Count(body, ">Promote to stable…</a>"); n != 1 {
 		t.Errorf("%d Promote buttons, want 1 (1.5.0)", n)
 	}
-	if n := strings.Count(body, ">Withdraw…</summary>"); n != 2 {
+	if n := strings.Count(body, ">Withdraw…</a>"); n != 2 {
 		t.Errorf("%d Withdraw buttons, want 2 (1.5.0 and 1.4.2)", n)
 	}
+	mustContain(t, "confirmations", body, `href="#withdraw-1.5.0"`, `<tr class="relconfirm" id="withdraw-1.5.0"`, `action="/ui/releases/1.5.0/withdraw"`,
+		`<tr class="relconfirm" id="promote-1.5.0"`, `action="/ui/releases/1.5.0/promote"`, `href="#rel-1.5.0">Cancel</a>`)
 	// The pilot release's rollout counts its devices by state.
 	row := regexp.MustCompile(`(?s)<tr id="rel-1\.5\.0".*?</tr>`).FindString(body)
 	mustContain(t, "1.5.0 row", row, "FAILED", "ROLLED BACK", "DOWNLOADING", "WAITING", "PENDING", "VERIFYING", "INSTALLING")
@@ -75,6 +78,38 @@ func TestReleasesPageShowsReleasesRolloutAndRejectedFiles(t *testing.T) {
 		"TECH-BENCH-07", "rolled back here: waits for Retry update", "DR-LAPTOP-03", "pinned to", "INSTALLING", "Close")
 	if body = e.page("/releases?rollout=9.9.9", 200); !strings.Contains(body, "No such release") {
 		t.Error("an unknown rollout says nothing")
+	}
+}
+
+// At desktop width the releases table fits, its headers are one line each, and opening a
+// confirmation shows a row under the release without moving anything in the release's own row.
+func TestReleasesTableLayoutAndConfirmation(t *testing.T) {
+	t.Parallel()
+	e, _ := updatesEnv(t, nil, nil)
+	e.login()
+	chromeOrSkip(t)
+	got := e.layout(t, layoutOpts{Path: "/releases", CSS: e.appCSS(t), Probe: `
+	var R = {};
+	function n(b) { return b ? 1 : 0; }
+	// Positions are read against the table: the jump to the confirmation scrolls the page.
+	function cells(row) { var t = row.closest('table').getBoundingClientRect(); return [].map.call(row.cells, function (c) { var r = c.getBoundingClientRect(); return [r.left - t.left, r.top - t.top, r.width, r.height].join(','); }).join(';'); }
+	var wrap = document.querySelector('.table-wrap');
+	R.fits = n(wrap.scrollWidth <= wrap.clientWidth);
+	var th = document.querySelectorAll('table.reltable thead th');
+	R.headersOneLine = n([].every.call(th, function (h) { return h.getBoundingClientRect().height === th[0].getBoundingClientRect().height; }));
+	var row = document.getElementById('rel-1.5.0'), conf = document.getElementById('withdraw-1.5.0');
+	var before = cells(row);
+	R.hiddenBefore = n(conf.getBoundingClientRect().height === 0);
+	location.hash = 'withdraw-1.5.0';
+	R.shown = n(conf.getBoundingClientRect().height > 0);
+	R.rowUnmoved = n(cells(row) === before);
+	R.belowTheRow = n(conf.getBoundingClientRect().top >= row.getBoundingClientRect().bottom - 1);
+	R.fitsOpen = n(wrap.scrollWidth <= wrap.clientWidth);
+	return R;`})
+	for _, k := range []string{"fits", "headersOneLine", "hiddenBefore", "shown", "rowUnmoved", "belowTheRow", "fitsOpen"} {
+		if got[k] != 1 {
+			t.Errorf("%s = %v", k, got[k])
+		}
 	}
 }
 
@@ -222,27 +257,78 @@ func TestDeviceAgentUpdatesBlock(t *testing.T) {
 	}
 	b = block("TECH-BENCH-07")
 	mustContain(t, "rolled back", b, "ROLLED BACK", "the new version never checked in", "1.5.0 rolled back on this device", "Retry update", `name="version" value="1.5.0"`)
+	// It runs 1.4.2, its target while 1.5.0 is blocked: Update now has nothing to do and says so.
+	mustContain(t, "at its target", b, `disabled aria-describedby="upd-now-help">Update now</button>`, "The device already runs its target, 1.4.2")
+	if strings.Contains(b, nowButton) {
+		t.Error("Update now is offered to a device that runs its target")
+	}
 	b = block("KIOSK-WAIT-01")
 	mustContain(t, "held", b, "Held by its pin.", "Pinned to 1.3.9, which was withdrawn", `<option value="1.3.9" selected>1.3.9 (withdrawn)</option>`, "The pin holds this device")
 	b = block("NEW-EXAM-6")
 	mustContain(t, "not seen", b, "NOT SEEN", "has not reported an update state")
 
-	// Retry: the block goes and the page says the retry is waiting, not to press the button again.
-	res, _ := e.post("/ui/devices/"+e.dev["TECH-BENCH-07"]+"/update/retry", url.Values{"version": {"1.5.0"}}, false)
-	if res.StatusCode != 303 || !strings.Contains(res.Header.Get("Location"), "cmd=upd_retry") {
-		t.Fatalf("retry: %d %s", res.StatusCode, res.Header.Get("Location"))
+	// A pin change is not a retry: the block stands and the button stays.
+	bench := e.dev["TECH-BENCH-07"]
+	if res, _ := e.post("/ui/devices/"+bench+"/update/pin", url.Values{"version": {"1.4.2"}}, false); !strings.Contains(res.Header.Get("Location"), "cmd=upd_pinned") {
+		t.Fatalf("pin: %s", res.Header.Get("Location"))
 	}
-	body := e.page(res.Header.Get("Location"), 200)
+	b = block("TECH-BENCH-07")
+	if !strings.Contains(b, ">Retry update</button>") || strings.Contains(b, "Retry requested") {
+		t.Errorf("after a pin change the block must stand and no retry be claimed:\n%s", b)
+	}
+	// Retry: the block goes and, with its command queued after the rollback, the page says the retry
+	// is waiting rather than offer the button again.
+	retry := func(key string) string {
+		t.Helper()
+		res, _ := e.post("/ui/devices/"+bench+"/update/retry", url.Values{"version": {"1.5.0"}, "key": {key}}, false)
+		if res.StatusCode != 303 {
+			t.Fatalf("retry %s: %d", key, res.StatusCode)
+		}
+		return res.Header.Get("Location")
+	}
+	loc := retry("ui-retry-1")
+	if !strings.Contains(loc, "cmd=upd_retry") {
+		t.Fatalf("retry: %s", loc)
+	}
+	body := e.page(loc, 200)
 	mustContain(t, "retried", body, "Retry requested.", "Retry requested for 1.5.0, waiting for the agent to report.")
 	if strings.Contains(regexp.MustCompile(`(?s)<section class="stack" id="agent-updates".*?</section>`).FindString(body), ">Retry update</button>") {
 		t.Error("the Retry update button is offered again after the retry")
 	}
-	if res, _ = e.post("/ui/devices/"+e.dev["TECH-BENCH-07"]+"/update/retry", url.Values{"version": {"1.5.0"}}, false); !strings.Contains(res.Header.Get("Location"), "cmd=err_upd_not_blocked") {
-		t.Fatalf("a second retry: %s", res.Header.Get("Location"))
+	// A double submit (the same key) lands on the first one's answer; a new key has nothing to retry.
+	if loc = retry("ui-retry-1"); !strings.Contains(loc, "cmd=upd_retry") {
+		t.Fatalf("a double submit: %s", loc)
+	}
+	if loc = retry("ui-retry-2"); !strings.Contains(loc, "cmd=err_upd_not_blocked") {
+		t.Fatalf("a new key after the retry: %s", loc)
+	}
+	if n := countAudits(t, e, "device.update.retry", bench); n != 1 {
+		t.Errorf("%d device.update.retry rows, want 1", n)
+	}
+	// The agent answers the retry's command without a new report: no block and no retry waiting,
+	// so the page claims neither.
+	failUpdateCommands(t, e, bench)
+	b = block("TECH-BENCH-07")
+	mustContain(t, "retry answered", b, "1.5.0 rolled back on this device and is not blocked here, and no retry is waiting for the agent.")
+	if strings.Contains(b, "Retry requested") || strings.Contains(b, ">Retry update</button>") {
+		t.Errorf("a retry is claimed or offered after its command was answered:\n%s", b)
+	}
+	// A rollback of a version the console never registered is never blocked: nothing to retry, and
+	// no retry is claimed.
+	exam := e.dev["EXAM-ROOM-3"]
+	if _, err := e.st.AgentRecordUpdateStatus(context.Background(), exam, store.UpdateReport{TargetVersion: "9.9.9", State: "rolled_back",
+		Reason: "not_confirmed", Attempt: 1, Since: e.now}); err != nil {
+		t.Fatal(err)
+	}
+	b = block("EXAM-ROOM-3")
+	mustContain(t, "unregistered rollback", b, "9.9.9 rolled back on this device. It is not a release this console registered, so it is not blocked here and there is nothing to retry.")
+	if strings.Contains(b, "Retry requested") || strings.Contains(b, ">Retry update</button>") {
+		t.Errorf("an unregistered rollback claims or offers a retry:\n%s", b)
 	}
 
 	// Pin, Follow ring, Update now.
 	dev := e.dev["DR-OFFICE-PC"]
+	var res *http.Response
 	if res, _ = e.post("/ui/devices/"+dev+"/update/pin", url.Values{"version": {"1.5.0"}}, false); !strings.Contains(res.Header.Get("Location"), "cmd=upd_pinned") {
 		t.Fatalf("pin: %s", res.Header.Get("Location"))
 	}
@@ -257,18 +343,37 @@ func TestDeviceAgentUpdatesBlock(t *testing.T) {
 		t.Fatalf("follow ring: %s", res.Header.Get("Location"))
 	}
 	// The Commands tab words update_agent; an agent without a release key says what to do instead.
-	cmds, err := e.st.AgentNextCommands(context.Background(), dev, 10)
+	failUpdateCommands(t, e, dev)
+	mustContain(t, "self-update off", e.page("/devices/"+dev+"/settings", 200), "No self-update.", "This agent was built without a release key; update it with your RMM.")
+}
+
+// nowButton is the enabled Update now button (a disabled one says why beside it).
+const nowButton = `type="submit" aria-describedby="upd-now-help">Update now</button>`
+
+// failUpdateCommands has the device's agent answer every update_agent command it is handed with
+// self_update_off.
+func failUpdateCommands(t *testing.T, e *env, deviceID string) {
+	t.Helper()
+	cmds, err := e.st.AgentNextCommands(context.Background(), deviceID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range cmds {
 		if c.Type == store.CommandUpdateAgent {
-			if _, err := e.st.AgentAckCommand(context.Background(), dev, c.ID, store.CommandAck{Status: "failed", Result: json.RawMessage(`{"reason":"self_update_off"}`)}); err != nil {
+			if _, err := e.st.AgentAckCommand(context.Background(), deviceID, c.ID, store.CommandAck{Status: "failed", Result: json.RawMessage(`{"reason":"self_update_off"}`)}); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	mustContain(t, "self-update off", e.page("/devices/"+dev+"/settings", 200), "No self-update.", "This agent was built without a release key; update it with your RMM.")
+}
+
+func countAudits(t *testing.T, e *env, action, objectID string) int {
+	t.Helper()
+	l, err := e.st.ListAudit(context.Background(), store.ScopeAll(), store.AuditFilter{Action: action, ObjectID: objectID}, store.Page{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(l.Items)
 }
 
 func TestDeviceAgentUpdatesByRoleAndUpdatesOff(t *testing.T) {
@@ -277,12 +382,12 @@ func TestDeviceAgentUpdatesByRoleAndUpdatesOff(t *testing.T) {
 	e.signInAs("upd-ro", "read_only", nil)
 	b := e.page("/devices/"+e.dev["TECH-BENCH-07"]+"/settings", 200)
 	mustContain(t, "read only", b, "Agent updates", "Pinning a version needs the admin role.", "Update now and Retry update need the operator role.")
-	if strings.Contains(b, ">Update now</button>") || strings.Contains(b, ">Retry update</button>") || strings.Contains(b, ">Save pin</button>") {
+	if strings.Contains(b, nowButton) || strings.Contains(b, ">Retry update</button>") || strings.Contains(b, ">Save pin</button>") {
 		t.Error("a read-only account is offered an update control")
 	}
 	e.signInAs("upd-op", "operator", nil)
 	b = e.page("/devices/"+e.dev["FRONTDESK-01"]+"/settings", 200)
-	if !strings.Contains(b, ">Update now</button>") || strings.Contains(b, ">Save pin</button>") {
+	if !strings.Contains(b, nowButton) || strings.Contains(b, ">Save pin</button>") {
 		t.Error("an operator gets Update now but not the pin")
 	}
 	if res, _ := e.post("/ui/devices/"+e.dev["FRONTDESK-01"]+"/update/pin", url.Values{"version": {""}}, false); res.StatusCode != 403 {
@@ -293,7 +398,7 @@ func TestDeviceAgentUpdatesByRoleAndUpdatesOff(t *testing.T) {
 	off.login()
 	b = off.page("/devices/"+off.dev["FRONTDESK-01"]+"/settings", 200)
 	mustContain(t, "off", b, "Updates are off.", "releases_dir", "release_public_keys")
-	if strings.Contains(b, ">Update now</button>") {
+	if strings.Contains(b, "Update now</button>") {
 		t.Error("updates off offers Update now")
 	}
 	if res, _ := off.post("/ui/devices/"+off.dev["FRONTDESK-01"]+"/update/now", url.Values{}, false); !strings.Contains(res.Header.Get("Location"), "cmd=err_upd_off") {

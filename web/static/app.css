@@ -1544,7 +1544,7 @@ table.rs-errs .num { text-align: right; }
 .d-rs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: var(--space-4); }
 
 /* ---- ADR 0041: the Releases page (S20) and the device page's Agent updates block ---- */
-.relcheck { justify-content: space-between; }
+.scanrow { gap: var(--space-2); }
 /* A grid item takes its content's min width: without this, a wide table widens the whole page instead of scrolling in its wrap. */
 .relsec { min-width: 0; }
 /* Notes under a version, a channel or a host wrap, so the tables fit a desktop width. */
@@ -1554,13 +1554,23 @@ table.fleet.reltable td small, table.fleet.rollout td small { white-space: norma
 .updcount { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font: 500 12px/1 var(--font-mono); }
 .relacts { display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
 table.fleet.reltable tr.open td { background: var(--accent-soft); }
-/* A confirmation opens in place, inside its cell: a floating one would be clipped by the scrolling table wrap. */
-table.fleet.reltable details.rowmenu[open] { flex-basis: 100%; }
-table.fleet.reltable details.rowmenu[open] > .rowmenu-pop { position: static; width: 300px; max-width: calc(100vw - 64px); margin-top: 8px; box-shadow: none; }
+/* The version's notes get room of their own rather than one word a line. */
+table.fleet.reltable td.dev-cell { min-width: 24ch; }
+table.fleet.reltable td.due small { max-width: none; white-space: nowrap; }
+/* Promote and Withdraw confirm in a row of their own under the release, shown while it is the URL's target:
+   nothing in the release's row moves, and nothing floats to be clipped by the scrolling table wrap. */
+table.fleet.reltable tr.relconfirm { display: none; }
+table.fleet.reltable tr.relconfirm:target { display: table-row; }
+table.fleet.reltable tr.relconfirm td { white-space: normal; background: var(--surface-raised); padding: 12px 10px; }
+.relconfirm-box { display: grid; gap: 10px; max-width: 640px; margin-left: auto; }
+.relconfirm-box p { margin: 0; }
+.relconfirm-box .actions { display: flex; gap: 8px; }
 .updretry { align-items: center; }
 .updretry .inl { margin-left: auto; }
 .updctl { align-items: start; }
 .updctl > .stack { gap: 8px; }
+/* Update now sits level with the pin select (below the select's label), not under a label of its own. */
+.updctl > .updnow { padding-top: 24px; justify-items: start; }
 /* Phone (<= 640px): the Releases tables become cards like the fleet's: name and verdict on the first line,
    each other value labelled below (data-label), the actions last. The page never scrolls sideways. */
 @media (max-width: 640px) {
@@ -1574,4 +1584,7 @@ table.fleet.reltable details.rowmenu[open] > .rowmenu-pop { position: static; wi
   table.fleet.reltable .relacts { justify-content: flex-start; }
   table.fleet.reltable tr.open { background: var(--accent-soft); }
   table.fleet.reltable tr.open td { background: transparent; }
+  table.fleet.reltable td.dev-cell { min-width: 0; }
+  table.fleet.reltable tr.relconfirm:target { display: block; padding: 0; }
+  table.fleet.reltable tr.relconfirm:target td { display: block; }
 }
