@@ -20,8 +20,8 @@ Record times from the clock, in UTC; the 30-minute guard deadline is measured, n
 - **Two lab release keys**, made with `cryo-release keygen` on the build PC: **K1** and **K2**. The console lists both in
   `release_public_keys`. The agents are built with **K1 only** in `CRYO_RELEASE_PUBLIC_KEYS` (step 5 needs a key the console
   accepts and the agent does not). Lab keys only: never the production release key.
-- **Two lab code-signing certificates** trusted on the lab VMs (a lab CA): **C1**, whose CN is the publisher built into the agents
-  (`CRYO_RELEASE_PUBLISHER`), and **C2**, with another CN.
+- **Two lab code-signing certificates** trusted on the lab VMs (a lab CA): **CERT-A**, whose CN is the publisher built into the agents
+  (`CRYO_RELEASE_PUBLISHER`), and **CERT-B**, with another CN.
 - **Two lab VMs** with the agent enrolled in one lab customer: **VM-P** on the pilot ring, **VM-S** on the stable ring. Both run
   a backup policy with a schedule you can move, and the **Update window** "any time" unless a step says otherwise.
 - **Releases**, all built with `deploy\windows\build.ps1` from the commit under test unless a step says otherwise, each with its own
@@ -29,13 +29,13 @@ Record times from the clock, in UTC; the 30-minute guard deadline is measured, n
 
   | version | how | used in |
   | --- | --- | --- |
-  | 0.5.0 | normal signed release (C1, K1) | baseline, step 1 |
+  | 0.5.0 | normal signed release (CERT-A, K1) | baseline, step 1 |
   | 0.5.1 | normal | step 3 |
   | 0.5.2 | normal | step 4 |
   | 0.5.3 | normal build, manifest signed with **K2** (`cryo-release sign --key K2` on the MSI) | step 5a |
   | 0.5.4 | normal | step 5b (its MSI is swapped after registration) |
   | 0.5.5 | built **without** `CRYO_SIGN_COMMAND` (no Authenticode signature), manifest signed with K1 by hand (`cryo-release sign`) | step 5d |
-  | 0.5.6 | MSI signed with **C2**, manifest with K1 (`CRYO_SIGN_COMMAND` pointing at C2; build.ps1 refuses the publisher, so sign the manifest by hand) | step 5e |
+  | 0.5.6 | MSI signed with **CERT-B**, manifest with K1 (`CRYO_SIGN_COMMAND` pointing at CERT-B; build.ps1 refuses the publisher, so sign the manifest by hand) | step 5e |
   | 0.5.7 | **broken**: from a throwaway lab branch, never pushed, whose `cryo-agent run` exits at once after start | step 6 |
   | 0.6.0 to 0.6.6 | normal, one per step that needs a newer release | steps 7 to 13 |
 
@@ -47,8 +47,8 @@ Record times from the clock, in UTC; the 30-minute guard deadline is measured, n
 
 | | |
 | --- | --- |
-| Do | On VM-P and VM-S, run `deploy\windows\rmm\install-cryobackup.ps1` as SYSTEM with `MsiPath` = the 0.5.0 MSI, `MsiPublisher` = C1's CN, and the token (VM-S: install 0.4.x first, so this is an upgrade). Run it a second time. |
-| Expect | First run: installs or upgrades, then `placed the rollback copy update\current\cryobackup-agent-0.5.0.msi (version 0.5.0, SHA-256 ...)`; on the upgrade also `removed N older MSI(s)` if there were any. `update\current\` holds exactly that one MSI, whose SHA-256 is the MSI's. Second run: `already installed and current`, `the rollback copy ... is already this MSI`; nothing changes. Exit 0 both times. `agent.log` shows no "self-update is off" line. |
+| Do | On VM-P and VM-S, run `deploy\windows\rmm\install-cryobackup.ps1` as SYSTEM with `MsiPath` = the 0.5.0 MSI, `MsiPublisher` = CERT-A's CN, and the token (VM-S: install 0.4.x first, so this is an upgrade). Run it a second time. |
+| Expect | First run: installs or upgrades, then `placed the rollback copy update\current\cryobackup-agent-0.5.0.msi (version 0.5.0, SHA-256 ...)`; on the upgrade also `removed N MSI(s) of another version` if there were any. `update\current\` holds exactly that one MSI, whose SHA-256 is the MSI's. Second run: `already installed and current`, `the rollback copy ... is already this MSI`; nothing changes. Exit 0 both times. `agent.log` shows no "self-update is off" line. |
 | Fail if | No copy, a copy with another hash, a second MSI left in `update\current`, an exit code other than 0, or "self-update is off". |
 | Evidence | |
 
@@ -90,7 +90,7 @@ running 0.5.2 and stays updatable; **Withdraw** the bad release before the next 
 | 5b | 0.5.4 registered while VM-P is on the stable ring, then its MSI in `releases_dir` replaced by another file (same name, different bytes); then VM-P back to pilot and **Update now** before the next scan | **failed**, `hash_mismatch` (or `size_mismatch` when the size differs), Event 1035; the console's next scan lists 0.5.4 as refused with the same reason. Record which answer the console gave the download | |
 | 5c | pin VM-P to 0.5.1 (older than the 0.5.2 it runs) | **failed**, `downgrade_refused`, Event 1035; nothing downloaded | |
 | 5d | 0.5.5, MSI not Authenticode-signed | **failed**, `authenticode_invalid`, Event 1035 | |
-| 5e | 0.5.6, MSI signed by C2 | **failed**, `publisher_mismatch`, Event 1035 | |
+| 5e | 0.5.6, MSI signed by CERT-B | **failed**, `publisher_mismatch`, Event 1035 | |
 | 5f | a manifest edited by one byte after signing (any release, copied to `releases_dir` under a new stem) | never offered: the console refuses it at the scan, `signature_invalid` | |
 
 Fail if any of them installs, or the device shows another state or reason, or a refused release is offered again by a normal
