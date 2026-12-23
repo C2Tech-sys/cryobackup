@@ -218,14 +218,24 @@ comes near this host. Both keys empty: updates are off. One without the other is
   `/run/user`) is invisible to it and the console refuses to start ("releases_dir is not a directory the console can
   read"). Under `ProtectSystem=strict` every other path is read-only to the service, which is all it needs: the
   console only reads this directory. The unit needs no change.
-- **Create it before you set the key**: a `releases_dir` that does not exist is a start-up error.
+- **Create it before you set the key** (a `releases_dir` that does not exist is a start-up error), **and only after the
+  units have started once.** `cryo-console.service` and `cryo-maintain.service` both declare `StateDirectory=cryobackup`:
+  at every start systemd checks the owner of `/var/lib/cryobackup`, and when it is not `cryobackup` it changes the owner
+  of the whole tree to `cryobackup`, `releases` included. If `install -d` below runs first, it creates
+  `/var/lib/cryobackup` itself as root, and the next start hands `releases` to the service user. In this order the top
+  directory already belongs to `cryobackup`, so systemd leaves the tree below it alone:
 
   ```sh
+  systemctl start cryo-console               # once, with releases_dir and release_public_keys still empty
+  stat -c '%U:%G' /var/lib/cryobackup        # must print cryobackup:cryobackup
   install -d -o root -g cryobackup -m 0750 /var/lib/cryobackup/releases
+  # then set releases_dir and release_public_keys in config.json, and restart cryo-console
   ```
 
   Owned by root and readable by the service user, so the console can serve the files but cannot change them. Install
-  each file `root:cryobackup` mode `0640`.
+  each file `root:cryobackup` mode `0640`. Never `chown` `/var/lib/cryobackup` to another owner: the next start would
+  hand `releases` to the service user again (`stat -c '%U' /var/lib/cryobackup/releases` shows it; set it back with
+  `chown -R root:cryobackup /var/lib/cryobackup/releases`).
 - **Copy order.** The MSI and its `.manifest.sig` first, the `.manifest.json` last, or under a temporary name in the same
   directory and then `mv` it into place: the `release-check` job (every 15 minutes) then never sees a manifest before its
   MSI. Only regular files are read, so do not use links. The commands and the rest of the procedure are in

@@ -45,7 +45,8 @@ go build -o cryo-release.exe ./cmd/cryo-release
 | `release_public_keys` | `CRYO_RELEASE_PUBLIC_KEYS` | the public key string(s), comma-separated |
 
 Both empty: updates are off and nothing is offered. One without the other is a configuration error (`cryo-console doctor`
-reports it). A `releases_dir` that does not exist when the console starts is a start-up error, so create it first. The console
+reports it). A `releases_dir` that does not exist when the console starts is a start-up error, so create it first (on a systemd host only after the console has started once, or systemd hands it to the
+service user: [`deploy/systemd/README.md`](../../deploy/systemd/README.md) gives the order). The console
 only reads it: it may be read-only for the service user.
 
 **Build** (the build PC's environment, read by `deploy\windows\build.ps1`):

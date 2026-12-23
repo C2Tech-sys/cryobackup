@@ -31,7 +31,8 @@ heartbeat; a console before this release does not know either.
 - **Two new configuration keys**, both empty by default, which keeps updates off: `releases_dir` (`CRYO_RELEASES_DIR`), the directory
   the operator copies signed releases into, and `release_public_keys` (`CRYO_RELEASE_PUBLIC_KEYS`), the release public key(s) their
   signatures must verify against. One without the other is a configuration error (`doctor` reports it); a `releases_dir` that does not
-  exist when the console starts is a start-up error, so create it first. On a systemd host it must not be under `/home`
+  exist when the console starts is a start-up error, so create it first (on a systemd host after the upgraded console has started
+  once, in the order the systemd README gives, so that it stays owned by root). On a systemd host it must not be under `/home`
   (`ProtectHome=yes`): use `/var/lib/cryobackup/releases`. In compose, `RELEASES_DIR` is mounted read-only at `/releases`. See
   [`deploy/systemd/README.md`](../deploy/systemd/README.md) and [`deploy/compose/README.md`](../deploy/compose/README.md). The private
   key never goes on the console.
