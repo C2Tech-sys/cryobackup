@@ -52,6 +52,9 @@
       <li><a class="navlink" href="/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}><svg aria-hidden="true"><use href="#i-list"/></svg><span class="lbl">Audit log</span></a></li>
       <li><a class="navlink" href="/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}><svg aria-hidden="true"><use href="#i-sliders"/></svg><span class="lbl">Settings</span></a></li>
       {{end}}
+      {{if and .User (eq .User.Role "owner")}}{{/* ADR 0041: the Releases page (S20) is the owner's (architecture 5.3) */}}
+      <li><a class="navlink" href="/releases"{{if eq .Nav "releases"}} aria-current="page"{{end}}><svg aria-hidden="true"><use href="#i-release"/></svg><span class="lbl">Releases</span></a></li>
+      {{end}}
     </ul></nav>
     <div class="sp"></div>
     {{if .Sys}}

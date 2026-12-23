@@ -123,7 +123,7 @@
   {{if eq .Tab "summary"}}<div class="stack">{{with .Alarms}}{{template "m4_alarms" .}}{{end}}{{template "device_live" .}}{{with .Escrow}}{{template "escrow_panel" .}}{{end}}</div>
   {{else if eq .Tab "history"}}{{template "device_history" .History}}
   {{else if eq .Tab "commands"}}{{template "device_commands" .Commands}}
-  {{else if eq .Tab "settings"}}{{template "device_settings" .Settings}}
+  {{else if eq .Tab "settings"}}<div class="stack">{{template "device_settings" .Settings}}{{with .Updates}}{{template "agent_updates" .}}{{end}}{{with .UpdatesErr}}{{template "panel_state" .}}{{end}}</div>
   {{else if eq .Tab "audit"}}{{template "device_audit" .Audit}}
   {{else if eq .Tab "policy"}}{{template "device_policy" .Policy}}{{end}}
   </div>

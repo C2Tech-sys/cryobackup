@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -44,6 +45,10 @@ type DevPanelPage struct {
 	Commands *CmdListView // M2-W2C: the Commands tab (commands.go)
 	Alarms   *AlarmsView  // P20-W3B: the open alarms and their acknowledgements, Summary tab (m4_acks.go)
 	Escrow   *EscrowPanel // P22-I: the repository-key panel and Verify now, Summary tab (devicepanel_escrow.go)
+	// Updates is the Agent updates block of the Settings tab (ADR 0041, updates_adr41.go); UpdatesErr
+	// says the update picture could not be read (an alarm, never an empty block).
+	Updates    *AgentUpdatesView
+	UpdatesErr *EmptyView
 }
 
 // ---- history ----
@@ -553,6 +558,7 @@ func (s *Service) devicePanelAt(w http.ResponseWriter, r *http.Request, tab stri
 	case "settings":
 		f := s.settingsForm(p, dev, c)
 		pg.Settings = &f
+		s.withUpdates(r.Context(), p, dev, c, &pg)
 	case "audit":
 		a, err := s.auditView(r, p, id, c)
 		if err != nil {
@@ -614,5 +620,17 @@ func (s *Service) deviceSettingsPost(w http.ResponseWriter, r *http.Request) {
 	}
 	f.finish()
 	pg := DevPanelPage{Page: s.page(r.Context(), p, fleet, "Device detail", "devices", "/ui/events"), Dev: v, Tab: "settings", Tabs: s.panelTabs(id, "settings", p, v.CanRestore), Settings: &f}
+	s.withUpdates(r.Context(), p, dev, c, &pg)
 	s.render(w, r, http.StatusBadRequest, "device", "base", pg)
+}
+
+// withUpdates adds the Agent updates block to the Settings tab (ADR 0041).
+func (s *Service) withUpdates(ctx context.Context, p *auth.Principal, dev store.Device, c fmtCtx, pg *DevPanelPage) {
+	u, err := s.updateBlock(ctx, p, dev, c)
+	if err != nil {
+		s.log().Error("ui: device update state failed", logx.Err(err))
+		pg.UpdatesErr = &EmptyView{Kind: "alarm", Title: "Agent updates unavailable", Body: "The device's update state could not be read. This is an alarm, not an empty block. Try again shortly."}
+		return
+	}
+	pg.Updates = u
 }

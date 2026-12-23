@@ -1,0 +1,79 @@
+{{/* S20 - Releases (ADR 0041): the registered agent releases with their channel and per-state device counts, each one's
+     rollout (opened from its row: ?rollout=X.Y.Z, no JavaScript needed), Promote to stable and Withdraw behind a confirmation,
+     Scan now, and the files of the releases directory that were rejected. Updates off, no release yet, and a release-check
+     that never ran or is stale (banner C16b's judgement) are each a state of their own, never an empty table. Owner page. */}}
+{{define "title"}}Releases{{end}}
+{{define "content"}}
+<nav class="crumbs-nav" aria-label="Breadcrumb"><a href="/">Fleet</a> / <span>Releases</span></nav>
+<div class="page-head">
+  <div class="t"><h2>Releases</h2></div>
+  <div class="sub"><span>A new release goes to the pilot ring first; Promote to stable offers it to every stable device. Withdraw stops a release from being offered.</span></div>
+</div>
+{{with .Notice}}{{template "inline_banner" .}}{{end}}
+{{with .Off}}{{template "panel_state" .}}{{else}}
+{{with .CheckWarn}}{{template "inline_banner" .}}{{end}}
+<div class="row relcheck">{{if .Check}}<p class="meta-mono">{{.Check}}</p>{{end}}
+  {{if .CanScan}}<form class="inl" method="post" action="{{.ScanAction}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn sm" type="submit" aria-describedby="scan-help">Scan now</button></form>
+  <span class="meta-mono" id="scan-help">Reads the releases directory now and registers each signed release on the pilot ring.</span>{{end}}</div>
+{{with .Empty}}{{template "panel_state" .}}{{end}}
+{{if .Rows}}<section class="relsec" aria-labelledby="h-rel"><h3 class="h-label" id="h-rel">Registered releases <span class="count">{{len .Rows}}</span></h3>
+<div class="table-wrap" role="region" aria-label="Registered releases" tabindex="0">
+<table class="fleet reltable">
+<caption>Registered agent releases, newest version first, with their devices by update state</caption>
+<thead><tr><th scope="col">Version</th><th scope="col">Channel</th><th scope="col">Released</th><th scope="col">Registered</th><th scope="col">Devices by update state</th><th scope="col">Running it</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+<tbody>{{range .Rows}}<tr id="rel-{{.Version}}" class="rel{{if .Open}} open{{end}}">
+<td class="dev-cell"><a class="hostname mono" href="{{.Href}}"{{if .Open}} aria-current="true"{{end}}>{{.Version}}</a>{{with .Notes}}<small>{{.}}</small>{{end}}</td>
+<td class="state-cell">{{template "chip" .Channel}}{{with .Withdrawn}}<small>withdrawn {{.}}</small>{{end}}</td>
+<td class="due" data-label="Released"><time datetime="{{.ReleasedISO}}">{{.Released}}</time></td>
+<td class="due" data-label="Registered">{{.Registered}}</td>
+<td class="wrap" data-label="Devices">{{if .Counts}}<span class="updcounts">{{range .Counts}}<span class="updcount"><b>{{.N}}</b> {{template "chip" .Chip}}</span>{{end}}</span>{{else}}<span class="muted">no device yet</span>{{end}}</td>
+<td class="due" data-label="Running it">{{.Running}}</td>
+<td class="act"><div class="relacts"><a class="btn sm ghost" href="{{.Href}}">Rollout</a>
+{{if .PromoteAction}}<details class="rowmenu act-confirm"><summary class="btn sm">Promote to stable…</summary>
+  <div class="rowmenu-pop" role="group" aria-label="Promote {{.Version}} to stable">
+    <form method="post" action="{{.PromoteAction}}" class="stack"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <p>Offer <b class="mono">{{.Version}}</b> to every stable device? They take it at their next hourly release check. The pilot ring keeps it. One audit entry is written.</p>
+      <div class="actions"><button class="btn sm primary" type="submit">Promote to stable</button></div>
+    </form></div></details>{{end}}
+{{if .WithdrawAction}}<details class="rowmenu act-confirm"><summary class="btn sm">Withdraw…</summary>
+  <div class="rowmenu-pop" role="group" aria-label="Withdraw {{.Version}}">
+    <form method="post" action="{{.WithdrawAction}}" class="stack"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <p>Stop offering <b class="mono">{{.Version}}</b> to any device? Devices that already run it keep it: nothing is downgraded. A withdrawn release is never offered again; release a new version instead. One audit entry is written.</p>
+      <div class="actions"><button class="btn sm danger" type="submit">Withdraw</button></div>
+    </form></div></details>{{end}}</div></td>
+</tr>
+{{end}}</tbody></table></div>
+</section>{{end}}
+{{with .Rollout}}<section class="card flow relsec" id="rollout" aria-labelledby="h-roll">
+  <div class="row between"><div class="row"><h3 id="h-roll">Rollout of <span class="mono">{{.Version}}</span></h3>{{if .Rows}}<span class="meta-mono">{{len .Rows}} {{if eq (len .Rows) 1}}device{{else}}devices{{end}}</span>{{end}}</div><a class="btn sm ghost" href="{{.Close}}">Close</a></div>
+  {{with .Empty}}{{template "panel_state" .}}{{end}}
+  {{if .Rows}}<div class="table-wrap" role="region" aria-label="Rollout of {{.Version}}" tabindex="0">
+  <table class="fleet rollout">
+  <caption>Every device this release applies to: its target, a device that reported about it, or one it rolled back on</caption>
+  <thead><tr><th scope="col">Device</th><th scope="col">Customer</th><th scope="col">Ring</th><th scope="col">Update state</th><th scope="col">Reason</th><th scope="col">Since</th><th scope="col">Last reported</th></tr></thead>
+  <tbody>{{range .Rows}}<tr>
+  <td class="dev-cell"><a class="hostname" href="{{.Href}}">{{.Host}}</a>{{with .Friendly}}<small>{{.}}</small>{{end}}{{range .Notes}}<small>{{.}}</small>{{end}}</td>
+  <td data-label="Customer">{{.Customer}}</td>
+  <td data-label="Ring">{{.Ring}}{{with .Pin}}<small>pinned to <span class="mono">{{.}}</span></small>{{end}}</td>
+  <td class="state-cell">{{template "chip" .State}}</td>
+  <td class="wrap" data-label="Reason">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">none</span>{{end}}</td>
+  <td class="due{{if not .Since}} empty{{end}}" data-label="Since">{{if .Since}}<time datetime="{{.SinceISO}}">{{.Since}}</time>{{else}}<span class="muted">not reported</span>{{end}}</td>
+  <td class="due" data-label="Last reported">{{.Reported}}</td>
+  </tr>{{end}}</tbody></table></div>{{end}}
+</section>{{end}}
+<section class="relsec" aria-labelledby="h-rej" id="rejected"><h3 class="h-label" id="h-rej">Rejected files{{if .Rejected.Rows}} <span class="count">{{len .Rejected.Rows}}</span>{{end}}</h3>
+{{if .Rejected.Unreadable}}<section class="panel-state alarm" role="alert"><div><svg class="mark" aria-hidden="true" viewBox="0 0 64 64"><use href="#mark-hex"/></svg><h2><i class="g g-crit" aria-hidden="true"></i>The releases directory could not be read</h2><p>Nothing is known about its files. Check that the folder named by releases_dir exists on the console host and that the console may read it. Scanned {{.Rejected.Scanned}}.</p></div></section>
+{{else if .Rejected.Rows}}<div class="table-wrap" role="region" aria-label="Rejected files" tabindex="0">
+<table class="fleet rejtable">
+<caption>Files of the releases directory that were not registered, with what to do</caption>
+<thead><tr><th scope="col">File</th><th scope="col">Why</th><th scope="col">What to do</th></tr></thead>
+<tbody>{{range .Rejected.Rows}}<tr>
+<td class="dev-cell"><span class="hostname mono">{{.File}}</span><small>log id {{.FileID}}</small></td>
+<td class="state-cell"><span class="st sm warn"><i aria-hidden="true"></i>{{.Reason}}</span></td>
+<td class="wrap" data-label="What to do">{{.Detail}}</td>
+</tr>{{end}}</tbody></table></div>
+<p class="meta-mono">Scanned {{.Rejected.Scanned}}. A rejected file is never registered or offered to a device; banner C16 stands while one is there.</p>
+{{else}}<p class="meta-mono">No file was rejected at the newest scan ({{.Rejected.Scanned}}).</p>{{end}}
+</section>
+{{end}}
+{{end}}

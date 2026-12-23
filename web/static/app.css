@@ -1542,3 +1542,36 @@ table.rs-errs .num { text-align: right; }
 @media (max-width: 639px) { .rs-facts { grid-template-columns: 96px minmax(0, 1fr); } }
 /* /design/restore: the status samples side by side where there is room */
 .d-rs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: var(--space-4); }
+
+/* ---- ADR 0041: the Releases page (S20) and the device page's Agent updates block ---- */
+.relcheck { justify-content: space-between; }
+/* A grid item takes its content's min width: without this, a wide table widens the whole page instead of scrolling in its wrap. */
+.relsec { min-width: 0; }
+/* Notes under a version, a channel or a host wrap, so the tables fit a desktop width. */
+table.fleet.reltable td small, table.fleet.rollout td small { white-space: normal; max-width: 28ch; }
+.row.between { justify-content: space-between; }
+.updcounts { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.updcount { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font: 500 12px/1 var(--font-mono); }
+.relacts { display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+table.fleet.reltable tr.open td { background: var(--accent-soft); }
+/* A confirmation opens in place, inside its cell: a floating one would be clipped by the scrolling table wrap. */
+table.fleet.reltable details.rowmenu[open] { flex-basis: 100%; }
+table.fleet.reltable details.rowmenu[open] > .rowmenu-pop { position: static; width: 300px; max-width: calc(100vw - 64px); margin-top: 8px; box-shadow: none; }
+.updretry { align-items: center; }
+.updretry .inl { margin-left: auto; }
+.updctl { align-items: start; }
+.updctl > .stack { gap: 8px; }
+/* Phone (<= 640px): the Releases tables become cards like the fleet's: name and verdict on the first line,
+   each other value labelled below (data-label), the actions last. The page never scrolls sideways. */
+@media (max-width: 640px) {
+  table.fleet.reltable tbody tr, table.fleet.rollout tbody tr, table.fleet.rejtable tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 10px; border-bottom: 1px solid var(--border); }
+  table.fleet.reltable tbody td, table.fleet.rollout tbody td, table.fleet.rejtable tbody td { border: 0; padding: 0; white-space: normal; min-width: 0; }
+  table.fleet.reltable td.dev-cell, table.fleet.rollout td.dev-cell, table.fleet.rejtable td.dev-cell { grid-column: 1; grid-row: 1; }
+  table.fleet.reltable td.state-cell, table.fleet.rollout td.state-cell, table.fleet.rejtable td.state-cell { grid-column: 2; grid-row: 1; text-align: right; }
+  table.fleet.reltable td:not(.dev-cell):not(.state-cell), table.fleet.rollout td:not(.dev-cell):not(.state-cell), table.fleet.rejtable td:not(.dev-cell):not(.state-cell) { grid-column: 1 / -1; }
+  table.fleet.reltable td small, table.fleet.rollout td small { max-width: none; }
+  table.fleet.reltable td.act { width: auto; text-align: left; padding-top: 4px; }
+  table.fleet.reltable .relacts { justify-content: flex-start; }
+  table.fleet.reltable tr.open { background: var(--accent-soft); }
+  table.fleet.reltable tr.open td { background: transparent; }
+}
