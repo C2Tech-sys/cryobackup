@@ -369,7 +369,7 @@ func TestFactsEscrowMaintenanceAckAndVersions(t *testing.T) {
 	if f.UpdateState != "" || f.UpdateReason != "" || f.UpdateTargetVersion != "" {
 		t.Fatalf("a device that never reported an update has update facts %q %q %q", f.UpdateState, f.UpdateReason, f.UpdateTargetVersion)
 	}
-	ok(t, w.s.AgentRecordUpdateStatus(ctx, w.devA.ID, UpdateReport{TargetVersion: "1.4.0", State: "failed", Reason: "disk_full", Attempt: 2, Since: t0}))
+	recordUpdate(t, w, w.devA.ID, UpdateReport{TargetVersion: "1.4.0", State: "failed", Reason: "disk_full", Attempt: 2, Since: t0})
 	if f = facts(t, w, w.devA.ID); f.UpdateState != "failed" || f.UpdateReason != "disk_full" || f.UpdateTargetVersion != "1.4.0" {
 		t.Fatalf("update facts = %q %q %q", f.UpdateState, f.UpdateReason, f.UpdateTargetVersion)
 	}

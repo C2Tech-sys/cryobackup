@@ -108,18 +108,30 @@ func deviceUpdateBlocks(tx *Tx, deviceID string) ([]UpdateBlock, error) {
 		})
 }
 
+// UpdateRecorded is what AgentRecordUpdateStatus did besides storing the state.
+type UpdateRecorded struct {
+	// Blocked: the report was a new rollback of a registered release, now blocked for the device.
+	Blocked bool
+	// Unregistered: the report was a rollback of a version that is not a registered release, so
+	// nothing was blocked (the state is stored as reported). The caller logs it.
+	Unregistered bool
+}
+
 // AgentRecordUpdateStatus stores the update state the authenticated device reported in a
 // heartbeat, replacing the one before. A report of rolled_back blocks its target version for
 // the device (ADR 0041 decision 5) and writes one "device.update.rolled_back" audit row, once per
 // rollback: the agent repeats the same report in every heartbeat until it starts another
 // attempt, so a report equal to the stored one (same target, state, attempt and since) blocks
 // nothing again. That is also why an operator's retry, which clears the block, is not undone by
-// the next heartbeat. A heartbeat without an update state does not call this.
-func (s *Store) AgentRecordUpdateStatus(ctx context.Context, deviceID string, r UpdateReport) error {
+// the next heartbeat. Only a registered release is blocked: a version the console never offered
+// would let a device token write blocks and audit rows without bound, so it is stored as the
+// state and reported back as Unregistered. A heartbeat without an update state does not call this.
+func (s *Store) AgentRecordUpdateStatus(ctx context.Context, deviceID string, r UpdateReport) (UpdateRecorded, error) {
 	if !release.IsRelease(r.TargetVersion) || r.Attempt < 1 || r.State == "" {
-		return invalidf("update status: target version, state and attempt are required")
+		return UpdateRecorded{}, invalidf("update status: target version, state and attempt are required")
 	}
-	return s.Write(ctx, func(tx *Tx) error {
+	var out UpdateRecorded
+	err := s.Write(ctx, func(tx *Tx) error {
 		dev, err := getDevice(tx, ScopeAll(), deviceID)
 		if err != nil {
 			return err
@@ -146,6 +158,13 @@ func (s *Store) AgentRecordUpdateStatus(ctx context.Context, deviceID string, r 
 		if repeat {
 			return nil
 		}
+		switch _, err := getRelease(tx, r.TargetVersion); {
+		case errors.Is(err, ErrNotFound):
+			out.Unregistered = true
+			return nil
+		case err != nil:
+			return err
+		}
 		res, err := tx.Exec(`INSERT INTO device_update_blocks (device_id, version, reason, blocked_at, created_at, updated_at) VALUES (?,?,?,?,?,?)
 			ON CONFLICT(device_id, version) DO NOTHING`, deviceID, r.TargetVersion, r.Reason, now, now, now)
 		if err != nil {
@@ -154,10 +173,15 @@ func (s *Store) AgentRecordUpdateStatus(ctx context.Context, deviceID string, r 
 		if n, _ := res.RowsAffected(); n == 0 {
 			return nil
 		}
+		out.Blocked = true
 		return audited(tx, AuditEvent{ActorType: "system", ActorID: deviceID, ActorLabel: dev.Hostname, Method: "agent",
 			Action: "device.update.rolled_back", ObjectType: "device", ObjectID: deviceID, CustomerID: dev.CustomerID, Result: "ok", Severity: "warning",
 			Details: jsonObject(map[string]any{"version": r.TargetVersion, "reason": r.Reason, "attempt": r.Attempt})})
 	})
+	if err != nil {
+		return UpdateRecorded{}, err
+	}
+	return out, nil
 }
 
 // DeviceUpdateInfo is the update picture of one device, for the device page.

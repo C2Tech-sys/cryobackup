@@ -42,6 +42,12 @@ func registerRelease(t *testing.T, w *world, version, channel string) {
 	}
 }
 
+// recordUpdate stores a heartbeat's update report and returns what else it did.
+func recordUpdate(t *testing.T, w *world, deviceID string, r UpdateReport) UpdateRecorded {
+	t.Helper()
+	return must[UpdateRecorded](t)(w.s.AgentRecordUpdateStatus(w.ctx, deviceID, r))
+}
+
 func setRing(t *testing.T, w *world, deviceID, ring string) {
 	t.Helper()
 	must[Device](t)(w.s.UpdateDevice(w.ctx, ScopeAll(), deviceID, DeviceUpdate{UpdateRing: &ring}))
@@ -170,7 +176,7 @@ func TestReleaseTargetRule(t *testing.T) {
 		t.Fatalf("pin withdrawn: %q, want the ring's 0.5.10", v)
 	}
 	// A blocked version is skipped, for this device only.
-	ok(t, w.s.AgentRecordUpdateStatus(w.ctx, dev, UpdateReport{TargetVersion: "0.5.10", State: "rolled_back", Reason: "not_confirmed", Attempt: 1, Since: t0}))
+	recordUpdate(t, w, dev, UpdateReport{TargetVersion: "0.5.10", State: "rolled_back", Reason: "not_confirmed", Attempt: 1, Since: t0})
 	if v := targetOf(t, w, dev); v != "" {
 		t.Fatalf("0.5.10 blocked, 0.5.9 withdrawn: %q, want none", v)
 	}
@@ -207,7 +213,7 @@ func TestUpdateStatusStorageAndTheRollbackBlock(t *testing.T) {
 		t.Fatalf("before any report: %+v", info)
 	}
 	code := 1603
-	ok(t, w.s.AgentRecordUpdateStatus(w.ctx, dev, UpdateReport{TargetVersion: "0.5.0", State: "failed", Reason: "install_failed", Attempt: 2, InstallExitCode: &code, Since: t0.Add(-time.Minute)}))
+	recordUpdate(t, w, dev, UpdateReport{TargetVersion: "0.5.0", State: "failed", Reason: "install_failed", Attempt: 2, InstallExitCode: &code, Since: t0.Add(-time.Minute)})
 	info = must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev))
 	if s := info.Status; s.State != "failed" || s.Reason != "install_failed" || s.Attempt != 2 || s.InstallExitCode == nil || *s.InstallExitCode != 1603 ||
 		s.TargetVersion != "0.5.0" || !s.Since.Equal(t0.Add(-time.Minute)) || !s.ReportedAt.Equal(t0) || len(info.Blocks) != 0 {
@@ -215,7 +221,7 @@ func TestUpdateStatusStorageAndTheRollbackBlock(t *testing.T) {
 	}
 	// rolled_back blocks the version, audits once, and a repeat of the same report blocks nothing again.
 	rb := UpdateReport{TargetVersion: "0.5.0", State: "rolled_back", Reason: "not_confirmed", Attempt: 3, Since: t0}
-	ok(t, w.s.AgentRecordUpdateStatus(w.ctx, dev, rb))
+	recordUpdate(t, w, dev, rb)
 	info = must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev))
 	if len(info.Blocks) != 1 || info.Blocks[0].Version != "0.5.0" || info.Blocks[0].Reason != "not_confirmed" || info.Target != "" {
 		t.Fatalf("after rolled_back: %+v", info)
@@ -223,7 +229,7 @@ func TestUpdateStatusStorageAndTheRollbackBlock(t *testing.T) {
 	if a := auditRows(t, w.s, "device.update.rolled_back", dev); len(a) != 1 || a[0].Severity != "warning" {
 		t.Fatalf("rollback audit = %+v", a)
 	}
-	ok(t, w.s.AgentRecordUpdateStatus(w.ctx, dev, rb))
+	recordUpdate(t, w, dev, rb)
 	// The operator retries: the block goes and update_agent is queued, in one action.
 	res := must[RetryResult](t)(w.s.RetryDeviceUpdateAudited(w.ctx, ScopeAll(), dev, "0.5.0", "", wActor))
 	if !res.Unblocked || !res.Queue.Created || res.Queue.Command.Type != CommandUpdateAgent || !sameJSON(res.Queue.Command.Params, []byte(`{"version":"0.5.0"}`)) {
@@ -234,13 +240,13 @@ func TestUpdateStatusStorageAndTheRollbackBlock(t *testing.T) {
 	}
 	// The agent keeps sending its old rolled_back report until it tries again: not blocked again.
 	w.clk.Advance(time.Minute)
-	ok(t, w.s.AgentRecordUpdateStatus(w.ctx, dev, rb))
+	recordUpdate(t, w, dev, rb)
 	if info = must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev)); len(info.Blocks) != 0 || info.Target != "0.5.0" {
 		t.Fatalf("a repeated report blocked again after the retry: %+v", info)
 	}
 	// A new attempt that rolls back again is a new rollback.
-	ok(t, w.s.AgentRecordUpdateStatus(w.ctx, dev, UpdateReport{TargetVersion: "0.5.0", State: "installing", Attempt: 1, Since: t0.Add(2 * time.Minute)}))
-	ok(t, w.s.AgentRecordUpdateStatus(w.ctx, dev, UpdateReport{TargetVersion: "0.5.0", State: "rolled_back", Reason: "install_failed", Attempt: 1, Since: t0.Add(3 * time.Minute)}))
+	recordUpdate(t, w, dev, UpdateReport{TargetVersion: "0.5.0", State: "installing", Attempt: 1, Since: t0.Add(2 * time.Minute)})
+	recordUpdate(t, w, dev, UpdateReport{TargetVersion: "0.5.0", State: "rolled_back", Reason: "install_failed", Attempt: 1, Since: t0.Add(3 * time.Minute)})
 	if info = must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev)); len(info.Blocks) != 1 || info.Blocks[0].Reason != "install_failed" {
 		t.Fatalf("second rollback: %+v", info)
 	}
@@ -256,11 +262,41 @@ func TestUpdateStatusStorageAndTheRollbackBlock(t *testing.T) {
 	if _, err := w.s.RetryDeviceUpdateAudited(w.ctx, ScopeAll(), dev, "9.9.9", "", wActor); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("retry of an unknown version: %v", err)
 	}
-	if err := w.s.AgentRecordUpdateStatus(w.ctx, dev, UpdateReport{TargetVersion: "dev", State: "pending", Attempt: 1, Since: t0}); !errors.Is(err, ErrInvalid) {
+	if _, err := w.s.AgentRecordUpdateStatus(w.ctx, dev, UpdateReport{TargetVersion: "dev", State: "pending", Attempt: 1, Since: t0}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a non-release target: %v", err)
 	}
-	if err := w.s.AgentRecordUpdateStatus(w.ctx, dev, UpdateReport{TargetVersion: "0.5.0", State: "pending", Reason: "busy", Attempt: 1, Since: t0}); !errors.Is(err, ErrInvalid) {
+	if _, err := w.s.AgentRecordUpdateStatus(w.ctx, dev, UpdateReport{TargetVersion: "0.5.0", State: "pending", Reason: "busy", Attempt: 1, Since: t0}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a reason the schema refuses: %v", err)
+	}
+}
+
+// Security review of UP-B: a rollback of a version that is not a registered release stores the
+// state but writes no block and no audit row, so a device token cannot grow either table.
+func TestRollbackOfAnUnregisteredVersionBlocksNothing(t *testing.T) {
+	w := seed(t)
+	dev := w.devA.ID
+	before := auditTotal(t, w.s)
+	for i := 1; i <= 5; i++ {
+		v := "9.9." + strings.Repeat("1", i)
+		out := recordUpdate(t, w, dev, UpdateReport{TargetVersion: v, State: "rolled_back", Reason: "not_confirmed", Attempt: 1, Since: t0.Add(time.Duration(i) * time.Minute)})
+		if out.Blocked || !out.Unregistered {
+			t.Fatalf("%s: %+v, want unregistered and not blocked", v, out)
+		}
+	}
+	if n := countWhere(w, `SELECT count(*) FROM device_update_blocks`); n != 0 {
+		t.Fatalf("%d blocks for made-up versions", n)
+	}
+	if got := auditTotal(t, w.s); got != before {
+		t.Fatalf("audit rows %d -> %d", before, got)
+	}
+	info := must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev))
+	if info.Status.State != "rolled_back" || info.Status.TargetVersion != "9.9.11111" {
+		t.Fatalf("the state was not stored as reported: %+v", info.Status)
+	}
+	// A registered release is blocked as before.
+	registerRelease(t, w, "0.5.0", ReleaseChannelStable)
+	if out := recordUpdate(t, w, dev, UpdateReport{TargetVersion: "0.5.0", State: "rolled_back", Reason: "install_failed", Attempt: 1, Since: t0.Add(time.Hour)}); !out.Blocked || out.Unregistered {
+		t.Fatalf("registered: %+v", out)
 	}
 }
 
@@ -365,8 +401,8 @@ func TestListReleasesAndRollout(t *testing.T) {
 	registerRelease(t, w, "0.5.0", ReleaseChannelStable)
 	registerRelease(t, w, "0.5.10", ReleaseChannelPilot)
 	setRing(t, w, w.devB.ID, "pilot")
-	ok(t, w.s.AgentRecordUpdateStatus(w.ctx, w.devA.ID, UpdateReport{TargetVersion: "0.5.0", State: "waiting", Reason: "window", Attempt: 1, Since: t0}))
-	ok(t, w.s.AgentRecordUpdateStatus(w.ctx, w.devB.ID, UpdateReport{TargetVersion: "0.5.10", State: "rolled_back", Reason: "not_confirmed", Attempt: 1, Since: t0}))
+	recordUpdate(t, w, w.devA.ID, UpdateReport{TargetVersion: "0.5.0", State: "waiting", Reason: "window", Attempt: 1, Since: t0})
+	recordUpdate(t, w, w.devB.ID, UpdateReport{TargetVersion: "0.5.10", State: "rolled_back", Reason: "not_confirmed", Attempt: 1, Since: t0})
 
 	list := must[[]ReleaseSummary](t)(w.s.ListReleases(w.ctx, ScopeAll()))
 	if len(list) != 2 || list[0].Version != "0.5.10" || list[1].Version != "0.5.0" {
