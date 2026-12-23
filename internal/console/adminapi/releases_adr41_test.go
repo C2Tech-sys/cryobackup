@@ -324,6 +324,15 @@ func TestDeviceUpdateRoutes(t *testing.T) {
 	if _, reason, detail := m4Reason(t, b); reason != "not_blocked" || !strings.Contains(detail, "1.4.9") {
 		t.Fatalf("retry of another version: %s", b)
 	}
+	e.wantStatus("POST", base+"/retry", owner, RetryRequest{Version: "<script>"}, http.StatusBadRequest) // never echoed
+	if res, b := e.req("POST", base+"/retry", owner, "   "); res.StatusCode != http.StatusOK || !strings.Contains(string(b), `"unblocked":true`) {
+		t.Fatalf("retry with a blank body: %d %s", res.StatusCode, b) // a blank body is no body: the one block is retried
+	}
+	// A second attempt rolls back again: a new report, so 1.5.0 is blocked once more.
+	if out, err := e.st.AgentRecordUpdateStatus(context.Background(), dev, store.UpdateReport{TargetVersion: "1.5.0", State: "rolled_back",
+		Reason: "install_failed", Attempt: 2, Since: e.clk.Now().Add(-time.Minute)}); err != nil || !out.Blocked {
+		t.Fatalf("second rollback: %+v %v", out, err)
+	}
 	rr := decode[RetryResponse](t, e.wantStatus("POST", base+"/retry", owner, nil, http.StatusOK)) // coalesces with the update_agent in flight
 	if !rr.Unblocked || rr.Version != "1.5.0" || rr.Type != store.CommandUpdateAgent {
 		t.Fatalf("retry %+v", rr)

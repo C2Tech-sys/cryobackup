@@ -1,8 +1,10 @@
 package adminapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/console/httpx"
 	"github.com/c2tech-sys/cryobackup/internal/console/jobs"
 	"github.com/c2tech-sys/cryobackup/internal/console/store"
+	"github.com/c2tech-sys/cryobackup/internal/release"
 	"github.com/c2tech-sys/cryobackup/internal/state"
 )
 
@@ -535,11 +538,21 @@ func (s *Service) idempotencyKey(w http.ResponseWriter, r *http.Request, body st
 }
 
 // decodeOptional decodes a JSON body when there is one: Update now and Retry may be posted
-// with none.
+// with none (an empty body, chunked or not, decodes to the zero value).
 func decodeOptional(w http.ResponseWriter, r *http.Request, v any) bool {
-	if r.ContentLength == 0 {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, releaseBodyMax))
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		httpx.Problem(w, r, api.CodePayloadTooLarge, 0)
+		return false
+	case err != nil:
+		httpx.Problem(w, r, api.CodeInvalidRequest, 0)
+		return false
+	case len(bytes.TrimSpace(raw)) == 0:
 		return true
 	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 	return decodeBodyMax(w, r, releaseBodyMax, v)
 }
 
@@ -621,6 +634,10 @@ func (s *Service) retryDeviceUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	version := strings.TrimSpace(req.Version)
+	if version != "" && !release.IsRelease(version) { // never echo a value that is not a version
+		s.failM2(w, r, &store.ValidationError{Fields: []store.FieldError{{Field: "version", Message: "Use a release version X.Y.Z."}}})
+		return
+	}
 	blocked := false
 	for _, b := range info.Blocks {
 		blocked = blocked || b.Version == version
