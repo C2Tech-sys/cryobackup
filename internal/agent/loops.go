@@ -116,6 +116,7 @@ func (a *Agent) applyPolicy(ctx context.Context, resp api.PolicyResponse) error 
 		return err
 	}
 
+	a.upd.NotifyTarget(stored.ReleaseTarget)
 	a.mu.Lock()
 	changed := a.pol == nil || a.polETag != etag
 	a.pol = &stored
@@ -282,6 +283,7 @@ func (a *Agent) buildHeartbeat(ctx context.Context) api.HeartbeatRequest {
 		req.UptimeS = 0
 	}
 	req.LastErrorClass = a.lastErrorClass(f)
+	req.Update = a.upd.Status()
 	if run.isRestore() {
 		// A restore holds the restic slot: the device is busy (running), but
 		// it has no start lease to renew and no backup progress to show.
@@ -330,6 +332,9 @@ func (a *Agent) sendHeartbeat(ctx context.Context) error {
 		return err
 	}
 	a.noteConsoleReached()
+	// The first accepted check-in starts the release checks; a new version
+	// confirms itself here (ADR 0041 decision 5).
+	a.upd.CheckedIn(req.Update)
 	if off, ok := a.up.OffsetMS(); ok {
 		_ = a.jr.KVSet(ctx, journal.KVClockOffsetMS, itoa(off))
 	}

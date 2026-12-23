@@ -69,7 +69,9 @@ type restoreRun struct {
 func (a *Agent) cmdRestore(ctx context.Context, id string) (bool, string) {
 	a.mu.Lock()
 	switch {
-	case a.stopping || a.baseCtx == nil:
+	case a.stopping || a.baseCtx == nil || a.updateHold:
+		// The update hold: the service is about to be stopped by Windows
+		// Installer, so a restore is refused like one during a stop.
 		a.mu.Unlock()
 		return false, commands.ReasonStopping
 	case a.restoring != nil:

@@ -22,6 +22,7 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/agent/secrets"
 	"github.com/c2tech-sys/cryobackup/internal/agent/service"
 	"github.com/c2tech-sys/cryobackup/internal/agent/supervisor"
+	"github.com/c2tech-sys/cryobackup/internal/agent/updater"
 	"github.com/c2tech-sys/cryobackup/internal/agent/uplink"
 	"github.com/c2tech-sys/cryobackup/internal/api"
 	"github.com/c2tech-sys/cryobackup/internal/policy"
@@ -142,6 +143,9 @@ type Options struct {
 	// restoreFinishRun replaces the journal's FinishRun of a restore (tests:
 	// a close that fails). nil = a.jr.FinishRun.
 	restoreFinishRun func(ctx context.Context, rec api.RunRecord) error
+	// updateDeps replaces the self-update's platform pieces and build stamp
+	// (update.go). nil = production.
+	updateDeps *updateDeps
 }
 
 // Agent is the endpoint: config, secrets, journal, uplink, scheduler,
@@ -164,6 +168,7 @@ type Agent struct {
 	exec    *commands.Executor
 	sched   *scheduler.Loop
 	events  *service.EventLog
+	upd     *updater.Updater
 
 	secMu       sync.Mutex
 	deviceToken string
@@ -184,9 +189,12 @@ type Agent struct {
 	resticErr   error
 	polParseErr bool
 	repoMissing bool
-	gwAck       bool
-	stopping    bool
-	hbLast      time.Time
+	// updateHold: the self-update decided to install; no backup or restore
+	// starts until the hand-off is done or has failed (update.go).
+	updateHold bool
+	gwAck      bool
+	stopping   bool
+	hbLast     time.Time
 	// hbOKAt is the last heartbeat the console answered; consoleReached is
 	// kicked with it (resume_wait.go).
 	hbOKAt time.Time
@@ -463,6 +471,13 @@ func New(ctx context.Context, o Options) (*Agent, error) {
 		a.gwAck = true
 	}
 
+	// 8b. self-update (ADR 0041): on or off from the build stamp, its state
+	// from update\. A one-shot process only reads the status it reports.
+	a.upd = a.newUpdater()
+	if a.pol != nil {
+		a.upd.NotifyTarget(a.pol.ReleaseTarget)
+	}
+
 	// 9. commands.
 	a.exec = &commands.Executor{
 		Journal: a.jr, Clock: a.clock,
@@ -472,7 +487,7 @@ func New(ctx context.Context, o Options) (*Agent, error) {
 		},
 		Handlers: commands.Handlers{
 			BackupNow: a.cmdBackupNow, CancelRun: a.cmdCancel, RefreshPolicy: a.pullPolicy, CheckIn: a.cmdCheckIn,
-			Restore: a.cmdRestore,
+			Restore: a.cmdRestore, UpdateAgent: a.cmdUpdateAgent,
 		},
 	}
 

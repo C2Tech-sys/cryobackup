@@ -15,6 +15,9 @@
 //	check-in   send one heartbeat, pull the policy and deliver queued results
 //	version    print the build stamp
 //
+// The self-update's scheduled tasks run two more, from the guard copy of the
+// agent (update.go, ADR 0041): update-install and update-guard.
+//
 // Lab loop, unprivileged, against a console and a gateway you control:
 //
 //	cryo-agent enroll --server https://console.example:8443 --token-file token.txt --state-dir D:\lab\state --insecure-unprotected-state
@@ -112,6 +115,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdCheckIn(args[1:], stdout, stderr)
 	case "msi-configure", "msi-rollback", "msi-commit": // custom actions of the MSI (msi.go)
 		return cmdMSI(args[0], args[1:], os.Stdin, stdout, stderr)
+	case "update-install", "update-guard": // the self-update's scheduled tasks (update.go)
+		return cmdUpdateTask(args[0], args[1:], stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK

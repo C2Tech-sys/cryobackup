@@ -37,7 +37,10 @@ type fakeConsole struct {
 	t   *testing.T
 	srv *httptest.Server
 
-	mu           sync.Mutex
+	mu sync.Mutex
+	// release answers GET /release and the artifact route when set (the
+	// self-update tests, update_test.go); nil = 404 like any unknown route.
+	release      http.HandlerFunc
 	deviceToken  string
 	tokensIssued int
 	nonces       map[string]string // nonce -> device id
@@ -257,6 +260,15 @@ func (f *fakeConsole) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	case strings.HasPrefix(r.URL.Path, api.RouteRelease):
+		f.mu.Lock()
+		h := f.release
+		f.mu.Unlock()
+		if h == nil {
+			http.NotFound(w, r)
+			return
+		}
+		h(w, r)
 	default:
 		http.NotFound(w, r)
 	}

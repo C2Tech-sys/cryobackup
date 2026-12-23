@@ -72,9 +72,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		}()
 	}
 
+	// What an earlier process left of a self-update (a hand-off, a rollback,
+	// a new version to confirm) is read before the first heartbeat reports.
+	a.upd.Startup(ctx)
+
 	var loops sync.WaitGroup
 	for _, f := range []func(context.Context){
-		a.heartbeatLoop, a.policyLoop, a.outboxLoop, a.commandsLoop, a.sched.Run,
+		a.heartbeatLoop, a.policyLoop, a.outboxLoop, a.commandsLoop, a.sched.Run, a.upd.Run,
 	} {
 		loops.Add(1)
 		go func(f func(context.Context)) {
@@ -146,7 +150,7 @@ func pausedNow(p *api.PolicyResponse, now time.Time) bool {
 func (a *Agent) plannerInput(ctx context.Context, now time.Time) (scheduler.Input, bool) {
 	a.mu.Lock()
 	pol := a.pol
-	refused := a.resticErr != nil || a.repoMissing || a.stopping || a.stateErr != nil
+	refused := a.resticErr != nil || a.repoMissing || a.stopping || a.stateErr != nil || a.updateHold
 	force := a.forceNow && now.Sub(a.forceAt) < forceNowTTL
 	if a.forceNow && !force {
 		a.forceNow = false
@@ -211,7 +215,7 @@ func (a *Agent) journalSkipped(ctx context.Context, trigger api.Trigger) {
 // (so the next plan sees it) and runs the backup on its own goroutine.
 func (a *Agent) startBackup(ctx context.Context, out scheduler.Output) {
 	a.mu.Lock()
-	if a.running != nil || a.stopping || a.baseCtx == nil {
+	if a.running != nil || a.stopping || a.baseCtx == nil || a.updateHold {
 		a.mu.Unlock()
 		return
 	}

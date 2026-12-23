@@ -11,6 +11,12 @@
 ;   1006 state directory tampered 1013 backup interrupted
 ;                                1020 restore finished
 ;                                1021 restore failed
+;   self-update (ADR 0041, internal/agent/updater):
+;   1030 release found            1035 update failed
+;   1031 downloaded and verified  1036 update rolled back
+;   1032 waiting to install       1037 self-update off (misbuilt)
+;   1033 handed to the installer  1038 no rollback copy
+;   1034 updated and confirmed    1039 guard rollback failed
 ;
 ; deploy/windows/eventlog/build-messages.ps1 compiles this file (MinGW windmc
 ; and windres) into cmd/cryo-agent/messages_windows_amd64.syso, which go build
@@ -113,6 +119,66 @@ Language=English
 
 MessageId=1021
 SymbolicName=CRYO_EVENT_1021
+Language=English
+%1%0
+.
+
+MessageId=1030
+SymbolicName=CRYO_EVENT_1030
+Language=English
+%1%0
+.
+
+MessageId=1031
+SymbolicName=CRYO_EVENT_1031
+Language=English
+%1%0
+.
+
+MessageId=1032
+SymbolicName=CRYO_EVENT_1032
+Language=English
+%1%0
+.
+
+MessageId=1033
+SymbolicName=CRYO_EVENT_1033
+Language=English
+%1%0
+.
+
+MessageId=1034
+SymbolicName=CRYO_EVENT_1034
+Language=English
+%1%0
+.
+
+MessageId=1035
+SymbolicName=CRYO_EVENT_1035
+Language=English
+%1%0
+.
+
+MessageId=1036
+SymbolicName=CRYO_EVENT_1036
+Language=English
+%1%0
+.
+
+MessageId=1037
+SymbolicName=CRYO_EVENT_1037
+Language=English
+%1%0
+.
+
+MessageId=1038
+SymbolicName=CRYO_EVENT_1038
+Language=English
+%1%0
+.
+
+MessageId=1039
+SymbolicName=CRYO_EVENT_1039
 Language=English
 %1%0
 .
