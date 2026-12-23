@@ -84,7 +84,7 @@ Exit codes of `build.ps1`:
 | 6 | the MSI did not verify |
 | 7 | the release manifest was not signed or did not verify, or the MSI's signer is not `CRYO_RELEASE_PUBLISHER` (only with `CRYO_RELEASE_KEY`) |
 
-The self-update checks before anything is compiled exit 2: one of `CRYO_RELEASE_PUBLIC_KEYS` and `CRYO_RELEASE_PUBLISHER` without the other, a malformed or repeated key, a publisher with a quote or a control character, and for a signed release no `CRYO_SIGN_COMMAND`, a version that is not `X.Y.Z`, or a release key whose public key is not among `CRYO_RELEASE_PUBLIC_KEYS`.
+The self-update checks before anything is compiled exit 2: one of `CRYO_RELEASE_PUBLIC_KEYS` and `CRYO_RELEASE_PUBLISHER` without the other, a malformed or repeated key, a publisher with a quote or a control character, and for a signed release no `CRYO_SIGN_COMMAND`, a version that is not an explicit `CRYO_MSI_VERSION=X.Y.Z` (a version from git always has four fields), or a release key whose public key is not among `CRYO_RELEASE_PUBLIC_KEYS`.
 
 ## Sign
 
@@ -129,7 +129,7 @@ $env:CRYO_RELEASE_KEY         = 'E:\release-key\release.key'
 powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\build.ps1
 ```
 
-**Output of a signed release**, in `CRYO_MSI_OUT` (default `dist\windows`): `cryobackup-agent-0.5.0.msi`, `cryobackup-agent-0.5.0.manifest.json` and `cryobackup-agent-0.5.0.manifest.sig`. The version is in the MSI's name because the console's releases directory is flat and keeps every release side by side; the three files are copied there as they are (the MSI and the `.sig` first, the manifest last). The same MSI can also be published for the RMM wrapper under any name: the Authenticode signature and the hash do not depend on it. The folder also holds `stage\` and `tools\cryo-release.exe`, which are build intermediates.
+**Output of a signed release**, in `CRYO_MSI_OUT` (default `dist\windows`): `cryobackup-agent-0.5.0.msi`, `cryobackup-agent-0.5.0.manifest.json` and `cryobackup-agent-0.5.0.manifest.sig`. The version is in the MSI's name because the console's releases directory is flat and keeps every release side by side; the three files are copied there as they are (the MSI and the `.sig` first, the manifest last). The same MSI can also be published for the RMM wrapper under any name: the Authenticode signature and the hash do not depend on it. The folder also holds `stage\`, a build intermediate. The `cryo-release.exe` the build uses is compiled into a fresh folder under `%TEMP%` and deleted when the build ends.
 
 **Event Log, self-update.** Source `CryoBackup`, Application log, written by the updater (`internal/agent/updater/events.go`). Lines carry versions, reason codes and msiexec exit codes, never a path.
 

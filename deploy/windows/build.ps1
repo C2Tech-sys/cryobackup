@@ -59,7 +59,13 @@ if (-not $OutDir)       { $OutDir = Join-Path $RepoRoot 'dist\windows' }
 if (-not $CCompiler)    { $CCompiler = 'gcc' }
 
 function Say($m)  { Write-Host "build: $m" }
-function Die($code, $m) { Write-Host "build: FAILED: $m"; exit $code }
+# cryo-release is built into a fresh temporary folder of its own (never a folder
+# under CRYO_MSI_OUT, which may hold the operator's files), removed on every exit.
+$script:ToolsDir = $null
+function Remove-ToolsDir {
+    if ($script:ToolsDir) { Remove-Item -LiteralPath $script:ToolsDir -Recurse -Force -ErrorAction SilentlyContinue; $script:ToolsDir = $null }
+}
+function Die($code, $m) { Write-Host "build: FAILED: $m"; Remove-ToolsDir; exit $code }
 
 . (Join-Path $PSScriptRoot 'pin.ps1')
 
@@ -125,8 +131,7 @@ Say "version $MsiVersion (agent reports $AgentVersion, git $describe, commit $co
 $ReleaseKeys = "$ReleaseKeys".Trim()
 $Publisher   = "$Publisher".Trim()
 $Releasing   = [bool]$ReleaseKey
-$Tools       = Join-Path $OutDir 'tools'
-$ReleaseTool = Join-Path $Tools 'cryo-release.exe'
+$ReleaseTool = $null
 if (-not $ReleaseKeys -and -not $Publisher) {
     if ($Releasing) { Die 2 'CRYO_RELEASE_KEY is set but CRYO_RELEASE_PUBLIC_KEYS and CRYO_RELEASE_PUBLISHER are not: every agent would refuse this release' }
     Write-Host ''
@@ -142,10 +147,11 @@ if (-not $ReleaseKeys -and -not $Publisher) {
     if ($Publisher -match "['""]" -or $Publisher -match '[\x00-\x1F\x7F]') {
         Die 2 'CRYO_RELEASE_PUBLISHER must not contain a quote or a control character (it is the signer CN or O, for example "Example Corp")'
     }
-    try {
-        if (Test-Path -LiteralPath $Tools) { Remove-Item -LiteralPath $Tools -Recurse -Force -ErrorAction Stop }
-        New-Item -ItemType Directory -Force -Path $Tools -ErrorAction Stop | Out-Null
-    } catch { Die 4 "the tools folder could not be prepared: $($_.Exception.Message)" }
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ('cryo-build-tools-' + [Guid]::NewGuid().ToString('N'))
+    try { New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null }
+    catch { Die 4 "the tools folder could not be created: $($_.Exception.Message)" }
+    $script:ToolsDir = $dir
+    $ReleaseTool = Join-Path $dir 'cryo-release.exe'
     # cryo-release from this checkout, for this machine (not cross-compiled).
     $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
     $env:GOOS = $null; $env:GOARCH = $null; $env:CGO_ENABLED = '0'
@@ -164,8 +170,15 @@ if (-not $ReleaseKeys -and -not $Publisher) {
     $ReleaseKeys = ($canon | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ','
     $ids = @($canon | ForEach-Object { ("$_".Trim() -split ':')[1] })
     Say "self-update trust anchors: release key(s) $($ids -join ', '); Authenticode publisher '$Publisher'"
+    # A signed release: the version that goes into the MSI and the manifest must be
+    # a release X.Y.Z, and the agent must report exactly it (it confirms itself by
+    # that version). Only an explicit three-field CRYO_MSI_VERSION gives both: a
+    # version taken from git always has four fields, and a tag without the "v"
+    # makes the agent report the tag while the MSI gets 0.0.0.N.
+    if ($Releasing -and (-not [regex]::IsMatch($MsiVersion, '^\d+\.\d+\.\d+$') -or $AgentVersion -ne $MsiVersion)) {
+        Die 2 "a signed release needs CRYO_MSI_VERSION=X.Y.Z (three fields, ADR 0041 decision 8); this build's MSI would be '$MsiVersion' and its agent would report '$AgentVersion'"
+    }
     if (-not [regex]::IsMatch($AgentVersion, '^\d+\.\d+\.\d+$')) {
-        if ($Releasing) { Die 2 "a signed release needs CRYO_MSI_VERSION=X.Y.Z (three fields, ADR 0041 decision 8); this build's agent would report '$AgentVersion'" }
         Write-Host "build: NOTE: the agent reports '$AgentVersion', which is not a release X.Y.Z: it carries the trust anchors but does not update itself (set CRYO_MSI_VERSION=X.Y.Z for a release)"
     }
     if ($Releasing) {
@@ -339,4 +352,5 @@ if ($Releasing) {
 
 # ---- report ------------------------------------------------------------------
 Say "done: $Msi (version $MsiVersion, $(if ($Signing) { 'signed' } else { 'UNSIGNED' })$(if ($Releasing) { ', release manifest signed' }))"
+Remove-ToolsDir
 exit 0
