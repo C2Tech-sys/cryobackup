@@ -60,8 +60,9 @@ func msgNoRollback(to, running string) string {
 }
 
 func msgRollbackCopyPending(to string) string {
-	return "self-update: updated to " + to + ", but its MSI could not be kept in the update\\current folder as the rollback copy yet; " +
-		"it is tried again at each check-in, and no further update starts until it is in place"
+	return "self-update: " + to + " runs, but its MSI is not in the update\\current folder as the rollback copy; " +
+		"it is downloaded again from the console and placed (tried every hour, this warning at most hourly), " +
+		"and no further update starts until it is in place"
 }
 
 func msgGuardFailed(to, from string, step string, exit int) string {

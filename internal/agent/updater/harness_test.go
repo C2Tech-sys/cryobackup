@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -109,9 +110,11 @@ type fakeConsole struct {
 	resp       *api.ReleaseResponse // nil = 204
 	status     int                  // non-zero: answer /release with this status
 	artifact   []byte
-	artStatus  int   // non-zero: answer the artifact route with this status
-	cutAfter   int64 // >0: the next artifact answer closes the connection after this many body bytes
-	ignoreRng  bool  // answer 200 with the whole file even to a Range request
+	curName    string            // the artifact name of the current offer: served from artifact
+	byName     map[string][]byte // every release offered so far, by artifact name (the others are served from here)
+	artStatus  int               // non-zero: answer the artifact route with this status
+	cutAfter   int64             // >0: the next artifact answer closes the connection after this many body bytes
+	ignoreRng  bool              // answer 200 with the whole file even to a Range request
 	extra      []byte
 	releaseQ   []string // the current= values seen
 	ranges     []string // the Range headers seen on the artifact route
@@ -153,6 +156,11 @@ func (f *fakeConsole) offerRaw(t *testing.T, k keyPair, version string, raw, msi
 	f.mu.Lock()
 	f.resp = &api.ReleaseResponse{Version: version, Channel: api.Channel("pilot"), ResticVersion: "0.18.1", Manifest: raw, Signature: sig}
 	f.artifact = msi
+	if f.byName == nil {
+		f.byName = map[string][]byte{}
+	}
+	f.curName = "cryobackup-agent-" + version + ".msi"
+	f.byName[f.curName] = msi
 	f.mu.Unlock()
 }
 
@@ -190,7 +198,11 @@ func (f *fakeConsole) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.artStatus)
 			return
 		}
-		body := append(append([]byte(nil), f.artifact...), f.extra...)
+		src := f.artifact
+		if b, ok := f.byName[path.Base(r.URL.Path)]; ok && path.Base(r.URL.Path) != f.curName {
+			src = b
+		}
+		body := append(append([]byte(nil), src...), f.extra...)
 		start := int64(0)
 		if rg := r.Header.Get("Range"); rg != "" && !f.ignoreRng {
 			n, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"), 10, 64)

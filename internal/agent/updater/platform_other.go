@@ -38,5 +38,7 @@ func (SCM) Stop(context.Context) error { return errUnsupported }
 // Start is not available off Windows.
 func (SCM) Start(context.Context) error { return errUnsupported }
 
-// BootTime is unknown off Windows (zero: no restart is waited for).
+// BootTime is unknown off Windows: zero, which proves no restart, so a
+// rollback that asked for one stays pending (rebootPending). The agent is
+// Windows-only; off Windows the tests provide a boot time through Options.
 func BootTime() time.Time { return time.Time{} }

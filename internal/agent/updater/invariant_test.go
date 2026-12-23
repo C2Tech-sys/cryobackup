@@ -33,11 +33,13 @@ import (
 //	I4 afterwards the agent is updatable: no record, the lock free, no hold,
 //	   nothing in flight, a new hand-off starts (except a rolled-back version,
 //	   which is not retried: the no-retry rule);
-//	I5 after a confirmation update\current holds the running version's MSI,
-//	   and at every step: update\current is never empty, and a confirmed
-//	   hand-off's record is not cleared before update\current holds the
-//	   target's MSI (the staged MSI may be held open by Windows Installer:
-//	   the msi_locked fault);
+//	I5 after a confirmation update\current holds the running version's MSI
+//	   (one file, its SHA-256 the release's), and at every step:
+//	   update\current is never empty, and a confirmed hand-off's record is
+//	   not cleared before update\current holds exactly that MSI (the staged
+//	   MSI may be held open by Windows Installer, msi_held; a copy may fail,
+//	   msi_locked; the staged MSI may be gone, staged_gone: then it is
+//	   downloaded again);
 //	I6 an unproven error (the lock busy, a read, parse or write failure)
 //	   deletes nothing.
 
@@ -77,7 +79,7 @@ var invPhases = []startPhase{
 var invRunning = []string{"from", "to", "other"}
 var invActors = []string{"agent", "install", "guard"}
 var invFaults = []string{"none", "lock_busy", "read_error", "parse_error", "write_error", "crash_after_write",
-	"msi_0", "msi_3010", "msi_1641", "msi_1603", "msi_locked"}
+	"msi_0", "msi_3010", "msi_1641", "msi_1603", "msi_locked", "msi_held", "staged_gone"}
 
 var errCrash = errors.New("injected crash")
 
@@ -124,6 +126,17 @@ func (w *world) snapshot() recordState {
 	return recordState{record: b, tasks: w.f.tasks.live(), staging: dirNames(w.t, w.f.paths.StagingDir()), current: dirNames(w.t, w.f.paths.CurrentDir())}
 }
 
+// currentIsTarget: update\current holds exactly one file, and it is the
+// target release's MSI (content, not name).
+func (w *world) currentIsTarget() bool {
+	n := dirNames(w.t, w.f.paths.CurrentDir())
+	if len(n) != 1 {
+		return false
+	}
+	sum, _, err := fileSHA256(filepath.Join(w.f.paths.CurrentDir(), n[0]))
+	return err == nil && sum == sha(w.f.msi)
+}
+
 // persisted is the status in state.json on disk.
 func (w *world) persisted() State {
 	var st State
@@ -139,6 +152,7 @@ func (w *world) agentStep(restart bool) {
 	}
 	w.f.u.CheckedIn(w.f.u.Status())
 	w.f.u.PollInstall(context.Background())
+	w.f.u.repairCopy(context.Background()) // Run's step for a missing rollback copy
 }
 
 // run calls fn and turns an injected crash into a return.
@@ -165,7 +179,7 @@ func (w *world) checkI2(when string) {
 		w.t.Fatalf("I5 %s: update\\current is empty", when)
 	}
 	if st := w.persisted(); st.Handoff == w.id+"/"+string(PhaseConfirmed) && st.Status != nil && st.Status.State == api.UpdateUpdated {
-		if _, ok, err := w.f.paths.readHandoff(); err == nil && !ok && !slices.Equal(cur, []string{testMSIName}) {
+		if _, ok, err := w.f.paths.readHandoff(); err == nil && !ok && !w.currentIsTarget() {
 			w.t.Fatalf("I5 %s: the confirmed record is gone with update\\current = %v", when, cur)
 		}
 	}
@@ -232,6 +246,7 @@ func invariantCase(t *testing.T, ph startPhase, running, actor, fault string) {
 	// ---- the step, with its fault --------------------------------------
 	before := w.snapshot()
 	release := make(chan struct{})
+	unhold := func() {}
 	switch fault {
 	case "lock_busy":
 		held := make(chan struct{})
@@ -272,6 +287,10 @@ func invariantCase(t *testing.T, ph startPhase, running, actor, fault string) {
 			return oldOpen(p)
 		}
 		t.Cleanup(func() { openCopySource = oldOpen })
+	case "msi_held":
+		unhold = holdStaged(t, f.paths.Staged(testMSIName))
+	case "staged_gone":
+		_ = os.Remove(f.paths.Staged(testMSIName))
 	case "crash_after_write":
 		var done atomic.Bool
 		writeFile = func(p string, data []byte, perm os.FileMode) error {
@@ -293,6 +312,7 @@ func invariantCase(t *testing.T, ph startPhase, running, actor, fault string) {
 		crashed = run(func() { _, _ = RunGuard(context.Background(), w.installOpts(code), w.id) })
 	}
 	close(release)
+	unhold() // msiexec has exited
 	readFile, writeFile = os.ReadFile, config.WriteFileAtomic
 	if fault == "msi_locked" {
 		openCopySource = func(p string) (*os.File, error) { return os.Open(p) } //nolint:gosec // test
@@ -372,9 +392,9 @@ func invariantCase(t *testing.T, ph startPhase, running, actor, fault string) {
 		if st.Status == nil || st.Status.State != api.UpdateUpdated || st.Status.TargetVersion != testTarget {
 			t.Fatalf("I3: target running, status %+v", st.Status)
 		}
-		// I5
-		if n := dirNames(t, f.paths.CurrentDir()); !slices.Equal(n, []string{testMSIName}) {
-			t.Fatalf("I5: update\\current = %v", n)
+		// I5, by content
+		if !w.currentIsTarget() {
+			t.Fatalf("I5: update\\current = %v is not the target's MSI", dirNames(t, f.paths.CurrentDir()))
 		}
 	case "from":
 		if st.Status == nil || st.Status.TargetVersion != testTarget ||

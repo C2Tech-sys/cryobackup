@@ -87,6 +87,15 @@ type State struct {
 	// Handoff is the id of the last hand-off whose outcome was reported, so
 	// a report repeated after a crash (persist first, then clear) is harmless.
 	Handoff string `json:"handoff,omitempty"`
+	// CopyPending is the confirmed hand-off whose rollback copy is not in
+	// update\current yet (its record stays confirmed until it is).
+	// CopyRetryAt is when the next attempt to get it back (a download from
+	// the console) is due; CopyAlarmAt when Event 1038 may be written again.
+	// Persisted, so a restart neither repeats the alarm nor hurries the
+	// download.
+	CopyPending string    `json:"copy_pending,omitempty"`
+	CopyRetryAt time.Time `json:"copy_retry_at,omitempty"`
+	CopyAlarmAt time.Time `json:"copy_alarm_at,omitempty"`
 }
 
 // readJSON reads one record. ok is false when the file does not exist; a
