@@ -151,11 +151,35 @@ func TestReleaseOfferMatrix(t *testing.T) {
 	if r.code != http.StatusOK || got.Version != "0.6.0" || got.Channel != api.ChannelPilot {
 		t.Fatalf("pinned: %d %+v", r.code, got)
 	}
+	// A pin always wins: pinned to a withdrawn release, the device is offered nothing, not the
+	// ring's 0.5.9; the same for an unregistered pin.
+	if _, _, err := e.st.WithdrawRelease(context.Background(), store.ScopeAll(), "0.6.0", store.AuditActor{Username: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.ask("0.5.0"); r.code != http.StatusNoContent {
+		t.Fatalf("pinned to a withdrawn release: %d %s, want 204", r.code, r.body)
+	}
+	unreg := "0.9.0"
+	if _, err := e.st.UpdateDevice(context.Background(), store.ScopeAll(), e.dev, store.DeviceUpdate{TargetVersion: &unreg}); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.ask("0.5.0"); r.code != http.StatusNoContent {
+		t.Fatalf("pinned to an unregistered version: %d, want 204", r.code)
+	}
+	e.publish("0.7.0", store.ReleaseChannelPilot)
+	if _, _, err := e.st.SetDevicePinAudited(context.Background(), store.ScopeAll(), e.dev, "0.7.0", store.AuditActor{Username: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	r = e.ask("0.5.9")
+	r.json(t, &got)
+	if r.code != http.StatusOK || got.Version != "0.7.0" {
+		t.Fatalf("pinned to 0.7.0: %d %+v", r.code, got)
+	}
 	// Policy carries the target, informationally.
 	var pol api.PolicyResponse
 	pr := e.get(api.RoutePolicy, e.tok)
 	pr.json(t, &pol)
-	if pr.code != http.StatusOK || pol.ReleaseTarget != "0.6.0" {
+	if pr.code != http.StatusOK || pol.ReleaseTarget != "0.7.0" {
 		t.Fatalf("policy release_target = %q (%d)", pol.ReleaseTarget, pr.code)
 	}
 	// Updates off: nothing is offered, whatever is registered.

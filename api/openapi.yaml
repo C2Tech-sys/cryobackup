@@ -267,10 +267,12 @@ paths:
       description: |
         Agent self-update (ADR 0041 decisions 3 and 8). The agent names the version it runs in
         `current`. The console answers 200 with the signed manifest of the device's target release
-        when it is newer than `current`, else 204. The target is the device's pin when that release
-        is registered and not withdrawn, else the newest release its ring sees (the pilot ring sees
-        pilot and stable releases, the stable ring stable only), by version, skipping withdrawn
-        releases and any version that rolled back on this device until the operator retries it.
+        when it is newer than `current`, else 204. A pinned device's target is its pin, and only
+        while that release is registered, not withdrawn and not blocked for the device; otherwise a
+        pinned device is offered nothing (a pin means "hold here"). An unpinned device's target is
+        the newest release its ring sees (the pilot ring sees pilot and stable releases, the stable
+        ring stable only), by version, skipping withdrawn releases and any version that rolled back
+        on this device until the operator retries it.
         `current` that is not a release X.Y.Z (a development build) gets 204, and so does every
         device while updates are off (no `releases_dir`). `manifest` is the signed file, byte for
         byte, in base64: the agent verifies `signature` over exactly those bytes and takes the

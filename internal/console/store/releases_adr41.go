@@ -213,19 +213,28 @@ func ringSees(ring, channel string) bool {
 }
 
 // releaseTarget is the one target rule (ADR 0041 decision 3, architecture §4.1 expected_version).
-// rels are the releases that are not withdrawn. A device's target is its pin when the pinned
-// version is among them and not blocked for the device; otherwise the newest of them its ring
-// sees that is not blocked. Newest is by release.Compare on the version (0.5.10 is newer than
-// 0.5.9), never by released_at or text order. A pin is a choice of version, not of channel: a
-// stable device may be pinned to a pilot release. A pin that is unregistered, withdrawn or
-// blocked does not hold the device back: the ring decides, as if there were no pin.
+// rels are the releases that are not withdrawn.
+//
+// A pin always wins. A pinned device's target is its pin when the pinned version is among rels
+// and not blocked for the device, and otherwise there is none: a pin means "hold here", so a pin
+// that is unregistered, withdrawn or blocked offers the device nothing and never falls back to
+// the ring, which could move it to a version the operator did not choose (pinHold says which).
+// A pin is a choice of version, not of channel: a stable device may be pinned to a pilot release.
+//
+// An unpinned device's target is the newest of rels its ring sees that is not blocked. Newest is
+// by release.Compare on the version (0.5.10 is newer than 0.5.9), never by released_at or text
+// order.
 func releaseTarget(rels []AgentRelease, ring, pin string, blocked map[string]bool) (AgentRelease, bool) {
-	if pin != "" && !blocked[pin] {
+	if pin != "" {
+		if blocked[pin] {
+			return AgentRelease{}, false
+		}
 		for _, r := range rels {
 			if r.Version == pin && r.WithdrawnAt == nil {
 				return r, true
 			}
 		}
+		return AgentRelease{}, false
 	}
 	var best AgentRelease
 	var bestV release.Version
@@ -247,4 +256,31 @@ func releaseTarget(rels []AgentRelease, ring, pin string, blocked map[string]boo
 func jsonObject(m map[string]any) []byte {
 	b, _ := json.Marshal(m)
 	return b
+}
+
+// Why a pinned device is offered nothing (DeviceUpdateInfo.Held).
+const (
+	HeldPinUnregistered = "pin_unregistered" // the pinned version is not a registered release
+	HeldPinWithdrawn    = "pin_withdrawn"    // the pinned release was withdrawn
+	HeldPinBlocked      = "pin_blocked"      // the pinned release rolled back on this device and waits for a retry
+)
+
+// pinHold says why a pin holds the device with no target: "" when the device is not pinned or
+// its pin is offerable.
+func pinHold(tx *Tx, pin string, blocked map[string]bool) (string, error) {
+	if pin == "" {
+		return "", nil
+	}
+	r, err := getRelease(tx, pin)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return HeldPinUnregistered, nil
+	case err != nil:
+		return "", err
+	case r.WithdrawnAt != nil:
+		return HeldPinWithdrawn, nil
+	case blocked[pin]:
+		return HeldPinBlocked, nil
+	}
+	return "", nil
 }

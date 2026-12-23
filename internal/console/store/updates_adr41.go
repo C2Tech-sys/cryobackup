@@ -201,6 +201,10 @@ type DeviceUpdateInfo struct {
 	AgentVersion string
 	// Target is the release the device should run by the target rule; "" when there is none.
 	Target string
+	// Held says why a pinned device has no target (HeldPinUnregistered, HeldPinWithdrawn,
+	// HeldPinBlocked); "" when it is not pinned or its pin is offered. A pin always wins: a held
+	// device is offered nothing until the operator changes the pin or retries.
+	Held string
 	// Status is the stored update state (UpdateNotSeen when never reported).
 	Status UpdateStatus
 	// Blocks are the versions that rolled back on the device and wait for a retry.
@@ -234,7 +238,8 @@ func (s *Store) DeviceUpdateStatus(ctx context.Context, scope Scope, deviceID st
 				out.Target = t.Version
 			}
 		}
-		return nil
+		out.Held, err = pinHold(tx, dev.TargetVersion, blockSet(out.Blocks))
+		return err
 	})
 	return out, err
 }
@@ -608,7 +613,8 @@ func (s *Store) RetryDeviceUpdateAudited(ctx context.Context, scope Scope, devic
 }
 
 // ErrNoReleaseTarget: the device has no release to move to (nothing registered for its ring,
-// or every candidate is withdrawn or blocked), so there is nothing to update now.
+// every candidate withdrawn or blocked, or a pin that is not offerable), so there is nothing to
+// update now.
 var ErrNoReleaseTarget = conflictf("the device has no release to update to")
 
 // UpdateDeviceNowAudited is the operator's "Update now" (ADR 0041 decisions 3 and 4): it queues

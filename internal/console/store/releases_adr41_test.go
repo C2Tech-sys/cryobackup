@@ -167,13 +167,49 @@ func TestReleaseTargetRule(t *testing.T) {
 	if v := targetOf(t, w, dev); v != "0.5.9" {
 		t.Fatalf("pinned to the older 0.5.9: %q", v)
 	}
-	// A pin to a withdrawn release does not hold: the ring decides.
+	// A pin always wins: a pin to a withdrawn release holds the device with nothing offered, and
+	// says why; the expected version stays the pin.
 	must[AgentRelease](t)(func() (AgentRelease, error) {
 		r, _, err := w.s.WithdrawRelease(w.ctx, ScopeAll(), "0.5.9", wActor)
 		return r, err
 	}())
+	if v := targetOf(t, w, dev); v != "" {
+		t.Fatalf("pin withdrawn: %q, want none (never the ring's 0.5.10)", v)
+	}
+	if info := must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev)); info.Held != HeldPinWithdrawn || info.Target != "" {
+		t.Fatalf("pin withdrawn: %+v", info)
+	}
+	if _, err := w.s.UpdateDeviceNowAudited(w.ctx, ScopeAll(), dev, "", wActor); !errors.Is(err, ErrNoReleaseTarget) {
+		t.Fatalf("update now with a withdrawn pin: %v", err)
+	}
+	// An unregistered pin (set outside the audited path) holds too.
+	unreg := "0.9.9"
+	must[Device](t)(w.s.UpdateDevice(w.ctx, ScopeAll(), dev, DeviceUpdate{TargetVersion: &unreg}))
+	if info := must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev)); info.Held != HeldPinUnregistered || info.Target != "" {
+		t.Fatalf("pin unregistered: %+v", info)
+	}
+	// A blocked pin holds too.
+	must[Device](t)(func() (Device, error) {
+		d, _, err := w.s.SetDevicePinAudited(w.ctx, ScopeAll(), dev, "0.5.10", wActor)
+		return d, err
+	}())
 	if v := targetOf(t, w, dev); v != "0.5.10" {
-		t.Fatalf("pin withdrawn: %q, want the ring's 0.5.10", v)
+		t.Fatalf("pinned to 0.5.10: %q", v)
+	}
+	recordUpdate(t, w, dev, UpdateReport{TargetVersion: "0.5.10", State: "rolled_back", Reason: "not_confirmed", Attempt: 1, Since: t0})
+	if info := must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev)); info.Held != HeldPinBlocked || info.Target != "" {
+		t.Fatalf("pin blocked: %+v", info)
+	}
+	if v := targetOf(t, w, dev); v != "" {
+		t.Fatalf("pin blocked: %q, want none", v)
+	}
+	// Without the pin, the ring decides and the block still applies.
+	must[Device](t)(func() (Device, error) {
+		d, _, err := w.s.SetDevicePinAudited(w.ctx, ScopeAll(), dev, "", wActor)
+		return d, err
+	}())
+	if info := must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev)); info.Held != "" {
+		t.Fatalf("unpinned: held %q", info.Held)
 	}
 	// A blocked version is skipped, for this device only.
 	recordUpdate(t, w, dev, UpdateReport{TargetVersion: "0.5.10", State: "rolled_back", Reason: "not_confirmed", Attempt: 1, Since: t0})
@@ -194,8 +230,9 @@ func TestReleaseTargetRule(t *testing.T) {
 		{"pilot", "", nil, "1.10.0"},
 		{"pilot", "", map[string]bool{"1.10.0": true}, "1.9.9"},
 		{"stable", "1.10.0", nil, "1.10.0"},
-		{"stable", "1.2.3", map[string]bool{"1.2.3": true}, "1.9.9"},
-		{"stable", "9.9.9", nil, "1.9.9"},
+		{"stable", "1.2.3", map[string]bool{"1.2.3": true}, ""}, // a blocked pin holds: nothing
+		{"pilot", "1.2.3", nil, "1.2.3"},                        // an older pin wins over the ring's newest
+		{"stable", "9.9.9", nil, ""},                            // an unregistered pin holds: nothing, never the ring's 1.9.9
 	} {
 		got, _ := releaseTarget(rels, c.ring, c.pin, c.blocked)
 		if got.Version != c.want {

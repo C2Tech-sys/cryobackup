@@ -417,8 +417,8 @@ func (l *factLoader) deviceFacts(ctx context.Context, d Device, c Customer) stat
 		}
 	}
 
-	// expected agent version: the release target (releases_adr41.go releaseTarget), the same rule
-	// GET /release offers by, so OUTDATED and the offer never disagree
+	// expected agent version: the pin, else the release target (releases_adr41.go releaseTarget),
+	// the same rule GET /release offers by, so OUTDATED and the offer never disagree
 	if f.ExpectedVersion, err = l.expectedVersion(d); err != nil {
 		return fail("release", err)
 	}
@@ -509,9 +509,14 @@ func progressAdvancedAt(raw sql.NullString) state.Millis {
 	return 0
 }
 
-// expectedVersion is the device's release target version ("" = none). The releases that are not
-// withdrawn are read once per load; the device's blocks by their primary key.
+// expectedVersion is the version OUTDATED compares with: the pin whenever one is set (a pin
+// always wins, and a stale or failed pin stays visible as outdated), else the release target of
+// the ring ("" = none). The releases that are not withdrawn are read once per load; the device's
+// blocks by their primary key.
 func (l *factLoader) expectedVersion(d Device) (string, error) {
+	if d.TargetVersion != "" {
+		return d.TargetVersion, nil
+	}
 	if !l.releasesRead {
 		rels, err := offerableReleases(l.tx)
 		if err != nil {

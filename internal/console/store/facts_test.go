@@ -328,8 +328,8 @@ func TestFactsEscrowMaintenanceAckAndVersions(t *testing.T) {
 		t.Fatalf("ack = %+v", a)
 	}
 
-	// Expected version: the release target (releaseTarget): a registered, offerable pin wins; else
-	// the newest non-withdrawn release the device's ring sees (pilot sees stable too).
+	// Expected version: the pin whenever one is set; else the release target of the ring
+	// (releaseTarget): the newest non-withdrawn release the device's ring sees (pilot sees stable too).
 	rel := func(version, channel string, releasedAgo time.Duration, withdrawn bool) {
 		ok(t, w.s.Write(ctx, func(tx *Tx) error {
 			var wd any
@@ -356,10 +356,10 @@ func TestFactsEscrowMaintenanceAckAndVersions(t *testing.T) {
 	if f = facts(t, w, w.devA.ID); f.ExpectedVersion != "1.7.0" {
 		t.Fatalf("pilot ring expects %q, want 1.7.0", f.ExpectedVersion)
 	}
-	pin := "1.4.1" // not registered: the ring decides, as GET /release would
+	pin := "1.4.1" // not registered: still the pin, so a stale pin stays visible as outdated
 	must[Device](t)(w.s.UpdateDevice(ctx, ScopeAll(), w.devA.ID, DeviceUpdate{TargetVersion: &pin}))
-	if f = facts(t, w, w.devA.ID); f.ExpectedVersion != "1.7.0" {
-		t.Fatalf("a device pinned to an unregistered version expects %q, want its ring's 1.7.0", f.ExpectedVersion)
+	if f = facts(t, w, w.devA.ID); f.ExpectedVersion != "1.4.1" {
+		t.Fatalf("a device pinned to an unregistered version expects %q, want its pin 1.4.1", f.ExpectedVersion)
 	}
 	pin = "1.4.0"
 	must[Device](t)(w.s.UpdateDevice(ctx, ScopeAll(), w.devA.ID, DeviceUpdate{TargetVersion: &pin}))
