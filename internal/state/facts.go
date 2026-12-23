@@ -202,8 +202,14 @@ type DeviceFacts struct {
 	// ConsecutiveFailures counts failed or abandoned runs since the last success; neutral outcomes do not count.
 	ConsecutiveFailures int
 
-	// AgentVersion is what the agent reports; ExpectedVersion is the target or newest release on its ring ("" = none).
+	// AgentVersion is what the agent reports; ExpectedVersion is the device's release target: its
+	// pin, else the newest release its ring sees, skipping withdrawn and blocked ones ("" = none).
 	AgentVersion, ExpectedVersion string
+	// UpdateState, UpdateReason and UpdateTargetVersion are the self-update state the agent last
+	// reported (ADR 0041 decision 6: pending, waiting, ..., failed, rolled_back, with the reason of a
+	// waiting, failed or rolled-back update) and the release it was about. All "" when the device
+	// never reported one. Informational: no state rule reads them.
+	UpdateState, UpdateReason, UpdateTargetVersion string
 
 	// Escrow is the active escrow row; nil when none exists.
 	Escrow *EscrowFacts

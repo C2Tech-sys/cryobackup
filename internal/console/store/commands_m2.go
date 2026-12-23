@@ -148,62 +148,71 @@ func (s *Store) QueueCommandAudited(ctx context.Context, scope Scope, deviceID s
 		if err != nil {
 			return err
 		}
-		now := tx.nowMS()
-		// A replay of the same key is answered before the device state is judged:
-		// the first answer stands.
-		if existing, err := one(tx, `SELECT `+commandCols+` FROM commands WHERE device_id = ? AND idempotency_key = ?`,
-			[]any{deviceID, in.IdempotencyKey}, scanCommand); err == nil {
-			if existing.Type != in.Type || !sameJSON(existing.Params, []byte(params)) {
-				return conflictf("idempotency key already used for a different command")
-			}
-			out = QueueResult{Command: existing}
-			return nil
-		} else if !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		if dev.RetiredAt != nil {
-			return ErrDeviceRetired
-		}
-		if in.Type == CommandBackupNow && dev.PausedAt != nil && (dev.PausedUntil == nil || dev.PausedUntil.UnixMilli() > now) {
-			return ErrDeviceParked
-		}
-		// Coalesce with an equal command still in flight.
-		inflight, err := collect(tx, `SELECT `+commandCols+` FROM commands WHERE device_id = ? AND type = ?
-			AND status IN ('queued','delivered','acked') AND expires_at > ? ORDER BY created_at, id`, []any{deviceID, in.Type, now}, scanCommand)
-		if err != nil {
-			return err
-		}
-		for _, c := range inflight {
-			if sameJSON(c.Params, []byte(params)) {
-				out = QueueResult{Command: c, Coalesced: true}
-				return nil
-			}
-		}
-		id := tx.id()
-		if _, err := tx.Exec(`INSERT INTO commands (id, device_id, type, params, idempotency_key, created_by, expires_at, created_at, updated_at)
-			VALUES (?,?,?,?,?,?,?,?,?)`, id, deviceID, in.Type, params, in.IdempotencyKey, nullStr(actor.AdminID),
-			now+ttl.Milliseconds(), now, now); err != nil {
-			return err
-		}
-		queued := map[string]any{"command_id": id, "type": in.Type, "ttl_s": int64(ttl / time.Second)}
-		if in.AuditNote != "" {
-			queued["note"] = in.AuditNote
-		}
-		ev, err := actor.event("command.queue", "device", deviceID, dev.CustomerID, queued)
-		if err != nil {
-			return err
-		}
-		if err := audited(tx, ev); err != nil {
-			return err
-		}
-		c, err := one(tx, `SELECT `+commandCols+` FROM commands WHERE id = ?`, []any{id}, scanCommand)
-		out = QueueResult{Command: c, Created: true}
+		out, err = queueCommandTx(tx, dev, in, params, ttl, actor)
 		return err
 	})
 	if err != nil {
 		return QueueResult{}, err
 	}
 	return out, nil
+}
+
+// queueCommandTx is the queueing step of QueueCommandAudited inside the caller's transaction,
+// for a device the caller has already read inside its scope and a command whose type, key,
+// params (canonical JSON text) and lifetime it has already validated: the idempotency replay,
+// the retired and parked refusals, the coalescing with an equal command in flight, the insert
+// and its "command.queue" audit row. The update commands (updates_adr41.go) queue update_agent
+// through it, so every command reaches a device by this one path.
+func queueCommandTx(tx *Tx, dev Device, in CommandInput, params string, ttl time.Duration, actor AuditActor) (QueueResult, error) {
+	deviceID := dev.ID
+	now := tx.nowMS()
+	// A replay of the same key is answered before the device state is judged:
+	// the first answer stands.
+	if existing, err := one(tx, `SELECT `+commandCols+` FROM commands WHERE device_id = ? AND idempotency_key = ?`,
+		[]any{deviceID, in.IdempotencyKey}, scanCommand); err == nil {
+		if existing.Type != in.Type || !sameJSON(existing.Params, []byte(params)) {
+			return QueueResult{}, conflictf("idempotency key already used for a different command")
+		}
+		return QueueResult{Command: existing}, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return QueueResult{}, err
+	}
+	if dev.RetiredAt != nil {
+		return QueueResult{}, ErrDeviceRetired
+	}
+	if in.Type == CommandBackupNow && dev.PausedAt != nil && (dev.PausedUntil == nil || dev.PausedUntil.UnixMilli() > now) {
+		return QueueResult{}, ErrDeviceParked
+	}
+	// Coalesce with an equal command still in flight.
+	inflight, err := collect(tx, `SELECT `+commandCols+` FROM commands WHERE device_id = ? AND type = ?
+		AND status IN ('queued','delivered','acked') AND expires_at > ? ORDER BY created_at, id`, []any{deviceID, in.Type, now}, scanCommand)
+	if err != nil {
+		return QueueResult{}, err
+	}
+	for _, c := range inflight {
+		if sameJSON(c.Params, []byte(params)) {
+			return QueueResult{Command: c, Coalesced: true}, nil
+		}
+	}
+	id := tx.id()
+	if _, err := tx.Exec(`INSERT INTO commands (id, device_id, type, params, idempotency_key, created_by, expires_at, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?)`, id, deviceID, in.Type, params, in.IdempotencyKey, nullStr(actor.AdminID),
+		now+ttl.Milliseconds(), now, now); err != nil {
+		return QueueResult{}, err
+	}
+	queued := map[string]any{"command_id": id, "type": in.Type, "ttl_s": int64(ttl / time.Second)}
+	if in.AuditNote != "" {
+		queued["note"] = in.AuditNote
+	}
+	ev, err := actor.event("command.queue", "device", deviceID, dev.CustomerID, queued)
+	if err != nil {
+		return QueueResult{}, err
+	}
+	if err := audited(tx, ev); err != nil {
+		return QueueResult{}, err
+	}
+	c, err := one(tx, `SELECT `+commandCols+` FROM commands WHERE id = ?`, []any{id}, scanCommand)
+	return QueueResult{Command: c, Created: true}, err
 }
 
 // cleanCommandParams normalises and checks the params of an operator command and

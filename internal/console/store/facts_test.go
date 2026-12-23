@@ -328,7 +328,8 @@ func TestFactsEscrowMaintenanceAckAndVersions(t *testing.T) {
 		t.Fatalf("ack = %+v", a)
 	}
 
-	// Expected version: the pin wins; else the newest non-withdrawn release on the device's ring.
+	// Expected version: the release target (releaseTarget): a registered, offerable pin wins; else
+	// the newest non-withdrawn release the device's ring sees (pilot sees stable too).
 	rel := func(version, channel string, releasedAgo time.Duration, withdrawn bool) {
 		ok(t, w.s.Write(ctx, func(tx *Tx) error {
 			var wd any
@@ -355,10 +356,22 @@ func TestFactsEscrowMaintenanceAckAndVersions(t *testing.T) {
 	if f = facts(t, w, w.devA.ID); f.ExpectedVersion != "1.7.0" {
 		t.Fatalf("pilot ring expects %q, want 1.7.0", f.ExpectedVersion)
 	}
-	pin := "1.4.1"
+	pin := "1.4.1" // not registered: the ring decides, as GET /release would
 	must[Device](t)(w.s.UpdateDevice(ctx, ScopeAll(), w.devA.ID, DeviceUpdate{TargetVersion: &pin}))
-	if f = facts(t, w, w.devA.ID); f.ExpectedVersion != "1.4.1" {
-		t.Fatalf("a pinned device expects %q, want its pin 1.4.1", f.ExpectedVersion)
+	if f = facts(t, w, w.devA.ID); f.ExpectedVersion != "1.7.0" {
+		t.Fatalf("a device pinned to an unregistered version expects %q, want its ring's 1.7.0", f.ExpectedVersion)
+	}
+	pin = "1.4.0"
+	must[Device](t)(w.s.UpdateDevice(ctx, ScopeAll(), w.devA.ID, DeviceUpdate{TargetVersion: &pin}))
+	if f = facts(t, w, w.devA.ID); f.ExpectedVersion != "1.4.0" {
+		t.Fatalf("a pinned device expects %q, want its pin 1.4.0", f.ExpectedVersion)
+	}
+	if f.UpdateState != "" || f.UpdateReason != "" || f.UpdateTargetVersion != "" {
+		t.Fatalf("a device that never reported an update has update facts %q %q %q", f.UpdateState, f.UpdateReason, f.UpdateTargetVersion)
+	}
+	ok(t, w.s.AgentRecordUpdateStatus(ctx, w.devA.ID, UpdateReport{TargetVersion: "1.4.0", State: "failed", Reason: "disk_full", Attempt: 2, Since: t0}))
+	if f = facts(t, w, w.devA.ID); f.UpdateState != "failed" || f.UpdateReason != "disk_full" || f.UpdateTargetVersion != "1.4.0" {
+		t.Fatalf("update facts = %q %q %q", f.UpdateState, f.UpdateReason, f.UpdateTargetVersion)
 	}
 }
 
@@ -456,8 +469,11 @@ func TestFactQueriesUseTheirIndexes(t *testing.T) {
 	if got := plan(`SELECT 1 FROM alarm_acks WHERE device_id = ? AND cleared_at IS NULL`, "x"); !strings.Contains(got, "uq_alarm_acks_active_device") && !strings.Contains(got, "idx_alarm_acks_device") {
 		t.Errorf("acks: plan %q", got)
 	}
-	if got := plan(`SELECT version FROM agent_releases WHERE channel = ? AND withdrawn_at IS NULL ORDER BY released_at DESC LIMIT 1`, "stable"); !strings.Contains(got, "idx_agent_releases_channel") {
-		t.Errorf("releases: plan %q", got)
+	if got := plan(`SELECT version FROM device_update_blocks WHERE device_id = ?`, "x"); !strings.Contains(got, "sqlite_autoindex_device_update_blocks") {
+		t.Errorf("update blocks: plan %q", got)
+	}
+	if got := plan(`SELECT `+updateStateCols+` FROM device_update_state WHERE device_id = ?`, "x"); !strings.Contains(got, "sqlite_autoindex_device_update_state") {
+		t.Errorf("update state: plan %q", got)
 	}
 }
 
