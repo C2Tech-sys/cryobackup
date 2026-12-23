@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -83,6 +84,9 @@ type State struct {
 	// on this device, with the reason. A normal check never installs one of
 	// them again; only update_agent naming the version clears it.
 	RolledBack map[string]api.UpdateReason `json:"rolled_back,omitempty"`
+	// Handoff is the id of the last hand-off whose outcome was reported, so
+	// a report repeated after a crash (persist first, then clear) is harmless.
+	Handoff string `json:"handoff,omitempty"`
 }
 
 // readJSON reads one record. ok is false when the file does not exist; a
@@ -96,10 +100,18 @@ func readJSON(path string, v any) (ok bool, err error) {
 		return false, err
 	}
 	if err := json.Unmarshal(b, v); err != nil {
-		return false, errors.New("updater: " + filepath.Base(path) + " is not valid JSON")
+		return false, fmt.Errorf("%w: %s", errParse, filepath.Base(path))
 	}
 	return true, nil
 }
+
+// errParse marks a record that was read and does not parse, as opposed to
+// one that could not be read (an I/O error: try again later, keep it).
+var errParse = errors.New("updater: a record is not valid JSON")
+
+// writeFile writes a record atomically: a temporary file, flushed, renamed
+// over the path. A variable so tests can make a write fail.
+var writeFile = config.WriteFileAtomic
 
 // writeJSON writes one record atomically (temporary file, then rename).
 func writeJSON(path string, v any) error {
@@ -107,7 +119,7 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	return config.WriteFileAtomic(path, append(b, '\n'), 0o600)
+	return writeFile(path, append(b, '\n'), 0o600)
 }
 
 // removeFile removes a file; a file that is not there is not an error.
@@ -198,9 +210,12 @@ func copyFile(src, dst string) (string, error) {
 	return want, nil
 }
 
-// installSucceeded reports whether an msiexec exit code is a success:
-// 0, or 3010 (success, a restart is needed to finish; /norestart was given).
-func installSucceeded(code int) bool { return code == 0 || code == exitSuccessRebootRequired }
+// installSucceeded reports whether an msiexec exit code is a success: 0,
+// 3010 (success, a restart is needed to finish; expected with /norestart) or
+// 1641 (success, the installer started a restart).
+func installSucceeded(code int) bool {
+	return code == 0 || code == exitSuccessRebootRequired || code == exitRebootInitiated
+}
 
 // msiexec exit codes the updater acts on.
 const (

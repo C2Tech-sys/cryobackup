@@ -42,8 +42,9 @@
 //  8. Install task (update-install): msiexec /i, then installing ->
 //     installed or install_failed with the exit code. The old agent, if it
 //     still runs, reports install_failed and clears the record.
-//  9. Confirmation: the new agent finds the record naming its version
-//     (installing, installed, or guard_failed: never removed) and, after
+//  9. Confirmation: the new agent finds the record naming its version (any
+//     phase but rolling_back: that it runs proves no install failure and no
+//     rollback removed it; msiexec 0, 3010 and 1641 are success) and, after
 //     its first accepted check-in, moves it to confirmed, deletes both
 //     tasks, keeps the new MSI as update\current\'s rollback copy, clears
 //     staging and the guard copy and the record, and reports updated.
@@ -64,6 +65,17 @@
 // by a compare-and-swap on its id and phase under one exclusive OS lock
 // (LockFileEx on update\handoff.lock), which the OS releases when its holder
 // exits or crashes. Nothing about the lock is in a file's contents.
+//
+// Two rules hold everywhere. Persist first, then act: a record or state
+// change is written (atomically, checked) before anything that depends on it
+// is deleted or reported; a failed write deletes nothing, so the next run
+// finishes the job, and a repeated report is harmless (state.json names the
+// last hand-off reported). Never clear on an unproven error: only a record
+// that is gone, another hand-off's or in a terminal phase is cleared; an I/O
+// error keeps everything for later, and a record that does not parse is
+// removed only after it is read again under the lock. While the running
+// version is the record's target, the guard stays armed until its first
+// accepted check-in.
 //
 // A release response that fails release.Verify is never trusted: its version
 // appears only when it is a release X.Y.Z ("unknown" otherwise), it never

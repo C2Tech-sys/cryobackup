@@ -25,7 +25,7 @@ import (
 //
 //	installing ──(install task: msiexec ok)──▶ installed
 //	installing ──(install task: msiexec failed)──▶ install_failed
-//	installing | installed | guard_failed* ──(new agent's first accepted check-in)──▶ confirmed
+//	installing | installed | install_failed* | rolled_back* | guard_failed* ──(new agent's first accepted check-in)──▶ confirmed
 //	installing | installed | install_failed | rolling_back ──(guard, past the deadline)──▶ rolling_back
 //	rolling_back ──(guard: reinstalled)──▶ rolled_back
 //	rolling_back ──(guard: 3rd attempt failed)──▶ guard_failed
@@ -153,19 +153,38 @@ func (p Paths) transition(ctx context.Context, id string, from []Phase, now time
 }
 
 // clearRecord removes the record under the lock when it is still id in one of
-// the phases given.
+// the phases given. A record that cannot be read, or does not parse, is not
+// provably id's and stays (the error is returned): only removeUnparsable
+// removes a record that does not parse.
 func (p Paths) clearRecord(ctx context.Context, id string, phases []Phase) error {
 	return p.withLock(ctx, func() error {
 		h, ok, err := p.readHandoff()
 		if err != nil {
-			// A record that does not parse is nobody's: remove it.
-			return removeFile(p.Handoff())
+			return err
 		}
 		if !ok || h.ID != id || !slices.Contains(phases, h.Phase) {
 			return errNoMatch
 		}
 		return removeFile(p.Handoff())
 	})
+}
+
+// removeUnparsable removes the record only if, read again under the lock, it
+// still does not parse (removed reports whether it did). An I/O error, or a
+// record that parses now, keeps it.
+func (p Paths) removeUnparsable(ctx context.Context) (removed bool, err error) {
+	err = p.withLock(ctx, func() error {
+		_, _, rerr := p.readHandoff()
+		if !errors.Is(rerr, errParse) {
+			return rerr
+		}
+		if err := removeFile(p.Handoff()); err != nil {
+			return err
+		}
+		removed = true
+		return nil
+	})
+	return removed, err
 }
 
 // sweepTemp removes temporary files a crashed writer left in update\ (under
@@ -210,7 +229,10 @@ var (
 	phasesTerminal = []Phase{PhaseInstallFailed, PhaseConfirmed, PhaseRolledBack, PhaseGuardFailed}
 	// phasesGuard: the guard rolls these back once the deadline passed.
 	phasesGuard = []Phase{PhaseInstalling, PhaseInstalled, PhaseInstallFailed, PhaseRollingBack}
-	// phasesConfirm: the new version may confirm these (guard_failed: the
-	// rollback never removed it, and it runs).
-	phasesConfirm = []Phase{PhaseInstalling, PhaseInstalled, PhaseGuardFailed}
+	// phasesConfirm: the new version, running, may confirm every phase but
+	// rolling_back (the guard is at work) and confirmed itself. That it runs
+	// proves the install did not fail (install_failed: Windows Installer's
+	// exit code was wrong about it) and that no rollback removed it
+	// (rolled_back, guard_failed).
+	phasesConfirm = []Phase{PhaseInstalling, PhaseInstalled, PhaseInstallFailed, PhaseRolledBack, PhaseGuardFailed}
 )

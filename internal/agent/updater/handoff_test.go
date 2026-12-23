@@ -342,6 +342,9 @@ func TestEveryTerminalPhaseIsReportedAndCleared(t *testing.T) {
 	}{
 		{PhaseInstallFailed, testRunning, api.UpdateReasonInstallFailed, api.UpdateFailed, func(h *Handoff) { h.InstallExitCode, h.Reason = &exit, api.UpdateReasonInstallFailed }},
 		{PhaseInstallFailed, testRunning, api.UpdateReasonInternal, api.UpdateFailed, func(h *Handoff) { h.Reason = api.UpdateReasonInternal }},
+		// The new version runs: the install did not fail, the rollback did not take.
+		{PhaseInstallFailed, testTarget, "", api.UpdateUpdated, func(h *Handoff) { h.InstallExitCode, h.Reason = &exit, api.UpdateReasonInstallFailed }},
+		{PhaseRolledBack, testTarget, "", api.UpdateUpdated, func(h *Handoff) { h.Reason = api.UpdateReasonNotConfirmed }},
 		{PhaseRolledBack, testRunning, api.UpdateReasonNotConfirmed, api.UpdateRolledBack, func(h *Handoff) { h.Reason = api.UpdateReasonNotConfirmed }},
 		{PhaseGuardFailed, testRunning, api.UpdateReasonNotConfirmed, api.UpdateFailed, func(h *Handoff) { h.Reason = api.UpdateReasonNotConfirmed }},
 		{PhaseConfirmed, testTarget, "", api.UpdateUpdated, nil},

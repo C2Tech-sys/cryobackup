@@ -263,7 +263,24 @@ func RunGuard(ctx context.Context, o InstallOptions, id string) (GuardOutcome, e
 		}
 		out, gerr = rollBack(ctx, o, &h)
 		h.UpdatedAt = o.Clock().UTC()
-		return writeJSON(p.Handoff(), h)
+		// Persist first, then act: the outcome is written (a short retry
+		// for a rename that a scanner holds up) before the tasks go. If it
+		// cannot be written, the tasks and rolling_back stay and the next
+		// run finishes the job.
+		if err := writeRetry(p.Handoff(), h); err != nil {
+			o.Log.Error("update-guard: the outcome could not be written; the next run finishes", "err", err.Error())
+			return err
+		}
+		switch h.Phase {
+		case PhaseRolledBack:
+			deleteTasks(ctx, o)
+			o.Log.Warn("update-guard: rolled back", "removed", h.To, "restored", h.From, "reason", string(h.Reason))
+			o.Event("warning", EventRolledBack, msgRolledBack(h.To, h.From, h.Reason))
+		case PhaseGuardFailed:
+			deleteTasks(ctx, o)
+			o.Log.Error("update-guard: gave up after repeated failures; the agent reports it, the tasks are removed")
+		}
+		return nil
 	})
 	if err != nil {
 		return GuardFailed, err
@@ -273,7 +290,8 @@ func RunGuard(ctx context.Context, o InstallOptions, id string) (GuardOutcome, e
 
 // rollBack runs the rollback for h (phase rolling_back, the lock held) and
 // sets its outcome on h: rolled_back, still rolling_back after a failure, or
-// guard_failed at the last attempt.
+// guard_failed at the last attempt. It deletes nothing: the caller writes the
+// outcome first and then removes the tasks.
 func rollBack(ctx context.Context, o InstallOptions, h *Handoff) (GuardOutcome, error) {
 	p := o.Paths
 	fail := func(step string, code int) (GuardOutcome, error) {
@@ -283,9 +301,7 @@ func rollBack(ctx context.Context, o InstallOptions, h *Handoff) (GuardOutcome, 
 		if h.GuardAttempts < maxGuardAttempts {
 			return GuardFailed, errors.New("update-guard: rollback failed at " + step)
 		}
-		o.Log.Error("update-guard: giving up after repeated failures; the agent reports it and the tasks are removed")
 		h.Phase = PhaseGuardFailed
-		deleteTasks(ctx, o)
 		return GuardGaveUp, errors.New("update-guard: gave up; rollback failed at " + step)
 	}
 	if sum, _, err := fileSHA256(h.RollbackMSI); err != nil || sum != h.RollbackSHA256 {
@@ -315,10 +331,20 @@ func rollBack(ctx context.Context, o InstallOptions, h *Handoff) (GuardOutcome, 
 	}
 	cancel()
 	h.Phase = PhaseRolledBack
-	deleteTasks(ctx, o)
-	o.Log.Warn("update-guard: rolled back", "removed", h.To, "restored", h.From, "reason", string(h.Reason))
-	o.Event("warning", EventRolledBack, msgRolledBack(h.To, h.From, h.Reason))
 	return GuardRolledBack, nil
+}
+
+// writeRetry writes a record, trying a failed write (a rename held up for a
+// moment) a few times.
+func writeRetry(path string, v any) error {
+	var err error
+	for i := 0; i < 5; i++ {
+		if err = writeJSON(path, v); err == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(i+1) * 100 * time.Millisecond)
+	}
+	return err
 }
 
 func deleteTasks(ctx context.Context, o InstallOptions) {
