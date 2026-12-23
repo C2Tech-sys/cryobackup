@@ -317,11 +317,17 @@ if ($Releasing) {
     foreach ($n in $names) { if ([string]::Equals($n, $Publisher, [StringComparison]::OrdinalIgnoreCase)) { $hit = $true } }
     if (-not $hit) { Die 7 "the MSI is signed by '$($sig.SignerCertificate.Subject)', whose CN or O is not CRYO_RELEASE_PUBLISHER '$Publisher': every agent would refuse this release" }
 
+    # The manifest's minimum Windows build is the MSI's own launch condition,
+    # read from CryoBackup.wxs so the two cannot drift apart.
+    $wxs = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CryoBackup.wxs'))
+    $m = [regex]::Match($wxs, 'CRYO_WINBUILD &gt;= (\d+)')
+    if (-not $m.Success) { Die 7 'the minimum Windows build (CRYO_WINBUILD &gt;= N) was not found in CryoBackup.wxs' }
+    $minBuild = $m.Groups[1].Value
     # cryo-release asks for the passphrase itself, on this console; this script
-    # never sees it. min-windows-build 10240 is CryoBackup.wxs's launch condition.
+    # never sees it.
     $signArgs = @('sign', '--key', $ReleaseKey, '--msi', $Msi, '--version', $MsiVersion,
         '--restic-version', $pin.version, '--restic-sha256', $pin.exe_sha256,
-        '--min-windows-build', '10240', '--out-dir', $OutDir)
+        '--min-windows-build', $minBuild, '--out-dir', $OutDir)
     if ($PassFile) { $signArgs += @('--passphrase-file', $PassFile) }
     & $ReleaseTool @signArgs
     if ($LASTEXITCODE -ne 0) { Die 7 "cryo-release sign failed (exit $LASTEXITCODE)" }
