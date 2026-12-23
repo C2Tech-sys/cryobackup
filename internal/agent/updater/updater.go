@@ -1688,8 +1688,9 @@ func (u *Updater) finishConfirm(ctx context.Context, r Handoff, prev Phase) erro
 	u.confirming = nil
 	u.copyWait = false
 	if err == nil && u.st.CopyPending == r.ID {
-		// The rollback copy is back: the status says updated again.
-		u.st.CopyPending, u.st.CopyRetryAt = "", time.Time{}
+		// The rollback copy is back: the status says updated again, and a
+		// later hand-off whose copy goes missing starts with a fresh alarm.
+		u.st.CopyPending, u.st.CopyRetryAt, u.st.CopyAlarmAt = "", time.Time{}, time.Time{}
 		_ = u.setLocked(r.To, api.UpdateUpdated, "", r.Attempt, nil)
 		u.o.Log.Info("self-update: the rollback copy is in place; updated", "to", r.To)
 	}
@@ -1733,10 +1734,13 @@ func (u *Updater) copyAlarmLocked(to string) {
 // attempt is due (State.CopyRetryAt): a matching file that appeared is used
 // as it is; with none left, the running version's MSI is downloaded again
 // from the console (the same capped, resumable download, checked against the
-// record's size and SHA-256) while the agent is idle, and placed. While it is
-// still missing the heartbeat says failed (download_failed, or internal when
-// there is nothing to download or the copy fails), so the console sees it,
-// and the next attempt is an hour later.
+// record's size and SHA-256) and placed. From the first attempt that does not
+// put it in place, and for as long as it is missing, the heartbeat says
+// failed with the running version as its target: download_failed once a
+// download failed, else internal (nothing on the device to copy, or the copy
+// fails), so the console sees it whether or not the agent is busy. A busy
+// agent only defers the download (looked at again in copyBusyRetry); an
+// attempt that ran is repeated an hour later.
 func (u *Updater) repairCopy(ctx context.Context) {
 	u.mu.Lock()
 	mine := u.confirming
@@ -1750,29 +1754,43 @@ func (u *Updater) repairCopy(ctx context.Context) {
 	if !errors.Is(err, errCopyPending) {
 		return // done, or the record changed (finishConfirm said why)
 	}
-	reason := api.UpdateReasonInternal
-	if errors.Is(err, errNoSource) && r.MSISize > 0 && r.MSISHA256 != "" {
-		if !u.o.Host.Idle() {
-			return // downloads wait for an idle agent; the next tick looks again
-		}
-		t := &target{
-			m:   release.Manifest{Version: r.To},
-			art: release.Artifact{Name: filepath.Base(r.MSI), Kind: release.ArtifactKindMSI, Size: r.MSISize, SHA256: r.MSISHA256},
-		}
-		why, derr := u.download(ctx, t)
-		if ctx.Err() != nil {
-			return
-		}
-		if why == "" {
-			if err = u.finishConfirm(ctx, r, PhaseConfirmed); !errors.Is(err, errCopyPending) {
+	reason, retry := api.UpdateReasonInternal, copyRetryEvery
+	if errors.Is(err, errNoSource) {
+		name := filepath.Base(r.MSI)
+		switch {
+		case !validArtifact(name, r.MSISize, r.MSISHA256):
+			err = fmt.Errorf("%w: the record's MSI is not a release artifact (name, size or hash)", err)
+		case !u.o.Host.Idle():
+			// The download waits for an idle agent; the status says what is
+			// wrong meanwhile (a download that failed before stays the
+			// reason).
+			retry = copyBusyRetry
+			u.mu.Lock()
+			if cur := u.st.Status; cur != nil && cur.TargetVersion == r.To && cur.State == api.UpdateFailed {
+				reason = cur.Reason
+			}
+			u.mu.Unlock()
+			err = fmt.Errorf("%w (the download waits for the running backup or restore)", err)
+		default:
+			t := &target{
+				m:   release.Manifest{Version: r.To},
+				art: release.Artifact{Name: name, Kind: release.ArtifactKindMSI, Size: r.MSISize, SHA256: r.MSISHA256},
+			}
+			why, derr := u.download(ctx, t)
+			if ctx.Err() != nil {
 				return
 			}
-		} else {
-			reason = api.UpdateReasonDownloadFailed
-			if derr != nil {
-				err = fmt.Errorf("%w (%s): %w", err, why, derr)
+			if why == "" {
+				if err = u.finishConfirm(ctx, r, PhaseConfirmed); !errors.Is(err, errCopyPending) {
+					return
+				}
 			} else {
-				err = fmt.Errorf("%w (%s)", err, why)
+				reason = api.UpdateReasonDownloadFailed
+				if derr != nil {
+					err = fmt.Errorf("%w (%s): %w", err, why, derr)
+				} else {
+					err = fmt.Errorf("%w (%s)", err, why)
+				}
 			}
 		}
 	}
@@ -1781,9 +1799,40 @@ func (u *Updater) repairCopy(ctx context.Context) {
 	if u.confirming != mine {
 		return
 	}
-	u.st.CopyRetryAt = u.now().Add(copyRetryEvery)
-	u.o.Log.Warn("self-update: the rollback copy of this version is still missing; trying again in an hour",
-		"version", r.To, "reason", string(reason), "err", err.Error())
+	u.st.CopyRetryAt = u.now().Add(retry)
+	if cur := u.st.Status; retry == copyRetryEvery || cur == nil || cur.State != api.UpdateFailed || cur.Reason != reason {
+		u.o.Log.Warn("self-update: the rollback copy of this version is still missing", "version", r.To,
+			"reason", string(reason), "retry_after_s", int(retry/time.Second), "err", err.Error())
+	}
 	_ = u.setLocked(r.To, api.UpdateFailed, reason, r.Attempt, nil)
 	u.copyAlarmLocked(r.To)
+}
+
+// copyBusyRetry: how soon a rollback-copy download deferred by a busy agent
+// is looked at again.
+const copyBusyRetry = 5 * time.Minute
+
+// validArtifact applies the release manifest's artifact rule
+// (internal/release, Artifact.validate) to what a hand-off record says, before
+// the record's MSI name is put into a download route: 1 to 128 of
+// A-Z a-z 0-9 . _ -, ending in ".msi" after at least one character; a size
+// of 1 byte to release.MaxArtifactSize; a SHA-256 of 64 lowercase hex.
+func validArtifact(name string, size int64, sha string) bool {
+	if len(name) < len("x.msi") || len(name) > 128 || !strings.HasSuffix(name, ".msi") {
+		return false
+	}
+	for _, c := range name {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	if size <= 0 || size > release.MaxArtifactSize || len(sha) != 64 {
+		return false
+	}
+	for _, c := range sha {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
