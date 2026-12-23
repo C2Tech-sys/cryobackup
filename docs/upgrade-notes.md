@@ -12,6 +12,56 @@ create the -shm file next to it, and doctor says so when it cannot. On a databas
 schema version, the version the first start will migrate it to and the pending migrations, and
 reports the checks that need the new schema as NOT CHECKED.
 
+## Agent 0.5.0 and console schema 11: agents update themselves from the console (ADR 0041)
+
+Agent 0.5.0 is the first agent that can update itself from the console
+([ADR 0041](decisions/0041-agents-are-updated-from-the-console.md)). **It reaches each PC by one run of the RMM wrapper**, like every
+agent before it; after that, updates come from the console, and the RMM run stays the fallback. The whole procedure (the release
+key, the build, the copy, the rollout) is [`docs/runbooks/agent-releases.md`](runbooks/agent-releases.md).
+
+**Order: the console first, then the agents.** An agent 0.5.0 asks the console for its release and reports its update state in every
+heartbeat; a console before this release does not know either.
+
+**The console.**
+
+- **Schema 11.** `0011_agent_updates` adds two tables (`device_update_state`, `device_update_blocks`) and one nullable column
+  (`agent_releases.promoted_at`); nothing existing is rebuilt and no row is made up. The first start of the new binary applies it.
+  **Going back to a console with schema 10 needs the database copy `cryo-upgrade.sh` made**; an older binary refuses a schema 11
+  database. Run `cryo-console doctor` first: it prints the pending migration.
+- **Two new configuration keys**, both empty by default, which keeps updates off: `releases_dir` (`CRYO_RELEASES_DIR`), the directory
+  the operator copies signed releases into, and `release_public_keys` (`CRYO_RELEASE_PUBLIC_KEYS`), the release public key(s) their
+  signatures must verify against. One without the other is a configuration error (`doctor` reports it); a `releases_dir` that does not
+  exist when the console starts is a start-up error, so create it first. On a systemd host it must not be under `/home`
+  (`ProtectHome=yes`): use `/var/lib/cryobackup/releases`. In compose, `RELEASES_DIR` is mounted read-only at `/releases`. See
+  [`deploy/systemd/README.md`](../deploy/systemd/README.md) and [`deploy/compose/README.md`](../deploy/compose/README.md). The private
+  key never goes on the console.
+- **With updates on**, the `release-check` job registers each signed release it finds in `releases_dir` every 15 minutes, on the pilot
+  ring; the Releases page shows them with **Promote to stable** and **Withdraw**, and the device page gains **Pin version** /
+  **Follow ring**, **Update now** and **Retry update**; the policy gains the **Update window** ("any time" by default). With releases
+  registered, OUTDATED has its data: a device that runs an older version than its target is OUTDATED; its alarm stays off unless
+  the existing override turns it on.
+- **With updates off** nothing changes for devices: no release is offered, and every device's update state is "not seen".
+
+**The agents.**
+
+- **Build 0.5.0 with the trust anchors**: `CRYO_MSI_VERSION=0.5.0`, `CRYO_RELEASE_PUBLIC_KEYS`, `CRYO_RELEASE_PUBLISHER` and, to sign
+  the release, `CRYO_RELEASE_KEY` ([`deploy/windows/README.md`](../deploy/windows/README.md), **Self-update**). An agent built without
+  them (the default for a build from source) never updates itself and keeps upgrading through the RMM, as before.
+- **Push 0.5.0 once through the RMM wrapper** (`deploy/windows/rmm/install-cryobackup.ps1`, this release's version). Besides
+  installing, the wrapper now leaves the verified MSI in `C:\ProgramData\CryoBackup\update\current\`: the rollback copy the agent
+  requires before it installs any update. An agent 0.5.0 installed some other way (by hand with `msiexec`, by another tool) has no
+  rollback copy and refuses to update (state `failed`, reason `internal`, Event Log 1038) until the wrapper runs once on it.
+- **After that**, each release is built and signed on the build PC and copied to `releases_dir`; pilot devices take it, stable devices
+  after **Promote to stable**. Keep the RMM wrapper on its schedule anyway: it is the fallback for an agent whose update failed or
+  whose rollback copy is gone.
+- **New Event Log ids 1030 to 1039** (the self-update; one line each in the README). An RMM rule that alerts on warnings and
+  errors from source `CryoBackup` now also sees 1035 (an update failed), 1036 (rolled back), 1037 (a misbuilt agent), 1038 (no rollback
+  copy) and 1039 (the guard could not roll back).
+- **New tooling on the build PC:** `cryo-release` (`go build ./cmd/cryo-release`) makes the release key and signs releases; `keygen`
+  now checks that `--out`'s directory exists and is writable before it asks for the passphrase. `build.ps1` has a new exit code 7
+  (the release manifest was not signed or did not verify). A signed release's MSI is named `cryobackup-agent-X.Y.Z.msi`; an unsigned
+  or anchors-only build keeps `cryobackup-agent.msi`.
+
 ## The next agent release: Event Log 1013, a calmer service stop, a patient `--repair-acl`
 
 Install the new MSI over the old one, as for any agent release ([`deploy/windows/README.md`](../deploy/windows/README.md)). The
