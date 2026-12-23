@@ -286,11 +286,16 @@ func storageBanners(s *ProbeRun, iv time.Duration, c bannerCtx) []Banner {
 	return nil
 }
 
-// releaseBanners is C16; C16b when release-check never ran, its time is
-// garbled or in the future, or it has not run for ReleaseCheckMaxAge.
+// releaseBanners is C16; C16b when release-check never ran, its newest run
+// failed, its time is garbled or in the future, or it has not run for
+// ReleaseCheckMaxAge.
 func releaseBanners(r *ReleaseFacts, c bannerCtx) []Banner {
 	if r.NotInBuild {
 		return nil
+	}
+	if r.FailedClass != "" {
+		return []Banner{{ID: "C16b", Severity: SeverityAlarm,
+			Text: "Release manifests not checked: the newest release-check failed (" + r.FailedClass + "), so a rejected manifest would go unnoticed."}}
 	}
 	if r.Rejected {
 		return []Banner{{ID: "C16", Severity: SeverityAlarm, Text: "Release manifest rejected."}}
