@@ -1,0 +1,3 @@
+# Operator state of this stack, never committed (CLAUDE.md); deploy/.gitignore has the secrets.
+# releases/: the signed agent releases mounted at /releases (RELEASES_DIR, ADR 0041).
+releases/

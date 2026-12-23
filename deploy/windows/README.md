@@ -6,16 +6,16 @@ The agent ships as one MSI, `cryobackup-agent.msi` (ADR 0006), built with WiX To
 |---|---|
 | `CryoBackup.wxs` | The package source. The UpgradeCode `{04B03054-481B-47AA-A586-4F275F1D5A51}` is fixed for ever. |
 | `ca/cryoca.c` | The one custom-action DLL. It hands the install's request to `cryo-agent.exe` on stdin. |
-| `build.ps1` | Builds the MSI. `make msi` runs it. |
+| `build.ps1` | Builds the MSI. `make msi` runs it. With a release key it also signs the release manifest (see **Self-update**). |
 | `sign.ps1` | The signing step (`CRYO_SIGN_COMMAND`). |
-| `verify.ps1` | Checks a built MSI without installing it. It runs at the end of every build. |
+| `verify.ps1` | Checks a built MSI without installing it, and a signed release's manifest when one is beside it. It runs at the end of every build. |
 | `restic.pin` | The restic version and its two SHA-256 values. This is the only place they are written. |
 | `fetch-restic.ps1` | Downloads the pinned restic and checks it. |
 | `eventlog/messages.mc`, `eventlog/build-messages.ps1` | The Event Log message table compiled into `cryo-agent.exe` (see **Event Log**). |
 | `rmm/install-cryobackup.ps1` | The RMM wrapper: install, upgrade or enroll, idempotent; takes the MSI from a path or an https URL. |
 | `ci/smoke.ps1`, `ci/fakeconsole/` | The CI test that installs for real: install, upgrade, downgrade, uninstall, rollback. |
 | `ci/wrapper-version.ps1` | Unit check of the wrapper's version rule (smoke.ps1 runs it). |
-| `rmm/test-install-cryobackup.ps1` | Unit and localhost checks of the wrapper's MSI source rules (URL, hash sidecar, signature, publisher); needs no elevation. |
+| `rmm/test-install-cryobackup.ps1` | Unit and localhost checks of the wrapper's MSI source rules (URL, hash sidecar, signature, publisher) and of the self-update's rollback copy it places; needs no elevation. |
 
 ## Build
 
@@ -27,7 +27,7 @@ $env:CRYO_RESTIC_EXE = '<that path>'
 powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\build.ps1          # or: make msi
 ```
 
-The output is `dist\windows\cryobackup-agent.msi`. `build.ps1` does these steps in order:
+The output is `dist\windows\cryobackup-agent.msi` (a signed release: `cryobackup-agent-X.Y.Z.msi` with its manifest and signature, see **Self-update**). `build.ps1` does these steps in order:
 
 1. **restic check.** It refuses any `restic.exe` whose SHA-256 is not `exe_sha256` in `restic.pin` (exit 3).
    - `zip_sha256` is restic's own published checksum. It is the `restic_0.19.1_windows_amd64.zip` line of the release's `SHA256SUMS`, at https://github.com/restic/restic/releases/download/v0.19.1/SHA256SUMS: `da948ad707ed690426473aaba2046cd61f8f90f6f0e7dab6be0d5796531de67d`.
@@ -43,7 +43,10 @@ The output is `dist\windows\cryobackup-agent.msi`. `build.ps1` does these steps 
    - that `TOKEN` and the configure action's data are in `MsiHiddenProperties`, and that the action is `HideTarget`;
    - that `restic.exe` is byte-identical to the pin;
    - that `cryo-agent.exe` carries the pin and runs;
-   - the signatures: with signing requested, `cryo-agent.exe`, `cryoca.dll` (read out of the MSI's Binary table, so the copy actually packed) and the MSI must all be `Valid`.
+   - the signatures: with signing requested, `cryo-agent.exe`, `cryoca.dll` (read out of the MSI's Binary table, so the copy actually packed) and the MSI must all be `Valid`;
+   - with `CRYO_RELEASE_PUBLIC_KEYS` and `CRYO_RELEASE_PUBLISHER` set, that `cryo-agent.exe` carries every key and the publisher;
+   - when `<stem>.manifest.json` or `<stem>.manifest.sig` is beside the MSI (stem: the MSI's name without `.msi`), that both are there, that `cryo-release verify --msi` accepts them with `CRYO_RELEASE_PUBLIC_KEYS`, and that the manifest names the MSI's ProductVersion and the pinned restic.
+8. **Release manifest.** Only with `CRYO_RELEASE_KEY` set: `cryo-release sign` writes and signs the manifest of the final MSI, then `cryo-release verify --msi` checks it against the keys built into the agent (see **Self-update**).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -54,6 +57,10 @@ The output is `dist\windows\cryobackup-agent.msi`. `build.ps1` does these steps 
 | `CRYO_SIGN_COMMAND` | unset (unsigned) | see below |
 | `CRYO_WIX` | `dotnet tool run wix` | a `wix.exe`/`wix.dll` 5.0.2, for a machine without the .NET SDK |
 | `CC` | `gcc` | C compiler for `cryoca.dll` |
+| `CRYO_RELEASE_PUBLIC_KEYS` | unset (no self-update) | the release public keys the agent trusts, comma-separated, as `cryo-release pubkey` prints them. Set with `CRYO_RELEASE_PUBLISHER` or not at all |
+| `CRYO_RELEASE_PUBLISHER` | unset (no self-update) | the Authenticode publisher the agent requires on an update MSI: the signer certificate's subject CN or O, exactly |
+| `CRYO_RELEASE_KEY` | unset (no manifest) | the release key file: makes the build a signed release (needs the two above, `CRYO_SIGN_COMMAND` and `CRYO_MSI_VERSION=X.Y.Z`) |
+| `CRYO_RELEASE_PASSPHRASE_FILE` | unset (asked on the console) | throwaway CI and test keys only: `cryo-release` reads the passphrase from this file. A real release key's passphrase is typed |
 
 The version comes from git:
 
@@ -75,6 +82,9 @@ Exit codes of `build.ps1`:
 | 4 | a build step failed |
 | 5 | signing failed |
 | 6 | the MSI did not verify |
+| 7 | the release manifest was not signed or did not verify, or the MSI's signer is not `CRYO_RELEASE_PUBLISHER` (only with `CRYO_RELEASE_KEY`) |
+
+The self-update checks before anything is compiled exit 2: one of `CRYO_RELEASE_PUBLIC_KEYS` and `CRYO_RELEASE_PUBLISHER` without the other, a malformed or repeated key, a publisher with a quote or a control character, and for a signed release no `CRYO_SIGN_COMMAND`, a version that is not an explicit `CRYO_MSI_VERSION=X.Y.Z` (a version from git always has four fields), or a release key whose public key is not among `CRYO_RELEASE_PUBLIC_KEYS`.
 
 ## Sign
 
@@ -97,6 +107,46 @@ The repository names no certificate, identity or account.
 - **Check after each file.** After every call it requires `Get-AuthenticodeSignature` to report `Valid`, and fails with exit 5 otherwise.
 - **Final check.** `verify.ps1` checks both artifacts again. With `CRYO_SIGN_COMMAND` unset, the build prints an `UNSIGNED BUILD` banner and the result must not be shipped.
 - **restic.exe.** It is never passed to the signing command; `sign.ps1` refuses it. Upstream restic is not Authenticode-signed, and its integrity rests on the pin.
+
+## Self-update
+
+An agent built with the release trust anchors updates itself from the console (ADR 0041): it asks the console for its release at check-in, checks the signed manifest against the release keys built into it, downloads the MSI, checks its Authenticode signature and publisher, waits until it is idle and inside the policy's update window, and hands the MSI to Windows Installer from a one-shot SYSTEM task. A guard rolls a version back that has not confirmed itself 30 minutes after the hand-off. The whole flow is in `internal/agent/updater/doc.go`; the operator's procedure (key, build, copy, rollout, troubleshooting) is [`docs/runbooks/agent-releases.md`](../../docs/runbooks/agent-releases.md).
+
+**Trust anchors, set at build time.** `CRYO_RELEASE_PUBLIC_KEYS` (the release public keys) and `CRYO_RELEASE_PUBLISHER` (the Authenticode signer's CN or O) are compiled into `cryo-agent.exe` with `-X …/internal/buildinfo.ReleaseKeys=` and `.Publisher=`. Nothing else turns self-update on: there is no setting on the PC or in the console that can add a key or change the publisher, so a compromised console can hold an update back but cannot make an agent install one it did not sign.
+
+- **Neither set** (the default for anyone who builds from source, and CI): the build prints `NO SELF-UPDATE` and carries on. That agent never updates itself; it reports "self-update is off: this build carries no release key" in `agent.log` and is upgraded by a newer MSI through the RMM, exactly as before.
+- **Only one set:** the build refuses (exit 2). An agent carrying keys without a publisher, or a malformed key, would be a misbuilt agent: it logs a warning and Event Log **1037** at every start and never updates.
+- **Both set, version not `X.Y.Z`:** a dev build (no `CRYO_MSI_VERSION`, or a fourth field) carries the anchors but does not update itself (ADR 0041 decision 8); the build says so.
+- **A signed release** also needs `CRYO_RELEASE_KEY`, `CRYO_SIGN_COMMAND` and `CRYO_MSI_VERSION=X.Y.Z`. The key's public half must be among `CRYO_RELEASE_PUBLIC_KEYS` (the build checks it with `cryo-release pubkey` before compiling), the MSI must be Authenticode-`Valid` and its signer's CN or O must be `CRYO_RELEASE_PUBLISHER` (checked after signing). Each of these would otherwise produce a release that every agent refuses. `cryo-release` asks for the key's passphrase on the console; the script never reads it.
+
+```powershell
+$env:CRYO_RESTIC_EXE          = '<pinned restic.exe>'
+$env:CRYO_MSI_VERSION         = '0.5.0'
+$env:CRYO_SIGN_COMMAND        = 'C:\signing\sign-one.ps1'
+$env:CRYO_RELEASE_PUBLIC_KEYS = 'cryo-release-ed25519:<key id>:<base64>'
+$env:CRYO_RELEASE_PUBLISHER   = 'Example Corp'
+$env:CRYO_RELEASE_KEY         = 'E:\release-key\release.key'
+powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\build.ps1
+```
+
+**Output of a signed release**, in `CRYO_MSI_OUT` (default `dist\windows`): `cryobackup-agent-0.5.0.msi`, `cryobackup-agent-0.5.0.manifest.json` and `cryobackup-agent-0.5.0.manifest.sig`. The version is in the MSI's name because the console's releases directory is flat and keeps every release side by side; the three files are copied there as they are (the MSI and the `.sig` first, the manifest last). The same MSI can also be published for the RMM wrapper under any name: the Authenticode signature and the hash do not depend on it. The folder also holds `stage\`, a build intermediate. The `cryo-release.exe` the build uses is compiled into a fresh folder under `%TEMP%` and deleted when the build ends.
+
+**Event Log, self-update.** Source `CryoBackup`, Application log, written by the updater (`internal/agent/updater/events.go`). Lines carry versions, reason codes and msiexec exit codes, never a path.
+
+| Id | Level | Meaning |
+|---|---|---|
+| 1030 | information | a newer release was found (the running and the new version) |
+| 1031 | information | the MSI was downloaded; the manifest, size, hash and Authenticode publisher verified |
+| 1032 | information | the install waits: `busy` (a backup, restore or forget runs), `before_backup` (one is due within 30 minutes) or `window` (outside the update window); once per reason |
+| 1033 | information | the MSI was handed to Windows Installer; the guard rolls it back if it is not confirmed within 30 minutes |
+| 1034 | information | the new version checked in and confirmed itself |
+| 1035 | warning | the attempt failed, with its reason (and msiexec's exit code); the old version keeps running |
+| 1036 | warning | the new version was rolled back (`not_confirmed` or `install_failed`); the old one runs again, and the release is not installed again unless the operator retries it |
+| 1037 | warning | self-update is off because the build is misbuilt (a malformed key, or keys without a publisher) |
+| 1038 | warning | no verified rollback copy of the running version in `update\current`: the update does not start (run the RMM wrapper once on the device), or, after an update, the new version's copy is missing and is fetched again from the console, at most hourly |
+| 1039 | error | the guard could not put the previous version back (the failed step and msiexec's exit code); it tries again every 10 minutes and at boot, three times in all |
+
+**The rollback copy.** Before it hands off, the agent requires an MSI of the version it runs in `C:\ProgramData\CryoBackup\update\current\` (ProductVersion `X.Y.Z`, Authenticode `Valid`, signed by its publisher), so the guard can put that version back. A self-update keeps it current. The first one is placed by the RMM wrapper, which copies the MSI it verified there after every install, upgrade or current run (see **Install, upgrade, uninstall**). An agent installed by hand with `msiexec` has none until the wrapper runs once, or until you copy the signed MSI of the installed version there from an elevated prompt.
 
 ## Install, upgrade, uninstall
 
@@ -138,7 +188,7 @@ The token on an `msiexec` command line can be read by administrators while msiex
 powershell -NoProfile -ExecutionPolicy Bypass -File install-cryobackup.ps1
 ```
 
-**Where the MSI comes from.** `MsiPath` (`CRYO_MSI_PATH`) is a local or UNC path, or an `https://` URL such as `https://<console-host>/agent/cryobackup-agent.msi`, a stable name that always serves the latest signed installer. Point every RMM run at that one URL and a re-run upgrades the agent to whatever it serves, with no change to the script variables. The agent does not update itself: run the script on a schedule from the RMM to keep agents current. It downloads on every run (about 14 MB, no cache) and then applies the version rule below, so an already-current agent exits 0 without reinstalling.
+**Where the MSI comes from.** `MsiPath` (`CRYO_MSI_PATH`) is a local or UNC path, or an `https://` URL such as `https://<console-host>/agent/cryobackup-agent.msi`, a stable name that always serves the latest signed installer. Point every RMM run at that one URL and a re-run upgrades the agent to whatever it serves, with no change to the script variables. The first self-updating agent (0.5.0) reaches each PC through one run of the wrapper; after that, updates come from the console (**Self-update**). Keep the script on a schedule in the RMM anyway: it is the fallback for an agent built without the trust anchors, and it repairs an agent whose self-update failed or whose rollback copy is gone. It downloads on every run (about 14 MB, no cache) and then applies the version rule below, so an already-current agent exits 0 without reinstalling.
 
 - A URL must be `https://`; plain `http://` only with `CRYO_INSECURE_LAB=1` (the same rule as `ServerUrl`). It must carry no credentials, query or fragment. Redirects are followed one hop at a time (at most 4) and every hop must be `https://` too, so an https to http to https chain is refused.
 - The download goes to a fresh directory under `%ProgramData%\CryoBackup\download\` that only SYSTEM and Administrators can access, over TLS 1.2 or newer, and is deleted on every exit path. An existing `CryoBackup` or `download` directory there is used only if it is owned by SYSTEM or Administrators, is not a link and grants write access to nobody else (the agent's own state-directory rule); otherwise the wrapper exits 2 and does not change it. This includes a folder that a non-admin pre-created there: the wrapper refuses it loudly instead of downloading into it (the directory is checked again after it is created or found). Fix it by removing the folder, or correcting its owner and ACL, as an administrator, then run the wrapper again. If the delete at exit fails (an antivirus scanner holding the file), a warning names the directory that was left; the exit code does not change. What the wrapper creates there is owned by BUILTIN\Administrators and has exactly the DACL the agent's own state-directory rule accepts (protected, SYSTEM and Administrators full control, nothing else), so creating `CryoBackup` before the first install cannot make the MSI or the agent reject it. The enrollment token is not involved in the download.
@@ -148,13 +198,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install-cryobackup.ps1
 
 The wrapper installs when the agent is missing, upgrades when the package is newer, and enrolls an installed but unenrolled device. Otherwise it reports and exits 0.
 
+**The rollback copy.** After an install or an upgrade, and when the installed version equals the package's, the wrapper leaves the MSI it verified in `%ProgramData%\CryoBackup\update\current\`, where the agent's self-update looks for its rollback copy (see **Self-update**), and says what it did:
+
+- The directories follow the same state-directory rule as the download directory: an existing `CryoBackup`, `update` or `current` must be trusted (owner SYSTEM or Administrators, not a link, nobody else may write), and is never re-ACLed; a missing one is created restricted and checked again.
+- An MSI already there with the same SHA-256 is kept as it is. Otherwise the file is copied under a temporary name the agent does not read, checked (size and SHA-256 equal the verified MSI), renamed to `cryobackup-agent-<version>.msi` and checked again. Only then are the MSIs of another version (ProductVersion `X.Y.Z`) removed. An MSI of the same version with other bytes, or one whose version cannot be read, stays: it may be the copy a hand-off just recorded. `update\handoff.json` is checked again immediately before the removal, and nothing is removed once it has appeared.
+- If `update\handoff.json` exists, a self-update is in flight: the wrapper leaves `update\` alone, says so, and does not fail for it.
+- A package that is older than the installed version (no downgrade) changes nothing there. An MSI whose signature is not `Valid` (a lab build with `CRYO_INSECURE_LAB=1`) is not placed: the agent accepts only a signed copy.
+- A copy that cannot be placed (an untrusted directory, a full disk, a copy that does not match) is a `warning:` line and does not change the exit code. The agent reports the missing copy itself (update state `failed`, reason `internal`, Event Log 1038) until a later run places it.
+
 "Newer" is decided on all four version fields, `X.Y.Z.N`: a package whose four-part version is higher than the installed one is applied (an untagged `0.0.0.217` replaces `0.0.0.214`, as the MSI itself allows), a lower one is not applied ("no downgrade"; the MSI alone would accept a lower N with the same `X.Y.Z`), and an equal one is "already installed and current". A missing fourth field counts as 0. `ci/wrapper-version.ps1` checks this rule; the CI smoke test runs it.
 
 Wrapper exit codes:
 
 | Code | Meaning |
 |---|---|
-| 0 | done |
+| 0 | done (a rollback copy that could not be placed is a warning, not a failure) |
 | 1 | not elevated, or not 64-bit Windows |
 | 2 | bad input: a missing MSI path, a refused URL, a failed download or sidecar, a hash mismatch, or a refused signature or publisher |
 | 3 | the MSI failed |
@@ -186,6 +244,7 @@ Wrapper exit codes:
 | 1013 | warning | a backup was interrupted: the agent stopped or the machine shut down or lost power while it ran (ADR 0038); it is tried again by the normal schedule. One per run, written by the process that closes the run. A cancelled backup writes none |
 | 1020 | information | a restore to this device finished (restored, or restored with errors; ADR 0027) |
 | 1021 | error | a restore to this device failed, was cancelled or interrupted, with its class (or a restore record or side folder that could not be secured) |
+| 1030 to 1039 | | the self-update; see **Self-update** |
 
 To add an id: add it to `eventlog/messages.mc` and to `EventIDs` in `internal/agent/service`, run `eventlog\build-messages.ps1`, and commit the regenerated `cmd\cryo-agent\messages_windows_amd64.syso` with them (`go test ./cmd/cryo-agent ./internal/agent/service` checks that the three agree).
 
@@ -251,5 +310,4 @@ If a failed upgrade rolls back, the old service comes back as Windows Installer 
 - **No bootstrapper.** There is no EXE bootstrapper (ADR 0006). For an RMM that can only push EXEs, use the PowerShell wrapper.
 - **No re-signing.** It does not sign or modify `restic.exe`.
 - **No backups at install time.** The schedule comes from the console's policy after enrollment.
-- **No self-update.** Upgrades are newer MSIs pushed by the RMM (architecture §6, M11).
 - **No repair or reconfiguration of state.** A repair (`msiexec /f`) replaces missing files and the service but does not run the configure action. The service re-applies its own settings at its next start (Event Log 1009); `cryo-agent install` elevated does the same at once.

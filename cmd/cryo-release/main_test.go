@@ -341,3 +341,78 @@ func TestSignChecksTheOutputDirectoryFirst(t *testing.T) {
 		t.Errorf("existing outputs: exit %d, %s", r.code, r.stderr)
 	}
 }
+
+// A bad --out is the caller's input (exit 2), found before the passphrase is
+// asked for twice: without --passphrase-file the prompt would fail first if it
+// came first, because go test's standard input is not a console.
+func TestKeygenChecksTheOutputFirst(t *testing.T) {
+	dir := t.TempDir()
+	aFile := writeFile(t, filepath.Join(dir, "a-file"), []byte("x"))
+	cases := map[string]struct{ out, want string }{
+		"missing directory":    {filepath.Join(dir, "nonexistdir", "release.key"), "does not exist"},
+		"parent is a file":     {filepath.Join(aFile, "release.key"), "not a directory"},
+		"key file exists":      {aFile, "refusing to overwrite"},
+		"missing nested parts": {filepath.Join(dir, "a", "b", "release.key"), "does not exist"},
+	}
+	for name, c := range cases {
+		r := runCLI(t, "keygen", "--out", c.out)
+		if r.code != exitFailure || !strings.Contains(r.stderr, c.want) || strings.Contains(r.stderr, "passphrase") {
+			t.Errorf("%s: exit %d, %s", name, r.code, r.stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "nonexistdir")); err == nil {
+		t.Error("keygen created the missing directory")
+	}
+	// The write check leaves nothing behind, and a good --out still works.
+	pass := writeFile(t, filepath.Join(dir, "pass.txt"), []byte(testPass+"\n"))
+	if r := runCLI(t, "keygen", "--out", filepath.Join(dir, "release.key"), "--passphrase-file", pass); r.code != exitOK {
+		t.Fatalf("keygen: %d %s", r.code, r.stderr)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".cryo-release-write-check-") {
+			t.Errorf("the write check left %s", e.Name())
+		}
+	}
+}
+
+// A directory that takes no new file is refused before the prompt. Only where
+// a mode bit can make it so for this user (not on Windows, not as root).
+func TestKeygenRefusesAnUnwritableDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a read-only directory mode does not stop this user here")
+	}
+	dir := filepath.Join(t.TempDir(), "ro")
+	if err := os.Mkdir(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	r := runCLI(t, "keygen", "--out", filepath.Join(dir, "release.key"))
+	if r.code != exitFailure || !strings.Contains(r.stderr, "does not take a new file") || strings.Contains(r.stderr, "passphrase") {
+		t.Errorf("read-only directory: exit %d, %s", r.code, r.stderr)
+	}
+}
+
+// keys prints each well-formed key in canonical form and refuses a malformed
+// list, a duplicate and an empty one: what build.ps1 relies on before it
+// compiles an agent.
+func TestKeys(t *testing.T) {
+	a, b := newFixture(t), newFixture(t)
+	r := runCLI(t, "keys", "--pub", " "+a.pub+" , "+b.pub)
+	if r.code != exitOK || r.stdout != a.pub+"\n"+b.pub+"\n" {
+		t.Errorf("two keys: %d %q %s", r.code, r.stdout, r.stderr)
+	}
+	for name, pub := range map[string]string{
+		"malformed": a.pub + ",cryo-release-ed25519:bad",
+		"duplicate": a.pub + "," + a.pub,
+		"blank":     " ",
+		"trailing":  a.pub + ",",
+	} {
+		if r := runCLI(t, "keys", "--pub", pub); r.code != exitFailure || r.stdout != "" {
+			t.Errorf("%s: exit %d, stdout %q", name, r.code, r.stdout)
+		}
+	}
+	if r := runCLI(t, "keys"); r.code != exitUsage {
+		t.Errorf("keys without --pub: %d", r.code)
+	}
+}

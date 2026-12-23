@@ -3,7 +3,9 @@
 # Runs as SYSTEM (or an elevated administrator). Idempotent: run it as often as
 # you like; it installs when the agent is missing, upgrades when the package is
 # newer, enrolls when a token is given and the device is not enrolled yet, and
-# otherwise only reports.
+# otherwise only reports. After an install or upgrade, and when the installed
+# version is the package's, it leaves the MSI where the agent's self-update
+# looks for its rollback copy (below).
 #
 # The enrollment token is never put on a command line, in an environment
 # variable or in a file, and never printed: the MSI is installed through the
@@ -19,9 +21,30 @@
 # one URL and a re-run upgrades the agent to whatever the URL serves, with no
 # change to the RMM script variables. The script downloads on every run (the
 # installer is about 14 MB; there is no cache), then applies the usual rule:
-# higher version upgrades, equal is current, lower is never applied. The agent
-# does not update itself: run this script on a schedule from the RMM to keep
-# agents current.
+# higher version upgrades, equal is current, lower is never applied.
+#
+# Self-update (ADR 0041). An agent built with the release trust anchors updates
+# itself from the console; one built without them never does. The first
+# self-updating agent reaches each PC through one run of this script, and the
+# script stays the fallback: run it on a schedule from the RMM, and it brings
+# back an agent whose self-update failed or was switched off.
+#   - Rollback copy. Before it installs an update, the agent requires an MSI of
+#     the version it runs in %ProgramData%\CryoBackup\update\current\ (Authenticode
+#     Valid, signed by its publisher); without one it does not update (state
+#     failed, reason internal, Event Log 1038). After an install or upgrade, and
+#     when the installed version equals the package's, this script places the
+#     MSI it verified there: under the state-directory rule below (an existing
+#     CryoBackup, update or current directory must be trusted; a missing one is
+#     created restricted), copied under a temporary name, checked (size and
+#     SHA-256), renamed to cryobackup-agent-<version>.msi, checked again, and
+#     only then are MSIs of another version removed (never one of the same
+#     version, and nothing once update\handoff.json has appeared). An MSI already
+#     there with the same SHA-256 is kept as it is. It says what it did.
+#   - update\handoff.json present means a self-update is in flight: update\ is
+#     left alone, the output says so, and the run does not fail for it.
+#   - A copy that fails, an untrusted directory, or an MSI whose signature is
+#     not Valid (a lab build) is a warning line, never a failed run: the agent
+#     reports the missing copy until a later run places it.
 #   - A URL must be https://. Plain http:// is refused unless InsecureLab is '1'
 #     (the same rule as ServerUrl). It must carry no credentials, query or
 #     fragment. Redirects are followed one hop at a time (at most 4) and every
@@ -81,7 +104,8 @@
 #                                    unsigned MSI, lab only
 #   $LogPath      CRYO_MSI_LOG       verbose MSI log (default %windir%\Temp\cryobackup-install.log)
 #
-# Exit codes: 0 done (installed, upgraded, enrolled or already current),
+# Exit codes: 0 done (installed, upgraded, enrolled or already current; a
+# rollback copy that could not be placed is a warning, not a failure),
 # 1 not elevated or not 64-bit Windows, 2 bad input (an MSI path that is not
 # there, a refused URL, a download or sidecar that fails, a hash mismatch, an
 # MSI whose signature or publisher is refused), 3 the MSI failed, 4 the result
@@ -102,6 +126,8 @@ $ServiceName = 'CryoBackup'
 # The 64-bit Program Files also from a 32-bit RMM host (Program Files is not
 # redirected for file access; only its name in $env:ProgramFiles differs).
 $AgentExe    = Join-Path $env:ProgramW6432 'CryoBackup\cryo-agent.exe'
+# The agent's state directory (the service runs with --state-dir C:\ProgramData\CryoBackup).
+$StateRoot   = Join-Path $env:ProgramData 'CryoBackup'
 
 function Say($m) { Write-Output "cryobackup: $m" }
 
@@ -516,7 +542,7 @@ function Assert-CryoDirTrusted($path, $extraSid) {
 # $null), Path (the file to install), Dir (the download directory to delete, or
 # $null), Notes (lines to print).
 function Resolve-CryoMsi($src, $sha256, $publisher, $lab, $base, $extraSid) {
-    $r = New-Object psobject -Property @{ Error = $null; Path = $null; Dir = $null; Notes = @() }
+    $r = New-Object psobject -Property @{ Error = $null; Path = $null; Dir = $null; Notes = @(); Sha256 = $null; Signed = $false }
     try {
         if (-not $src) { $r.Error = 'MsiPath (CRYO_MSI_PATH) is not set'; return $r }
         $expected = $null
@@ -546,17 +572,117 @@ function Resolve-CryoMsi($src, $sha256, $publisher, $lab, $base, $extraSid) {
             if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { $r.Error = 'MsiPath (CRYO_MSI_PATH) does not name the MSI'; return $r }
             $r.Path = [string](Resolve-Path -LiteralPath $src).Path
         }
+        # Always hashed: the rollback copy (Set-CryoRollbackCopy) must be these bytes.
+        $h = (Get-FileHash -LiteralPath $r.Path -Algorithm SHA256).Hash
         if ($expected) {
-            $h = (Get-FileHash -LiteralPath $r.Path -Algorithm SHA256).Hash
             if ($h -ne $expected) { $r.Error = "the MSI's SHA-256 is $h, expected ${expected}: refusing it"; return $r }
             $r.Notes += 'MSI SHA-256 matches'
         }
+        $r.Sha256 = $h
         $sig = Get-AuthenticodeSignature -LiteralPath $r.Path
         $j = Test-CryoSignature $sig $publisher $lab
         $r.Notes += @($j.Notes)
         if ($j.Error) { $r.Error = $j.Error; return $r }
+        $r.Signed = ("$($sig.Status)" -eq 'Valid')
     } catch {
         $r.Error = "unexpected error while preparing the MSI: $($_.Exception.Message)"
+    }
+    return $r
+}
+
+# ---- the self-update's rollback copy (ADR 0041) --------------------------------
+# The agent's updater (internal/agent/updater, rollbackCopy) installs an update
+# only while update\current\ under its state directory holds an MSI of the
+# version it runs that passes Authenticode and its publisher check, so that its
+# guard can put that version back. A self-update keeps that copy current; this
+# places the first one (and replaces a lost one) from the MSI this run verified.
+#
+# Set-CryoRollbackCopy copies $msi (SHA-256 $sha256, ProductVersion $version)
+# into <stateRoot>\update\current\. Returns @{ Error; Notes; Skipped }: Error
+# is a warning for the caller to print (never a failed run), Skipped is $true
+# when a self-update is in flight and nothing was touched. Order, so that the
+# directory never lacks a usable copy: the directories are trusted (an existing
+# one is checked, never re-ACLed; a missing one is created restricted and
+# checked); an MSI already there with these bytes is kept; otherwise the file is
+# copied to a name the agent does not read (not *.msi), checked (size and
+# SHA-256), renamed to cryobackup-agent-<version>.msi (a new name when that one
+# is taken), checked again; only then are older MSIs removed. Removal is narrow,
+# because the agent may start a hand-off at any moment and record one of these
+# files as its rollback copy (updater.go, handoff): handoff.json is checked
+# again immediately before, and nothing is removed once it has appeared; and only
+# an MSI whose ProductVersion X.Y.Z differs from $version is removed. An MSI of
+# the same version with other bytes (the agent's own copy, a rebuilt package) or
+# one whose version cannot be read stays: the agent can use the one, ignores the
+# other. The agent checks the copy's signature itself whenever it uses it.
+# $extraSid is for the tests only (see New-CryoRestrictedDir).
+function Set-CryoRollbackCopy($msi, $sha256, $version, $stateRoot, $extraSid) {
+    $r = New-Object psobject -Property @{ Error = $null; Notes = @(); Skipped = $false }
+    $update  = Join-Path $stateRoot 'update'
+    $current = Join-Path $update 'current'
+    $tmp = $null
+    try {
+        if (Test-Path -LiteralPath (Join-Path $update 'handoff.json')) {
+            $r.Skipped = $true
+            $r.Notes += 'a self-update is in flight (update\handoff.json): update\ is left alone; the agent keeps its own rollback copy'
+            return $r
+        }
+        foreach ($d in @($stateRoot, $update, $current)) {
+            if (Test-Path -LiteralPath $d) { Assert-CryoDirTrusted $d $extraSid; continue }
+            New-CryoRestrictedDir $d $extraSid
+            Assert-CryoDirTrusted $d $extraSid       # also catches a folder someone else created in the gap
+            $r.Notes += "created $d (SYSTEM and Administrators only)"
+        }
+        $want = "$sha256".ToUpperInvariant()
+        $size = (Get-Item -LiteralPath $msi -ErrorAction Stop).Length
+        $existing = @(Get-ChildItem -LiteralPath $current -Force -File -ErrorAction Stop | Where-Object { $_.Extension -ieq '.msi' })
+        $keep = $null
+        foreach ($f in $existing) {
+            if ($f.Length -eq $size -and (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash -eq $want) { $keep = $f.Name; break }
+        }
+        if ($keep) {
+            $r.Notes += "the rollback copy update\current\$keep is already this MSI (version $version)"
+        } else {
+            $tmp = Join-Path $current ('cryobackup-agent-' + [Guid]::NewGuid().ToString('N') + '.partial')
+            [IO.File]::Copy([string]$msi, $tmp, $false)
+            $t = Get-Item -LiteralPath $tmp
+            if ($t.Length -ne $size -or (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $want) {
+                throw 'the copy is not the verified MSI (size or SHA-256 differ)'
+            }
+            $keep = "cryobackup-agent-$version.msi"
+            if (Test-Path -LiteralPath (Join-Path $current $keep)) { $keep = "cryobackup-agent-$version-$([Guid]::NewGuid().ToString('N').Substring(0, 8)).msi" }
+            $final = Join-Path $current $keep
+            [IO.File]::Move($tmp, $final)
+            $tmp = $null
+            $f = Get-Item -LiteralPath $final
+            if ($f.Length -ne $size -or (Get-FileHash -LiteralPath $final -Algorithm SHA256).Hash -ne $want) {
+                $tmp = $final                         # removed below; the older copies stay
+                throw 'the placed copy is not the verified MSI (size or SHA-256 differ)'
+            }
+            $r.Notes += "placed the rollback copy update\current\$keep (version $version, SHA-256 $want)"
+        }
+        # Only now, with a checked copy in place: MSIs of other versions, and what
+        # an earlier run of this script left half-copied. Not if a hand-off began
+        # since the check at the top: its record may name one of these files.
+        if (Test-Path -LiteralPath (Join-Path $update 'handoff.json')) {
+            $r.Notes += 'a self-update started while the copy was placed (update\handoff.json): no older MSI is removed this run'
+            return $r
+        }
+        $v = [version]"$version"
+        $removed = 0
+        foreach ($f in @(Get-ChildItem -LiteralPath $current -Force -File -ErrorAction Stop)) {
+            $old = $f.Name -like 'cryobackup-agent-*.partial'
+            if (-not $old -and $f.Extension -ieq '.msi' -and $f.Name -ne $keep) {
+                $fv = Get-CryoMsiVersion $f.FullName
+                $old = $fv -and ($fv.Major -ne $v.Major -or $fv.Minor -ne $v.Minor -or [Math]::Max($fv.Build, 0) -ne [Math]::Max($v.Build, 0))
+            }
+            if (-not $old) { continue }
+            try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; if ($f.Extension -ieq '.msi') { $removed++ } }
+            catch { $r.Notes += "warning: update\current\$($f.Name) could not be removed: $($_.Exception.Message)" }
+        }
+        if ($removed -gt 0) { $r.Notes += "removed $removed MSI(s) of another version from update\current" }
+    } catch {
+        $r.Error = "the self-update's rollback copy was not placed in $current ($($_.Exception.Message)). The agent does not update itself until a copy of the version it runs is there (Event Log 1038); run this script again"
+        if ($tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
     }
     return $r
 }
@@ -571,6 +697,8 @@ $script:DownloadDir = $src.Dir
 foreach ($n in $src.Notes) { Say $n }
 if ($src.Error) { Done 2 $src.Error }
 $MsiPath = [string]$src.Path
+$MsiSha  = [string]$src.Sha256
+$MsiSigned = [bool]$src.Signed
 if ($EnrollToken -and -not $ServerUrl) { Done 2 'a token was given without ServerUrl (CRYO_SERVER)' }
 if ($ServerUrl -and -not $EnrollToken) { Done 2 'ServerUrl was given without a token (CRYO_ENROLL_TOKEN)' }
 if ($ServerUrl -and -not $ServerUrl.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase) -and $InsecureLab -ne '1') {
@@ -680,6 +808,18 @@ public static class CryoMsi {
     Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
 } else {
     Say 'already installed and current; nothing to do'
+}
+
+# The rollback copy of the installed version (see the header). Never fails the
+# run: a warning line, and the agent reports the missing copy itself.
+if ($action -eq 'downgrade') {
+    Say 'update\current is not changed: this package is not the installed version'
+} elseif (-not $MsiSigned) {
+    Say "warning: the self-update's rollback copy was not placed: this MSI's Authenticode signature is not Valid, and the agent accepts only a signed copy"
+} else {
+    $copy = Set-CryoRollbackCopy $MsiPath $MsiSha $pkgVersion $StateRoot $null
+    foreach ($n in $copy.Notes) { Say $n }
+    if ($copy.Error) { Say "warning: $($copy.Error)" }
 }
 
 # ---- verify ------------------------------------------------------------------

@@ -72,6 +72,10 @@ services:
       - ${CONFIG_FILE:-./config.json}:/config/config.json:ro
       - ${MASTER_KEY_DIR:-./secrets}:/run/keys:ro
       - ${TLS_DIR:-./tls}:/tls:ro
+      # Agent self-update (ADR 0041): the signed releases the operator copies in, read-only.
+      # Used only when config.json sets releases_dir to /releases (and release_public_keys);
+      # with both empty (config.example.json) updates are off and nothing here is read.
+      - ${RELEASES_DIR:-./releases}:/releases:ro
     healthcheck:
       # Works with the admin listener in either mode: plain HTTP first; if admin.tls is set the
       # listener answers that with an error, so the second curl asks over TLS. -k only skips

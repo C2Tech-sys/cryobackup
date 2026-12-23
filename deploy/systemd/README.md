@@ -130,6 +130,7 @@ no_check_bucket = true
 | `adminpath_socket` | `/run/cryobackup/adminpath.sock` |
 | `master_key_path` | `/etc/cryobackup/master.key` |
 | `tls.cert`, `tls.key` | `/etc/cryobackup/tls/agent.crt`, `/etc/cryobackup/tls/agent.key` |
+| `releases_dir`, `release_public_keys` | empty (agent self-update off), or see "Agent self-update" below |
 
 Start order does not matter much (`Restart=` covers it), but the gateway needs the
 htpasswd file that `cryo-console` writes into `/var/lib/cryobackup-auth`:
@@ -200,6 +201,46 @@ self-backup with only the offline kit, use `cryo-console self-backup restore`. B
 - If the saved zone is not a usable IANA name (for example the host's time-zone data changed), the console logs a
   warning at start and falls back to the `config.json` value, then UTC. It does not refuse to start.
 - Storage is UTC everywhere; only display changes.
+
+## Agent self-update: the releases directory (ADR 0041)
+
+Agents built with the release trust anchors update themselves from the console. The console registers a release only
+from `releases_dir`, and only if its manifest's signature verifies against `release_public_keys`; the private key never
+comes near this host. Both keys empty: updates are off. One without the other is a configuration error that
+`cryo-console doctor` reports.
+
+| `config.json` key | environment | value |
+| --- | --- | --- |
+| `releases_dir` | `CRYO_RELEASES_DIR` | `/var/lib/cryobackup/releases` |
+| `release_public_keys` | `CRYO_RELEASE_PUBLIC_KEYS` | the release public key string(s), comma-separated, as `cryo-release pubkey` prints them |
+
+- **Not under `/home`.** `cryo-console.service` runs with `ProtectHome=yes`, so a directory under `/home` (or `/root`,
+  `/run/user`) is invisible to it and the console refuses to start ("releases_dir is not a directory the console can
+  read"). Under `ProtectSystem=strict` every other path is read-only to the service, which is all it needs: the
+  console only reads this directory. The unit needs no change.
+- **Create it before you set the key** (a `releases_dir` that does not exist is a start-up error), **and only after the
+  units have started once.** `cryo-console.service` and `cryo-maintain.service` both declare `StateDirectory=cryobackup`:
+  at every start systemd checks the owner of `/var/lib/cryobackup`, and when it is not `cryobackup` it changes the owner
+  of the whole tree to `cryobackup`, `releases` included. If `install -d` below runs first, it creates
+  `/var/lib/cryobackup` itself as root, and the next start hands `releases` to the service user. In this order the top
+  directory already belongs to `cryobackup`, so systemd leaves the tree below it alone:
+
+  ```sh
+  systemctl start cryo-console               # once, with releases_dir and release_public_keys still empty
+  stat -c '%U:%G' /var/lib/cryobackup        # must print cryobackup:cryobackup
+  install -d -o root -g cryobackup -m 0750 /var/lib/cryobackup/releases
+  # then set releases_dir and release_public_keys in config.json, and restart cryo-console
+  ```
+
+  Owned by root and readable by the service user, so the console can serve the files but cannot change them. Install
+  each file `root:cryobackup` mode `0640`. Never `chown` `/var/lib/cryobackup` to another owner: the next start would
+  hand `releases` to the service user again (`stat -c '%U' /var/lib/cryobackup/releases` shows it; set it back with
+  `chown -R root:cryobackup /var/lib/cryobackup/releases`).
+- **Copy order.** The MSI and its `.manifest.sig` first, the `.manifest.json` last, or under a temporary name in the same
+  directory and then `mv` it into place: the `release-check` job (every 15 minutes) then never sees a manifest before its
+  MSI. Only regular files are read, so do not use links. The commands and the rest of the procedure are in
+  [`docs/runbooks/agent-releases.md`](../../docs/runbooks/agent-releases.md).
+- Only `cryo-console serve` reads the directory; `cryo-maintain` needs nothing.
 
 ## Upgrades
 

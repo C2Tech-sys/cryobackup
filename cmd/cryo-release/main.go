@@ -12,6 +12,7 @@
 //	         --restic-version V --restic-sha256 HEX [--min-windows-build N] [--released-at T]
 //	         [--notes S] [--out-dir D]
 //	verify   check a signed manifest (and an MSI)  --pub KEY|FILE --manifest FILE --sig FILE [--msi PATH]
+//	keys     check public key strings              --pub KEY[,KEY...]
 //	version  print the build stamp
 //
 // The passphrase is read from the console without echo. --passphrase-file
@@ -58,6 +59,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdSign(args[1:], stdout, stderr)
 	case "verify":
 		return cmdVerify(args[1:], stdout, stderr)
+	case "keys":
+		return cmdKeys(args[1:], stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, buildinfo.String("cryo-release"))
 		return exitOK
@@ -75,7 +78,8 @@ func usage(w io.Writer) {
 commands:
   keygen   make a new release key file, encrypted under a passphrase (asked twice, at least
            12 characters); prints the public key string to put into the agent build and the
-           console configuration. Never overwrites a file.
+           console configuration. Never overwrites a file; the directory must exist and be
+           writable, which is checked before the passphrase is asked for.
              --out FILE  [--passphrase-file FILE]
   pubkey   print the public key string of a key file (no passphrase needed)
              --key FILE
@@ -89,6 +93,9 @@ commands:
            and SHA-256. --pub is a public key string, a comma-separated list of them, a file
            holding one, or a key file.
              --pub KEY|FILE  --manifest FILE  --sig FILE  [--msi PATH]
+  keys     check public key strings (comma-separated, as CRYO_RELEASE_PUBLIC_KEYS and the
+           console's release_public_keys hold them) and print each in canonical form
+             --pub KEY[,KEY...]
   version  print the build stamp
 
   --passphrase-file FILE  for throwaway test keys in CI only: read the passphrase from FILE

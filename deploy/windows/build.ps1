@@ -3,15 +3,26 @@
 #   $env:CRYO_RESTIC_EXE = 'C:\path\to\restic_0.19.1_windows_amd64.exe'
 #   powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\build.ps1
 #
-# or "make msi". Steps: discovery -> verify restic -> compile the Event Log
+# or "make msi". Steps: discovery (with the self-update trust anchors checked
+# by cryo-release, when they are set) -> verify restic -> compile the Event Log
 # message table (eventlog\build-messages.ps1) -> build cryo-agent.exe (the
-# restic pin compiled in) and the custom-action DLL -> sign them (only when a
-# signing command is configured) -> build the MSI with WiX 5.0.2 -> sign it ->
-# verify (deploy\windows\verify.ps1).
+# restic pin and the trust anchors compiled in) and the custom-action DLL ->
+# sign them (only when a signing command is configured) -> build the MSI with
+# WiX 5.0.2 -> sign it -> verify (deploy\windows\verify.ps1) -> sign the
+# release manifest (only when CRYO_RELEASE_KEY is set) and verify it.
+#
+# Self-update (ADR 0041). CRYO_RELEASE_PUBLIC_KEYS and CRYO_RELEASE_PUBLISHER
+# are the agent's trust anchors: both set, or neither. Neither (the default for
+# anyone building from source, and CI) builds an agent that never updates
+# itself; it is upgraded by a newer MSI through the RMM, as before. With
+# CRYO_RELEASE_KEY the build is a release: the MSI is named
+# cryobackup-agent-X.Y.Z.msi and gets cryobackup-agent-X.Y.Z.manifest.json and
+# .manifest.sig beside it, the three files the console's releases directory
+# takes as they are (docs/runbooks/agent-releases.md).
 #
 # Exit codes: 0 built (and verified), 2 a tool or input is missing, 3 restic.exe
 # is not the pinned file, 4 a build step failed, 5 signing failed, 6 the built
-# MSI did not verify.
+# MSI did not verify, 7 the release manifest was not signed or did not verify.
 
 # ---- configuration (environment, with defaults) ------------------------------
 $ResticExe    = $env:CRYO_RESTIC_EXE          # required: restic.exe as unzipped from the pinned upstream release
@@ -21,6 +32,15 @@ $OutDir       = $env:CRYO_MSI_OUT             # optional: output folder; default
 $SignCommand  = $env:CRYO_SIGN_COMMAND        # optional: signing command, called once per file with the file path (sign.ps1)
 $WixCommand   = $env:CRYO_WIX                 # optional: a wix.exe / wix.dll 5.0.2 to use instead of "dotnet tool run wix"
 $CCompiler    = $env:CC                       # optional: C compiler for the custom-action DLL; default gcc (MinGW-w64)
+# Self-update (ADR 0041; README "Self-update"). Public values only: the private
+# key stays in its passphrase-protected file and is read by cryo-release alone.
+$ReleaseKeys  = $env:CRYO_RELEASE_PUBLIC_KEYS # optional: comma-separated release public keys the agent trusts ("cryo-release pubkey")
+$Publisher    = $env:CRYO_RELEASE_PUBLISHER   # optional: the Authenticode signer CN or O the agent requires on an update MSI
+$ReleaseKey   = $env:CRYO_RELEASE_KEY         # optional: the release key file; set it to sign the release manifest
+# For throwaway CI and test keys only (the real-install CI job of UP-F uses it):
+# cryo-release reads the passphrase from this file instead of asking for it. A
+# real release key's passphrase is typed when cryo-release asks, never stored.
+$PassFile     = $env:CRYO_RELEASE_PASSPHRASE_FILE
 
 # Native tools report through exit codes, checked after every call; cmdlets that
 # can fail are called with -ErrorAction Stop inside try.
@@ -39,7 +59,13 @@ if (-not $OutDir)       { $OutDir = Join-Path $RepoRoot 'dist\windows' }
 if (-not $CCompiler)    { $CCompiler = 'gcc' }
 
 function Say($m)  { Write-Host "build: $m" }
-function Die($code, $m) { Write-Host "build: FAILED: $m"; exit $code }
+# cryo-release is built into a fresh temporary folder of its own (never a folder
+# under CRYO_MSI_OUT, which may hold the operator's files), removed on every exit.
+$script:ToolsDir = $null
+function Remove-ToolsDir {
+    if ($script:ToolsDir) { Remove-Item -LiteralPath $script:ToolsDir -Recurse -Force -ErrorAction SilentlyContinue; $script:ToolsDir = $null }
+}
+function Die($code, $m) { Write-Host "build: FAILED: $m"; Remove-ToolsDir; exit $code }
 
 . (Join-Path $PSScriptRoot 'pin.ps1')
 
@@ -98,6 +124,77 @@ $AgentVersion = $describe
 if ($env:CRYO_MSI_VERSION) { $AgentVersion = $MsiVersion }
 Say "version $MsiVersion (agent reports $AgentVersion, git $describe, commit $commit)"
 
+# ---- self-update trust anchors (ADR 0041) ------------------------------------
+# Checked before anything is compiled: an agent that carries half of them, or a
+# malformed key, would be shipped as an agent that can never update itself, and
+# a release signed with a key the agents do not carry is refused by every one.
+$ReleaseKeys = "$ReleaseKeys".Trim()
+$Publisher   = "$Publisher".Trim()
+$Releasing   = [bool]$ReleaseKey
+$ReleaseTool = $null
+if (-not $ReleaseKeys -and -not $Publisher) {
+    if ($Releasing) { Die 2 'CRYO_RELEASE_KEY is set but CRYO_RELEASE_PUBLIC_KEYS and CRYO_RELEASE_PUBLISHER are not: every agent would refuse this release' }
+    Write-Host ''
+    Write-Host '*** NO SELF-UPDATE: CRYO_RELEASE_PUBLIC_KEYS and CRYO_RELEASE_PUBLISHER are not set. This agent will  ***'
+    Write-Host '*** never update itself; it is upgraded only by a newer MSI through the RMM (ADR 0041, README).      ***'
+    Write-Host ''
+} elseif (-not $ReleaseKeys -or -not $Publisher) {
+    Die 2 'set both CRYO_RELEASE_PUBLIC_KEYS and CRYO_RELEASE_PUBLISHER, or neither: an agent with only one of them never updates itself'
+} else {
+    # The publisher goes into -ldflags inside single quotes (go splits the flag
+    # with its own quoting rules; Windows PowerShell 5.1 passes a double quote to
+    # a native program unescaped), so neither quote may appear in it.
+    if ($Publisher -match "['""]" -or $Publisher -match '[\x00-\x1F\x7F]') {
+        Die 2 'CRYO_RELEASE_PUBLISHER must not contain a quote or a control character (it is the signer CN or O, for example "Example Corp")'
+    }
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ('cryo-build-tools-' + [Guid]::NewGuid().ToString('N'))
+    try { New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null }
+    catch { Die 4 "the tools folder could not be created: $($_.Exception.Message)" }
+    $script:ToolsDir = $dir
+    $ReleaseTool = Join-Path $dir 'cryo-release.exe'
+    # cryo-release from this checkout, for this machine (not cross-compiled).
+    $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
+    $env:GOOS = $null; $env:GOARCH = $null; $env:CGO_ENABLED = '0'
+    Push-Location $RepoRoot
+    try {
+        & go build -trimpath -o $ReleaseTool ./cmd/cryo-release
+        $rc = $LASTEXITCODE
+    } finally {
+        Pop-Location
+        $env:GOOS = $saved.GOOS; $env:GOARCH = $saved.GOARCH; $env:CGO_ENABLED = $saved.CGO_ENABLED
+    }
+    if ($rc -ne 0) { Die 4 'go build of cryo-release.exe failed' }
+    # Canonical form, one per line; a malformed or repeated key is exit 2 here.
+    $canon = @(& $ReleaseTool keys --pub $ReleaseKeys)
+    if ($LASTEXITCODE -ne 0) { Die 2 'CRYO_RELEASE_PUBLIC_KEYS is not a list of release public keys (cryo-release keys says why, above)' }
+    $ReleaseKeys = ($canon | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ','
+    $ids = @($canon | ForEach-Object { ("$_".Trim() -split ':')[1] })
+    Say "self-update trust anchors: release key(s) $($ids -join ', '); Authenticode publisher '$Publisher'"
+    # A signed release: the version that goes into the MSI and the manifest must be
+    # a release X.Y.Z, and the agent must report exactly it (it confirms itself by
+    # that version). Only an explicit three-field CRYO_MSI_VERSION gives both: a
+    # version taken from git always has four fields, and a tag without the "v"
+    # makes the agent report the tag while the MSI gets 0.0.0.N.
+    if ($Releasing -and (-not [regex]::IsMatch($MsiVersion, '^\d+\.\d+\.\d+$') -or $AgentVersion -ne $MsiVersion)) {
+        Die 2 "a signed release needs CRYO_MSI_VERSION=X.Y.Z (three fields, ADR 0041 decision 8); this build's MSI would be '$MsiVersion' and its agent would report '$AgentVersion'"
+    }
+    if (-not [regex]::IsMatch($AgentVersion, '^\d+\.\d+\.\d+$')) {
+        Write-Host "build: NOTE: the agent reports '$AgentVersion', which is not a release X.Y.Z: it carries the trust anchors but does not update itself (set CRYO_MSI_VERSION=X.Y.Z for a release)"
+    }
+    if ($Releasing) {
+        if (-not $SignCommand) { Die 2 'CRYO_RELEASE_KEY is set but CRYO_SIGN_COMMAND is not: an agent installs only an Authenticode-signed MSI, so an unsigned release is refused by every agent' }
+        if (-not (Test-Path -LiteralPath $ReleaseKey -PathType Leaf)) { Die 2 'CRYO_RELEASE_KEY does not name a file' }
+        if ($PassFile -and -not (Test-Path -LiteralPath $PassFile -PathType Leaf)) { Die 2 'CRYO_RELEASE_PASSPHRASE_FILE does not name a file' }
+        # The key file's public half needs no passphrase.
+        $signingPub = "$(& $ReleaseTool pubkey --key $ReleaseKey)".Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $signingPub) { Die 2 'CRYO_RELEASE_KEY is not a release key file (cryo-release pubkey says why, above)' }
+        if (@($canon | ForEach-Object { "$_".Trim() }) -notcontains $signingPub) {
+            Die 2 "the release key $(($signingPub -split ':')[1]) is not among CRYO_RELEASE_PUBLIC_KEYS: an agent built without it refuses every release signed with it. Add its public key (cryo-release pubkey) first"
+        }
+        Say "release: will sign the manifest with key $(($signingPub -split ':')[1])"
+    }
+}
+
 # ---- verify restic -----------------------------------------------------------
 $got = (Get-FileHash -LiteralPath $ResticExe -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($got -ne $pin.exe_sha256) {
@@ -120,6 +217,10 @@ if ($LASTEXITCODE -ne 0) { Die 4 'the Event Log message table did not compile (e
 
 $date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $ldflags = "-s -w -X $Module/internal/buildinfo.Version=$AgentVersion -X $Module/internal/buildinfo.Commit=$commit -X $Module/internal/buildinfo.Date=$date -X $Module/internal/agent.PinnedResticSHA256=$($pin.exe_sha256)"
+if ($ReleaseKeys) {
+    # Checked above: canonical key strings (no blanks or quotes) and a publisher without quotes.
+    $ldflags += " -X $Module/internal/buildinfo.ReleaseKeys=$ReleaseKeys -X '$Module/internal/buildinfo.Publisher=$Publisher'"
+}
 $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
 $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
 Push-Location $RepoRoot
@@ -177,8 +278,20 @@ try { $wv = & $wixExe @wixPre --version 2>$null } finally { Pop-Location }
 if (-not ("$wv" -like "$WixVersion*")) { Die 2 "WiX $WixVersion is required (ADR 0007), found '$wv'" }
 Say "WiX $wv"
 
-$Msi = Join-Path $OutDir 'cryobackup-agent.msi'
-if (Test-Path -LiteralPath $Msi) { Remove-Item -LiteralPath $Msi -Force -ErrorAction SilentlyContinue }
+# A release's MSI carries its version in its name: the console's releases
+# directory is flat and keeps every release side by side.
+$MsiName = 'cryobackup-agent.msi'
+if ($Releasing) { $MsiName = "cryobackup-agent-$MsiVersion.msi" }
+$Msi = Join-Path $OutDir $MsiName
+$Stem = [IO.Path]::GetFileNameWithoutExtension($MsiName)
+$Manifest  = Join-Path $OutDir "$Stem.manifest.json"
+$Signature = Join-Path $OutDir "$Stem.manifest.sig"
+# A manifest and signature left from an earlier build describe the MSI that is
+# replaced here, so they go with it (cryo-release never overwrites a file).
+foreach ($old in @($Msi, $Manifest, $Signature)) {
+    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $old) { Die 4 "$old from an earlier build could not be removed" }
+}
 Push-Location $RepoRoot
 try {
     & $wixExe @wixPre build (Join-Path $PSScriptRoot 'CryoBackup.wxs') -arch x64 -pdbtype none `
@@ -198,6 +311,46 @@ $env:CRYO_VERIFY_SIGNED = $(if ($Signing) { '1' } else { '0' })
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'verify.ps1')
 if ($LASTEXITCODE -ne 0) { Die 6 'the built MSI did not verify' }
 
+# ---- release manifest (only with CRYO_RELEASE_KEY) ---------------------------
+if ($Releasing) {
+    # Refuse what every agent would refuse: an MSI that is not Authenticode-signed
+    # (verify.ps1 has checked it is Valid), or one whose signer is not the
+    # publisher built into the agent. The agent's rule: the signer certificate's
+    # subject CN or O equals the publisher, ordinal and case-insensitive. This is
+    # a build-time sanity check on the operator's own certificate; the agent's
+    # check is the gate.
+    $sig = Get-AuthenticodeSignature -LiteralPath $Msi
+    if ("$($sig.Status)" -ne 'Valid' -or -not $sig.SignerCertificate) { Die 7 "the MSI's Authenticode signature is $($sig.Status): every agent would refuse this release" }
+    $names = @()
+    $flags = [Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]'UseNewLines, DoNotUseQuotes'
+    foreach ($line in ($sig.SignerCertificate.SubjectName.Decode($flags) -split "`r?`n")) {
+        if ($line -match '^\s*(CN|O)=(.*)$') { $names += $Matches[2].Trim() }
+    }
+    $hit = $false
+    foreach ($n in $names) { if ([string]::Equals($n, $Publisher, [StringComparison]::OrdinalIgnoreCase)) { $hit = $true } }
+    if (-not $hit) { Die 7 "the MSI is signed by '$($sig.SignerCertificate.Subject)', whose CN or O is not CRYO_RELEASE_PUBLISHER '$Publisher': every agent would refuse this release" }
+
+    # The manifest's minimum Windows build is the MSI's own launch condition,
+    # read from CryoBackup.wxs so the two cannot drift apart.
+    $wxs = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CryoBackup.wxs'))
+    $m = [regex]::Match($wxs, 'CRYO_WINBUILD &gt;= (\d+)')
+    if (-not $m.Success) { Die 7 'the minimum Windows build (CRYO_WINBUILD &gt;= N) was not found in CryoBackup.wxs' }
+    $minBuild = $m.Groups[1].Value
+    # cryo-release asks for the passphrase itself, on this console; this script
+    # never sees it.
+    $signArgs = @('sign', '--key', $ReleaseKey, '--msi', $Msi, '--version', $MsiVersion,
+        '--restic-version', $pin.version, '--restic-sha256', $pin.exe_sha256,
+        '--min-windows-build', $minBuild, '--out-dir', $OutDir)
+    if ($PassFile) { $signArgs += @('--passphrase-file', $PassFile) }
+    & $ReleaseTool @signArgs
+    if ($LASTEXITCODE -ne 0) { Die 7 "cryo-release sign failed (exit $LASTEXITCODE)" }
+    # Checked against the keys built into the agent, the way the agent checks it.
+    & $ReleaseTool verify --pub $ReleaseKeys --manifest $Manifest --sig $Signature --msi $Msi
+    if ($LASTEXITCODE -ne 0) { Die 7 'the signed release does not verify against the keys built into the agent' }
+    Say "release signed: copy $MsiName and $Stem.manifest.sig first, then $Stem.manifest.json, to the console's releases directory"
+}
+
 # ---- report ------------------------------------------------------------------
-Say "done: $Msi (version $MsiVersion, $(if ($Signing) { 'signed' } else { 'UNSIGNED' }))"
+Say "done: $Msi (version $MsiVersion, $(if ($Signing) { 'signed' } else { 'UNSIGNED' })$(if ($Releasing) { ', release manifest signed' }))"
+Remove-ToolsDir
 exit 0
