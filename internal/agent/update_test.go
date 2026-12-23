@@ -374,14 +374,15 @@ func TestSelfUpdateThroughTheAgent(t *testing.T) {
 		}
 		return false
 	})
-	if tasks.count() != 0 {
-		t.Fatal("tasks left after the failed install")
-	}
-	r.a.mu.Lock()
-	held = r.a.updateHold
-	r.a.mu.Unlock()
-	if held {
-		t.Fatal("the hold stays after the failed install")
+	// Persist first, then act: the status is saved (and may be reported)
+	// before the record is cleared and the tasks deleted.
+	waitFor(t, "the tasks to go and the hold to lift after the failed install", 20*time.Second, func() bool {
+		r.a.mu.Lock()
+		defer r.a.mu.Unlock()
+		return tasks.count() == 0 && !r.a.updateHold
+	})
+	if _, err := os.Stat(filepath.Join(l.UpdateDir(), "handoff.json")); err == nil {
+		t.Fatal("the hand-off record is left after the failed install")
 	}
 	var states []string
 	for _, hb := range fc.heartbeatList() {
