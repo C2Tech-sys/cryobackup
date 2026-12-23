@@ -71,7 +71,7 @@ func handedOff(t *testing.T) (*fixture, *fakeRunner, *fakeService, InstallOption
 	svc := &fakeService{}
 	o := InstallOptions{
 		Paths: f.paths, Runner: r, Tasks: f.tasks, Service: svc, Msiexec: `C:\Windows\System32\msiexec.exe`,
-		Clock: f.clock.Now, Event: f.ev.add, BusyWait: time.Millisecond,
+		Clock: f.clock.Now, Event: f.ev.add, BusyWait: time.Millisecond, Sleep: sleepClock(f),
 	}
 	return f, r, svc, o
 }
@@ -142,7 +142,7 @@ func TestGuardBeforeTheDeadlineAndWhenConfirmed(t *testing.T) {
 	ctx := context.Background()
 	t.Run("before the deadline (the boot trigger)", func(t *testing.T) {
 		f, r, svc, o := handedOff(t)
-		f.clock.Add(29 * time.Minute)
+		f.clock.Add(20 * time.Minute)
 		out, err := RunGuard(ctx, o)
 		if out != GuardEarly || err != nil || len(r.calls) != 0 || svc.stops != 0 {
 			t.Fatalf("%s, %v, calls %q", out, err, r.calls)

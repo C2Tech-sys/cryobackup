@@ -226,8 +226,17 @@ func TestEveryFailureReasonIsReportedAndValid(t *testing.T) {
 			}
 			f.clock.Add(61 * time.Minute)
 			f.u.Check(ctx, false)
-			if s3 := f.status(); s3.Attempt != 2 {
-				t.Fatalf("after the backoff: %+v, want attempt 2", *s3)
+			want := 2
+			if c.reason == api.UpdateReasonUnknownKey || c.reason == api.UpdateReasonSignatureInvalid || c.reason == api.UpdateReasonManifestInvalid {
+				// Unverified: logged again after its own backoff, but what
+				// the console says unsigned never counts attempts.
+				want = 1
+				if f.ev.count(EventFailed) != 2 {
+					t.Fatalf("events %v: the unverified answer is not reported again after its backoff", f.ev.ids())
+				}
+			}
+			if s3 := f.status(); s3.Attempt != want {
+				t.Fatalf("after the backoff: %+v, want attempt %d", *s3, want)
 			}
 		})
 	}

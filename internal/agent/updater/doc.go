@@ -36,8 +36,8 @@
 //     one the update does not start (failed, internal; Event Log 1038).
 //  7. Hand-off: copy the running executable to update\guard\
 //     cryo-agent-guard.exe, write pending.json, register the guard task (at
-//     the deadline, handoff + 30 min, and at boot) and the install task (at
-//     once). Status installing. If msiexec fails while this agent still
+//     the deadline, handoff + 30 min in whole seconds, then every 10
+//     minutes, and at boot) and the install task (at once). Status installing. If msiexec fails while this agent still
 //     runs, install_result.json says so: failed, install_failed with the exit
 //     code; both tasks and the staged files go.
 //  8. Confirmation: the new agent finds pending.json naming its version and,
@@ -45,11 +45,19 @@
 //     tasks, keeps the new MSI as update\current\'s rollback copy, clears
 //     staging and the guard copy, and reports updated.
 //  9. Guard (update-guard): nothing to do when confirmed or before the
-//     deadline. Otherwise roll back (stop the service, msiexec /x the new
+//     deadline (a run up to 2 minutes early waits for it). Otherwise roll back (stop the service, msiexec /x the new
 //     MSI, msiexec /i the rollback copy, start the service), write
 //     rolled_back.json and delete both tasks. The restored agent reports
 //     rolled_back and keeps the version in its local record: a normal check
-//     never installs it again; only update_agent naming it clears it.
+//     never installs it again; only update_agent naming it clears it. A
+//     rollback that fails 3 times ends in guard_failed.json: the agent
+//     reports failed with the reason and stays updatable; a claim
+//     (rollback.lock) past 3 attempts or 2 hours old is stale and ignored.
+//
+// A release response that fails release.Verify is never trusted: its version
+// appears only when it is a release X.Y.Z ("unknown" otherwise), it never
+// clears a verified target, the forced flag or a retry time, and it has its
+// own backoff.
 //
 // # update\ (under the state directory, the state directory's DACL)
 //
@@ -66,6 +74,8 @@
 //	rolled_back.json     RolledBack: version, from, reason, install_exit_code,
 //	                     uninstall_exit_code, reinstall_exit_code, attempt, at
 //	rollback.lock        the guard's claim: at, attempts
+//	guard_failed.json    GuardFailedRecord: version, from, reason, install_exit_code,
+//	                     step, exit_code, attempts, attempt, at
 //	task-*.xml           a task definition, only while schtasks reads it
 //
 // msiexec logs go to logs\update-install-<v>.log, update-uninstall-<v>.log and

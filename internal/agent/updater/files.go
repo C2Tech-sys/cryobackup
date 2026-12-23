@@ -22,6 +22,7 @@ const (
 	fileConfirmed     = "confirmed.json"
 	fileRolledBack    = "rolled_back.json"
 	fileRollbackLock  = "rollback.lock"
+	fileGuardFailed   = "guard_failed.json"
 	// GuardExeName is the copy of the running agent that runs the two tasks.
 	GuardExeName = "cryo-agent-guard.exe"
 	partSuffix   = ".part"
@@ -43,6 +44,7 @@ func (p Paths) InstallResult() string     { return filepath.Join(p.dir(), fileIn
 func (p Paths) Confirmed() string         { return filepath.Join(p.dir(), fileConfirmed) }
 func (p Paths) RolledBack() string        { return filepath.Join(p.dir(), fileRolledBack) }
 func (p Paths) RollbackLock() string      { return filepath.Join(p.dir(), fileRollbackLock) }
+func (p Paths) GuardFailed() string       { return filepath.Join(p.dir(), fileGuardFailed) }
 func (p Paths) Staged(name string) string { return filepath.Join(p.StagingDir(), name) }
 func (p Paths) Part(name string) string   { return filepath.Join(p.StagingDir(), name+partSuffix) }
 func (p Paths) TaskXML(task string) string {
@@ -141,6 +143,43 @@ type RolledBack struct {
 type rollbackLock struct {
 	At       time.Time `json:"at"`
 	Attempts int       `json:"attempts"`
+}
+
+// maxLockAge: a claim older than the guard task's own time limit (two
+// hours) belongs to a guard run that no longer exists.
+const maxLockAge = 2 * time.Hour
+
+// lockHeld reports whether update\rollback.lock is a live claim: readable,
+// fewer than maxGuardAttempts attempts, and younger than maxLockAge. A
+// stale claim (a guard that gave up, crashed or was killed) is removed, so it
+// can never disable self-update for good.
+func lockHeld(p Paths, now time.Time) bool {
+	var l rollbackLock
+	ok, err := readJSON(p.RollbackLock(), &l)
+	if !ok && err == nil {
+		return false
+	}
+	if err == nil && l.Attempts < maxGuardAttempts && now.Sub(l.At) < maxLockAge {
+		return true
+	}
+	_ = removeFile(p.RollbackLock())
+	return false
+}
+
+// GuardFailedRecord is update\guard_failed.json: the guard gave up after
+// maxGuardAttempts rollbacks that did not complete. Reason is why it was
+// rolling back (not_confirmed or install_failed); Step and ExitCode say where
+// the rollback stopped.
+type GuardFailedRecord struct {
+	Version         string           `json:"version"`
+	From            string           `json:"from"`
+	Reason          api.UpdateReason `json:"reason"`
+	InstallExitCode *int             `json:"install_exit_code,omitempty"`
+	Step            string           `json:"step"`
+	ExitCode        int              `json:"exit_code"`
+	Attempts        int              `json:"attempts"`
+	Attempt         int              `json:"attempt"`
+	At              time.Time        `json:"at"`
 }
 
 // readJSON reads one record. ok is false when the file does not exist; a

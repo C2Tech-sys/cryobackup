@@ -24,9 +24,16 @@ const (
 	serviceStopTimeout    = 2 * time.Minute
 	serviceStartTimeout   = 2 * time.Minute
 	// maxGuardAttempts bounds the guard's retries of a rollback that fails
-	// (one per boot): after that it stops and leaves the tasks gone, so a
-	// broken device is not reinstalled for ever. The Event Log says so.
+	// (one per run of the guard task: every GuardRepeat and at boot). After
+	// that it gives up: guard_failed.json records the outcome for the agent,
+	// the claim is released and the tasks go, so a broken device is not
+	// reinstalled for ever and self-update stays usable. The Event Log says so.
 	maxGuardAttempts = 3
+	// maxEarlyWait: a guard run that comes this close before the deadline
+	// (a trigger rounded to the second, a clock step) waits it out instead
+	// of ending; one further out ends as not_yet and the repetition or the
+	// next boot runs it again.
+	maxEarlyWait = 2 * time.Minute
 )
 
 // ServiceControl stops and starts the agent's service for the guard.
@@ -51,6 +58,8 @@ type InstallOptions struct {
 	MsiexecTimeout time.Duration
 	BusyRetries    int
 	BusyWait       time.Duration
+	// Sleep waits d or until ctx ends; nil = a real timer.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 func (o *InstallOptions) defaults() {
@@ -75,6 +84,18 @@ func (o *InstallOptions) defaults() {
 	if o.BusyWait <= 0 {
 		o.BusyWait = defaultBusyWait
 	}
+	if o.Sleep == nil {
+		o.Sleep = func(ctx context.Context, d time.Duration) error {
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-t.C:
+				return nil
+			}
+		}
+	}
 }
 
 // msiexec runs one msiexec call with its time limit; another installation
@@ -91,10 +112,8 @@ func (o InstallOptions) msiexec(ctx context.Context, args ...string) int {
 			return code
 		}
 		o.Log.Info("another installation is in progress; waiting", "wait_s", int(o.BusyWait/time.Second))
-		select {
-		case <-ctx.Done():
+		if o.Sleep(ctx, o.BusyWait) != nil {
 			return -1
-		case <-time.After(o.BusyWait):
 		}
 	}
 }
@@ -164,14 +183,39 @@ func RunGuard(ctx context.Context, o InstallOptions) (GuardOutcome, error) {
 		deleteTasks(ctx, o)
 		return GuardNothing, nil
 	}
+	var gaveUp GuardFailedRecord
+	if ok, _ := readJSON(p.GuardFailed(), &gaveUp); ok && gaveUp.Version == pend.To {
+		deleteTasks(ctx, o)
+		return GuardNothing, nil
+	}
 	if confirmed(p, pend.To) {
 		o.Log.Info("update-guard: the new version confirmed itself", "to", pend.To)
 		return GuardConfirmed, nil
 	}
 	now := o.Clock().UTC()
 	if now.Before(pend.Deadline) {
-		o.Log.Info("update-guard: the deadline has not passed", "deadline", pend.Deadline.Format(time.RFC3339))
-		return GuardEarly, nil
+		left := pend.Deadline.Sub(now)
+		if left > maxEarlyWait {
+			o.Log.Info("update-guard: the deadline has not passed", "deadline", pend.Deadline.Format(time.RFC3339))
+			return GuardEarly, nil
+		}
+		// A run just before the deadline waits for it: ending here would
+		// leave the rollback to the next repetition at best.
+		if err := o.Sleep(ctx, left); err != nil {
+			return GuardEarly, nil
+		}
+		if confirmed(p, pend.To) {
+			return GuardConfirmed, nil
+		}
+		now = o.Clock().UTC()
+	}
+	reason := api.UpdateReasonNotConfirmed
+	var instExit *int
+	var res InstallResult
+	if ok, _ := readJSON(p.InstallResult(), &res); ok && res.Version == pend.To && !installSucceeded(res.ExitCode) {
+		reason = api.UpdateReasonInstallFailed
+		c := res.ExitCode
+		instExit = &c
 	}
 	// Claim the rollback before anything changes, then look for a
 	// confirmation once more: a confirmation written before the claim wins.
@@ -189,18 +233,21 @@ func RunGuard(ctx context.Context, o InstallOptions) (GuardOutcome, error) {
 		o.Log.Error("update-guard: the rollback failed", "step", step, "exit_code", code, "attempt", lock.Attempts)
 		o.Event("error", EventGuardFailed, msgGuardFailed(pend.To, pend.From, step, code))
 		if lock.Attempts >= maxGuardAttempts {
-			o.Log.Error("update-guard: giving up after repeated failures; the tasks are removed")
+			// Give up with a record the agent reads at its next start (and
+			// the running one at its next poll): failed with the reason,
+			// the claim released, self-update usable again.
+			o.Log.Error("update-guard: giving up after repeated failures; the outcome is left for the agent and the tasks are removed")
+			rec := GuardFailedRecord{
+				Version: pend.To, From: pend.From, Reason: reason, InstallExitCode: instExit,
+				Step: step, ExitCode: code, Attempts: lock.Attempts, Attempt: pend.Attempt, At: o.Clock().UTC(),
+			}
+			if err := writeJSON(p.GuardFailed(), rec); err != nil {
+				o.Log.Error("update-guard: guard_failed.json could not be written", "err", err.Error())
+			}
+			_ = removeFile(p.RollbackLock())
 			deleteTasks(ctx, o)
 		}
 		return GuardFailed, errors.New("update-guard: rollback failed at " + step)
-	}
-	reason := api.UpdateReasonNotConfirmed
-	var instExit *int
-	var res InstallResult
-	if ok, _ := readJSON(p.InstallResult(), &res); ok && res.Version == pend.To && !installSucceeded(res.ExitCode) {
-		reason = api.UpdateReasonInstallFailed
-		c := res.ExitCode
-		instExit = &c
 	}
 	if sum, _, err := fileSHA256(pend.RollbackMSI); err != nil || sum != pend.RollbackSHA256 {
 		return fail("rollback copy check", -1)

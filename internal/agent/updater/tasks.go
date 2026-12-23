@@ -56,7 +56,15 @@ type TaskDef struct {
 	// At (non-zero): run at this time; AtBoot: run at every boot.
 	At     time.Time
 	AtBoot bool
+	// RepeatEvery (non-zero, with At): run again at this interval after At,
+	// for as long as the task exists, so one early or missed run does not
+	// end it.
+	RepeatEvery time.Duration
 }
+
+// GuardRepeat is the guard task's repetition after its deadline: it runs
+// every GuardRepeat until the hand-off is resolved and the task deleted.
+const GuardRepeat = 10 * time.Minute
 
 // taskXML renders a TaskDef as a Task Scheduler 1.2 definition: principal
 // SYSTEM (S-1-5-18) at the highest run level; start when available (a missed
@@ -78,7 +86,17 @@ func taskXML(d TaskDef) []byte {
 		b.WriteString("    <RegistrationTrigger><Enabled>true</Enabled></RegistrationTrigger>\n")
 	}
 	if !d.At.IsZero() {
-		b.WriteString("    <TimeTrigger><StartBoundary>" + d.At.Local().Format("2006-01-02T15:04:05-07:00") + "</StartBoundary><Enabled>true</Enabled></TimeTrigger>\n")
+		// Whole seconds, rounded up: a trigger may fire at its boundary but
+		// never before the instant it stands for.
+		at := d.At.Local()
+		if t := at.Truncate(time.Second); !t.Equal(at) {
+			at = t.Add(time.Second)
+		}
+		rep := ""
+		if d.RepeatEvery > 0 {
+			rep = "<Repetition><Interval>PT" + strconv.Itoa(int(max(d.RepeatEvery, time.Minute)/time.Minute)) + "M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>"
+		}
+		b.WriteString("    <TimeTrigger>" + rep + "<StartBoundary>" + at.Format("2006-01-02T15:04:05-07:00") + "</StartBoundary><Enabled>true</Enabled></TimeTrigger>\n")
 	}
 	if d.AtBoot {
 		b.WriteString("    <BootTrigger><Enabled>true</Enabled></BootTrigger>\n")

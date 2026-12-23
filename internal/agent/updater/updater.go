@@ -131,8 +131,12 @@ type Updater struct {
 	confirming *Pending // the new agent, waiting for its first accepted check-in
 	lastWait   api.UpdateReason
 	routeGone  bool // the console has no release route (logged once)
-	successLog bool // the install task reported success (logged once)
-	badStatus  bool // a status that does not validate (logged once)
+	// A response that failed release.Verify has its own backoff: what the
+	// console says unsigned never drives the attempt bookkeeping.
+	verifyFails int
+	verifyNext  time.Time
+	successLog  bool // the install task reported success (logged once)
+	badStatus   bool // a status that does not validate (logged once)
 
 	kick        chan struct{}
 	kickForced  bool
@@ -507,16 +511,10 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 	}
 	m, verr := release.Verify(u.o.Trust.Keys, resp.Manifest, resp.Signature)
 	if verr != nil {
-		// Only the signed manifest's version is trusted; resp.Version names
-		// the attempt in the status when it is at least a release.
-		v := resp.Version
-		attempt, skip := u.attemptLocked(v, forced)
-		if skip {
-			return
-		}
-		u.failLocked(v, api.ReleaseFailureReason(verr), attempt, nil)
+		u.unverifiedLocked(resp.Version, api.ReleaseFailureReason(verr), forced)
 		return
 	}
+	u.verifyFails, u.verifyNext = 0, time.Time{}
 	if forced {
 		u.st.Forced = m.Version
 	}
@@ -552,6 +550,48 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 			u.o.Event("info", EventFound, msgFound(u.o.Trust.Version, m.Version))
 		}
 		u.setLocked(m.Version, api.UpdatePending, "", attempt, nil)
+	}
+}
+
+// unverifiedVersion names a release in the log, the Event Log and the status
+// when a response did not verify and its version is not even a release.
+const unverifiedVersion = "unknown"
+
+// unverifiedLocked handles a response that failed release.Verify. Nothing in
+// it is trusted: its version is used only when it is a release X.Y.Z (else
+// "unknown"), it never clears a verified target, the forced flag or the retry
+// time of a verified attempt, and it is logged at most once per its own
+// backoff (one hour doubling to a day; update_agent logs it again at once).
+// The status says failed only when there is no other attempt to report:
+// no status yet, or a failed one for the same version.
+func (u *Updater) unverifiedLocked(raw string, reason api.UpdateReason, forced bool) {
+	v := raw
+	if !release.IsRelease(v) {
+		v = unverifiedVersion
+	}
+	now := u.now()
+	if !forced && now.Before(u.verifyNext) {
+		return
+	}
+	u.verifyFails++
+	d := u.o.Backoff
+	for i := 1; i < u.verifyFails && d < maxBackoff; i++ {
+		d *= 2
+	}
+	d = min(d, maxBackoff)
+	u.verifyNext = now.Add(d)
+	u.o.Log.Warn("self-update: the release the console offers does not verify; not used", "target", v,
+		"reason", string(reason), "retry_after_s", int(d/time.Second))
+	u.o.Event("warning", EventFailed, msgFailed(v, reason, u.verifyFails, nil))
+	if u.target != nil || v == unverifiedVersion {
+		return
+	}
+	cur := u.st.Status
+	switch {
+	case cur == nil:
+		u.setLocked(v, api.UpdateFailed, reason, 1, nil)
+	case cur.TargetVersion == v && cur.State == api.UpdateFailed:
+		u.setLocked(v, api.UpdateFailed, reason, cur.Attempt, nil)
 	}
 }
 
@@ -920,7 +960,9 @@ func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
 	for _, f := range []string{p.Confirmed(), p.InstallResult(), p.RolledBack(), p.RollbackLock()} {
 		_ = removeFile(f)
 	}
-	now := u.now()
+	// Whole seconds: the guard task's StartBoundary has no fraction, so the
+	// trigger and pending.json's deadline are exactly the same instant.
+	now := u.now().Truncate(time.Second)
 	pend := Pending{
 		From: running, To: t.m.Version, MSI: staged, MSISHA256: t.art.SHA256,
 		RollbackMSI: rb, RollbackSHA256: rbSum, HandoffAt: now, Deadline: now.Add(ConfirmWindow), Attempt: attempt,
@@ -940,6 +982,7 @@ func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
 	args := func(cmd string) []string { return []string{cmd, "--state-dir", u.o.StateDir} }
 	if err := u.o.Tasks.Create(ctx, TaskGuard, TaskDef{
 		Exe: p.GuardExe(), Args: args("update-guard"), WorkDir: p.GuardDir(), At: pend.Deadline, AtBoot: true,
+		RepeatEvery: GuardRepeat,
 	}); err != nil {
 		u.o.Log.Error("self-update: the guard task could not be created", "err", err.Error())
 		u.abortHandoff(ctx, t, attempt, api.UpdateReasonInternal)
@@ -991,6 +1034,12 @@ func (u *Updater) PollInstall(ctx context.Context) {
 	if pend == nil {
 		return
 	}
+	var gf GuardFailedRecord
+	if ok, _ := readJSON(u.o.Paths.GuardFailed(), &gf); ok && gf.Version == pend.To {
+		u.guardGaveUp(ctx, gf)
+		u.endInstall(ctx, pend, "", nil)
+		return
+	}
 	var r InstallResult
 	ok, err := readJSON(u.o.Paths.InstallResult(), &r)
 	if err != nil {
@@ -1026,9 +1075,33 @@ func (u *Updater) endInstall(ctx context.Context, pend *Pending, why api.UpdateR
 	u.mu.Lock()
 	u.installing = nil
 	u.target = nil
-	u.failLocked(pend.To, why, pend.Attempt, exit)
+	if why != "" {
+		u.failLocked(pend.To, why, pend.Attempt, exit)
+	}
 	u.mu.Unlock()
 	u.o.Host.Release()
+}
+
+// guardGaveUp reports a guard that gave up after repeated rollbacks that did
+// not complete (guard_failed.json): failed, with the reason it was rolling
+// back for, and the normal retry backoff. The record goes; self-update stays
+// usable.
+func (u *Updater) guardGaveUp(_ context.Context, gf GuardFailedRecord) {
+	reason := gf.Reason
+	if reason != api.UpdateReasonNotConfirmed && reason != api.UpdateReasonInstallFailed {
+		reason = api.UpdateReasonNotConfirmed
+	}
+	var exit *int
+	if reason == api.UpdateReasonInstallFailed && gf.InstallExitCode != nil {
+		c := *gf.InstallExitCode
+		exit = &c
+	}
+	u.o.Log.Error("self-update: the guard could not roll the update back and gave up", "target", gf.Version,
+		"reason", string(reason), "step", gf.Step, "exit_code", gf.ExitCode, "attempts", gf.Attempts)
+	u.mu.Lock()
+	u.failLocked(gf.Version, reason, max(gf.Attempt, 1), exit)
+	u.mu.Unlock()
+	_ = removeFile(u.o.Paths.GuardFailed())
 }
 
 // ---- start and confirmation --------------------------------------------
@@ -1052,6 +1125,20 @@ func (u *Updater) Startup(ctx context.Context) {
 	} else if ok {
 		u.restoredAfterRollback(ctx, rb)
 		return
+	}
+	var gf GuardFailedRecord
+	if ok, err := readJSON(p.GuardFailed(), &gf); err != nil {
+		u.o.Log.Error("self-update: guard_failed.json is unreadable", "err", err.Error())
+		_ = removeFile(p.GuardFailed())
+	} else if ok {
+		u.guardGaveUp(ctx, gf)
+		u.clearHandoff(ctx)
+		return
+	}
+	if lockHeld(p, u.now()) {
+		// A guard run is rolling back right now (it stops this service
+		// first); leave its files alone.
+		u.o.Log.Warn("self-update: the guard is rolling an update back")
 	}
 	var pend Pending
 	ok, err := readJSON(p.Pending(), &pend)
@@ -1136,7 +1223,7 @@ func (u *Updater) restoredAfterRollback(ctx context.Context, rb RolledBack) {
 func (u *Updater) clearHandoff(ctx context.Context) {
 	u.deleteTasks(ctx)
 	p := u.o.Paths
-	for _, f := range []string{p.Pending(), p.InstallResult(), p.Confirmed(), p.RollbackLock()} {
+	for _, f := range []string{p.Pending(), p.InstallResult(), p.Confirmed(), p.RollbackLock(), p.GuardFailed()} {
 		_ = removeFile(f)
 	}
 	_ = emptyDir(p.StagingDir())
@@ -1151,7 +1238,7 @@ func (u *Updater) clearHandoff(ctx context.Context) {
 func (u *Updater) confirmLocked(ctx context.Context) {
 	pend := u.confirming
 	p := u.o.Paths
-	if exists(p.RollbackLock()) {
+	if lockHeld(p, u.now()) {
 		u.o.Log.Warn("self-update: the guard is rolling this version back; not confirming")
 		return
 	}
@@ -1159,7 +1246,7 @@ func (u *Updater) confirmLocked(ctx context.Context) {
 		u.o.Log.Error("self-update: confirmed.json could not be written; trying again at the next check-in", "err", err.Error())
 		return
 	}
-	if exists(p.RollbackLock()) {
+	if lockHeld(p, u.now()) {
 		// The guard claimed the rollback while this wrote: it did not see
 		// the confirmation, so withdraw it and let the rollback run.
 		_ = removeFile(p.Confirmed())
@@ -1191,9 +1278,4 @@ func (u *Updater) confirmLocked(ctx context.Context) {
 	u.setLocked(pend.To, api.UpdateUpdated, "", pend.Attempt, nil)
 	u.o.Log.Info("self-update: updated and confirmed", "from", pend.From, "to", pend.To)
 	u.o.Event("info", EventUpdated, msgUpdated(pend.To))
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
