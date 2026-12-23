@@ -22,7 +22,8 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/api"
 )
 
-// fakeRunner records the programs run and answers from a script.
+// fakeRunner records the programs run and answers from a script. A program
+// is recorded by its file name (exeName), whichever separator its path uses.
 type fakeRunner struct {
 	mu     sync.Mutex
 	calls  [][]string
@@ -35,11 +36,18 @@ func (r *fakeRunner) Run(_ context.Context, timeout time.Duration, name string, 
 	if timeout <= 0 {
 		return -1, errors.New("no time limit")
 	}
-	r.calls = append(r.calls, append([]string{filepath.Base(name)}, args...))
+	r.calls = append(r.calls, append([]string{exeName(name)}, args...))
 	if r.answer != nil {
 		return r.answer(name, args)
 	}
 	return 0, nil
+}
+
+// exeName is the file name of a program path, split at both separators:
+// filepath.Base splits at "/" only off Windows, so a Windows path such as
+// C:\Windows\System32\msiexec.exe stays whole there.
+func exeName(path string) string {
+	return path[strings.LastIndexAny(path, `\/`)+1:]
 }
 
 // msiexecCalls is every msiexec call as "<verb> <package file>".
@@ -70,7 +78,7 @@ func handedOff(t *testing.T) (*fixture, *fakeRunner, *fakeService, InstallOption
 	r := &fakeRunner{}
 	svc := &fakeService{}
 	o := InstallOptions{
-		Paths: f.paths, Runner: r, Tasks: f.tasks, Service: svc, Msiexec: `C:\Windows\System32\msiexec.exe`,
+		Paths: f.paths, Runner: r, Tasks: f.tasks, Service: svc, Msiexec: filepath.Join(systemDir(), "msiexec.exe"),
 		Clock: f.clock.Now, Event: f.ev.add, BusyWait: time.Millisecond, Sleep: sleepClock(f),
 	}
 	return f, r, svc, o
@@ -351,7 +359,11 @@ func TestTaskXML(t *testing.T) {
 func TestSchTasksCommands(t *testing.T) {
 	dir := t.TempDir()
 	r := &fakeRunner{}
-	s := SchTasks{Runner: r, Exe: `C:\Windows\System32\schtasks.exe`, XMLPath: func(task string) string { return filepath.Join(dir, "t.xml") }}
+	// The program is the one the code resolves (System32 on Windows).
+	s := SchTasks{Runner: r, XMLPath: func(task string) string { return filepath.Join(dir, "t.xml") }}
+	if got, want := s.exe(), filepath.Join(systemDir(), "schtasks.exe"); got != want {
+		t.Fatalf("schtasks resolves to %q, want %q", got, want)
+	}
 	if err := s.Create(context.Background(), TaskGuard, TaskDef{Exe: "x.exe", AtBoot: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -433,5 +445,20 @@ func TestPublisherRuleIsTheRMMWrappersRule(t *testing.T) {
 	}
 	if publisherMatches(nil, "x") {
 		t.Error("no certificate matches")
+	}
+}
+
+// The fake runner names a program the same way on every OS (the Linux CI
+// job runs these tests: filepath.Base keeps a backslash path whole there).
+func TestExeNameSplitsAtBothSeparators(t *testing.T) {
+	for in, want := range map[string]string{
+		`C:\Windows\System32\msiexec.exe`:   "msiexec.exe",
+		"/usr/bin/msiexec.exe":              "msiexec.exe",
+		filepath.Join(systemDir(), "a.exe"): "a.exe",
+		"schtasks.exe":                      "schtasks.exe",
+	} {
+		if got := exeName(in); got != want {
+			t.Errorf("exeName(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
