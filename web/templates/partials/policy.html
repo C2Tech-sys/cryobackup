@@ -41,7 +41,8 @@
   {{range .Checks}}<label><input type="checkbox" name="{{.Name}}" value="{{.Value}}"{{if .Checked}} checked{{end}}><span>{{.Label}}</span></label>{{end}}
   <div class="field"><label for="{{.ID}}">Your own exclude patterns <span class="muted">(one per line)</span></label>
   <textarea class="input mono" id="{{.ID}}" name="{{.CustomName}}" rows="3" spellcheck="false" autocomplete="off"{{if .Err}} aria-invalid="true"{{end}}>{{.Custom}}</textarea></div></fieldset>
-{{else if eq .Kind "ret"}}{{template "pol_retention" .}}{{end}}
+{{else if eq .Kind "ret"}}{{template "pol_retention" .}}
+{{else if eq .Kind "uw"}}{{template "pol_update_window" .}}{{end}}
 {{if .NoHelp}}{{else if and .Help (ne .Kind "bool")}}<span class="help" id="{{$d}}">{{.Help}}</span>{{else if .Help}}<span class="help" id="{{$d}}">{{.Help}}</span>{{else}}<span class="sr-only" id="{{$d}}">{{.Label}}</span>{{end}}
 {{end}}
 
@@ -56,6 +57,18 @@
     <input class="input mono" id="{{.KeepWithinName}}" name="{{.KeepWithinName}}" type="text" autocomplete="off" value="{{.KeepWithin}}" placeholder="14d"{{if $.Err}} aria-invalid="true" aria-describedby="{{$.ID}}-err"{{end}}></div>
   <div class="field"><label for="{{.KeepTagName}}">Always keep snapshots tagged <span class="muted">(one per line)</span></label>
     <textarea class="input mono" id="{{.KeepTagName}}" name="{{.KeepTagName}}" rows="2" spellcheck="false">{{.KeepTag}}</textarea></div></div>
+</fieldset>{{end}}{{end}}
+
+{{/* pol_update_window: the agent update window (ADR 0041 decision 4): any time, or a daily window in the device's
+     local time. The times are judged by internal/policy on save; the form only carries them. */}}
+{{define "pol_update_window"}}{{with .UW}}<fieldset class="uwset plainset" id="{{$.ID}}" aria-describedby="{{$.ID}}-help{{if $.Err}} {{$.ID}}-err{{end}}"><legend class="lbl{{if $.HideLabel}} sr-only{{end}}">{{$.Label}}</legend>
+  <div class="opt uwmode"><label><input type="radio" name="{{.ModeName}}" value="any"{{if eq .Mode "any"}} checked{{end}}{{if .Floor}} disabled aria-describedby="{{$.ID}}-floor"{{end}}><span><b>Any time</b>{{if .Floor}}not available here{{end}}</span></label>
+  <label><input type="radio" name="{{.ModeName}}" value="daily"{{if eq .Mode "daily"}} checked{{end}}><span><b>Daily</b>from a start time to an end time (device local time)</span></label></div>
+  <div class="frow uwtimes"><div class="field"><label for="{{.StartName}}">From <span class="muted">(24-hour HH:MM)</span></label>
+    <input class="input mono" id="{{.StartName}}" name="{{.StartName}}" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="22:00" value="{{.Start}}"{{if $.Err}} aria-invalid="true"{{end}}></div>
+  <div class="field"><label for="{{.EndName}}">To <span class="muted">(24-hour HH:MM)</span></label>
+    <input class="input mono" id="{{.EndName}}" name="{{.EndName}}" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="05:00" value="{{.End}}"{{if $.Err}} aria-invalid="true"{{end}}></div></div>
+  {{with .Floor}}<p class="help" id="{{$.ID}}-floor">{{.}}</p>{{end}}
 </fieldset>{{end}}{{end}}
 
 {{/* pol_field: a control with its error (components 7.4). */}}

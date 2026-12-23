@@ -118,8 +118,8 @@ func TestPLQValueWordsCoverTheDefaultDocument(t *testing.T) {
 			}
 		}
 	}
-	if n != 63 {
-		t.Errorf("the catalogue has %d units, the plan counts 63", n)
+	if n != 64 {
+		t.Errorf("the catalogue has %d units, the plan counts 64 (63 + schedule.update_window, ADR 0041)", n)
 	}
 }
 
@@ -232,8 +232,8 @@ func TestPLQPageIsOneListOfRows(t *testing.T) {
 			}
 		}
 	}
-	if units != 63 || len(rowOpenAll.FindAllString(page, -1)) != 63 || strings.Count(page, `name="o.`) != 63 {
-		t.Errorf("rows %d, boxes %d: want 63 each", len(rowOpenAll.FindAllString(page, -1)), strings.Count(page, `name="o.`))
+	if units != 64 || len(rowOpenAll.FindAllString(page, -1)) != 64 || strings.Count(page, `name="o.`) != 64 {
+		t.Errorf("rows %d, boxes %d: want 64 each", len(rowOpenAll.FindAllString(page, -1)), strings.Count(page, `name="o.`))
 	}
 	if n := catalogueAdvCount(); n != 28 {
 		t.Errorf("the catalogue has %d advanced settings, the design counts 28", n)
@@ -364,8 +364,8 @@ func TestPLQRolesWithoutEditSeeTheSameListWithNoControls(t *testing.T) {
 				}
 			}
 		}
-		if n := len(rowOpenAll.FindAllString(page, -1)); n != 63 {
-			t.Errorf("%s: %d rows, want 63", role, n)
+		if n := len(rowOpenAll.FindAllString(page, -1)); n != 64 {
+			t.Errorf("%s: %d rows, want 64", role, n)
 		}
 		mustContain(t, role, page, "Setting or clearing an override needs the admin role.", "1 setting is overridden on this device.", `<div class="polrows">`, `class="ptools" hidden`)
 		max := rowHTML(t, page, "sla.max_run_hours")
@@ -569,8 +569,8 @@ func TestPLQPathFlagsHaveARowWithNoButtonAndSurviveASave(t *testing.T) {
 			owner[r.Path]++
 		}
 	}
-	if len(owner) != 64 {
-		t.Errorf("%d distinct rows, want the 63 catalogue settings and the per-folder flags", len(owner))
+	if len(owner) != 65 {
+		t.Errorf("%d distinct rows, want the 64 catalogue settings and the per-folder flags", len(owner))
 	}
 	for _, f := range dev2.Fields {
 		if f.Path == pathFlagsKey && f.Value == "{}" {

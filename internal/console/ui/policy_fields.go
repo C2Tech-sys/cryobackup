@@ -35,6 +35,9 @@ const (
 	pExcl    pkind = "excl"
 	pRet     pkind = "ret"
 	pTW      pkind = "tw"
+	// pUW is the update window (ADR 0041 decision 4): "Any time", or a daily window from start to
+	// end in the device's local time. Its value is an object, or no key at all.
+	pUW pkind = "uw"
 )
 
 type pOpt struct{ Value, Label string }
@@ -88,6 +91,7 @@ var policySections = []psection{
 		{Path: "schedule.fixed_times", Label: "Fixed times", Kind: pLines, Help: "One 24-hour HH:MM per line. Used in fixed mode."},
 		{Path: "schedule.catchup", Label: "Catch up after missed runs", Kind: pBool, Help: "Any number of missed intervals produces one late run."},
 		{Path: "schedule.run_on_wake", Label: "Check when the device wakes or logs on", Kind: pBool},
+		{Path: "schedule.update_window", Label: "Update window", Kind: pUW, Help: "When the agent may install an agent update, in the device's local time. A daily window may cross midnight, like 22:00 to 05:00. Update now ignores the window; an update always waits until no backup, restore or forget is running."},
 		{Path: "schedule.skip_if_running", Label: "Never run two backups at once", Kind: pBool, Adv: true},
 		{Path: "schedule.jitter_minutes", Label: "Start jitter", Unit: "minutes", Kind: pInt, Adv: true, Help: "0 to 240. Spreads starts so a customer's devices do not all begin together."},
 		{Path: "schedule.startup_delay_s", Label: "Delay after service start", Unit: "seconds", Kind: pInt, Adv: true, Help: "0 to 3600."},
@@ -186,7 +190,8 @@ var extraLabels = map[string]string{
 	"retention.preset": "Retention preset", "retention.keep_within": "Keep within", "retention.keep_tag": "Keep tagged snapshots",
 	"retention.rules.keep_last": "Keep the last", "retention.rules.keep_hourly": "Keep hourly", "retention.rules.keep_daily": "Keep daily",
 	"retention.rules.keep_weekly": "Keep weekly", "retention.rules.keep_monthly": "Keep monthly", "retention.rules.keep_yearly": "Keep yearly",
-	"selection.path_flags": "Per-folder flags",
+	"selection.path_flags":         "Per-folder flags",
+	"schedule.update_window.start": "Update window start", "schedule.update_window.end": "Update window end",
 }
 
 // labelOf is the human label of a document path, falling back to the path.
@@ -265,6 +270,20 @@ func getPath(tree map[string]any, path string) (any, bool) {
 		}
 	}
 	return cur, true
+}
+
+// deletePath removes the key at path, if it is there.
+func deletePath(tree map[string]any, path string) {
+	segs := strings.Split(path, ".")
+	cur := tree
+	for _, seg := range segs[:len(segs)-1] {
+		next, ok := cur[seg].(map[string]any)
+		if !ok {
+			return
+		}
+		cur = next
+	}
+	delete(cur, segs[len(segs)-1])
 }
 
 func setPath(tree map[string]any, path string, v any) {
@@ -421,7 +440,41 @@ func fillField(v url.Values, f pfield, doc map[string]any) {
 		v.Set(name+".custom", strings.Join(custom, "\n"))
 	case pTW:
 		v.Set(name, twLines(raw))
+	case pUW:
+		w, _ := raw.(map[string]any)
+		start, _ := w["start"].(string)
+		end, _ := w["end"].(string)
+		v.Set(name+".mode", "any")
+		if w != nil {
+			v.Set(name+".mode", "daily")
+		}
+		v.Set(name+".start", start)
+		v.Set(name+".end", end)
 	}
+}
+
+// updateWindowValue reads the update window control: nil for "Any time" (no window), else the
+// window object as posted. internal/policy validates it (HH:MM, start differs from end; a start
+// after the end crosses midnight), so the form never judges the times itself.
+func updateWindowValue(vals url.Values, name string) (any, string) {
+	switch vals.Get(name + ".mode") {
+	case "", "any":
+		return nil, ""
+	case "daily":
+		return map[string]any{"start": strings.TrimSpace(vals.Get(name + ".start")), "end": strings.TrimSpace(vals.Get(name + ".end"))}, ""
+	}
+	return nil, "Choose Any time or Daily."
+}
+
+// updateWindowWords says an update window: "Any time", or "Daily from 22:00 to 05:00 (device local time)".
+func updateWindowWords(raw any) string {
+	w, ok := raw.(map[string]any)
+	if !ok {
+		return "Any time"
+	}
+	start, _ := w["start"].(string)
+	end, _ := w["end"].(string)
+	return "Daily from " + start + " to " + end + " (device local time)"
 }
 
 // splitLines turns a textarea into trimmed non-empty lines.
@@ -564,6 +617,10 @@ func parseField(f pfield, vals url.Values, forPatch bool) (any, string) {
 		return append(out, splitLines(vals.Get(name+".custom"))...), ""
 	case pTW:
 		return parseTW(vals.Get(name))
+	case pUW:
+		// A merge patch (a device override) says "Any time" with null, which removes an inherited
+		// window; a whole document says it by leaving the key out (applyForm).
+		return updateWindowValue(vals, name)
 	case pRet:
 		return parseRetention(vals, forPatch)
 	}
@@ -619,6 +676,10 @@ func applyForm(doc map[string]any, vals url.Values) []parseErr {
 				errs = append(errs, parseErr{Key: f.Path, Msg: msg})
 				continue
 			}
+			if v == nil && f.Kind == pUW {
+				deletePath(doc, f.Path) // "Any time": no window in the document
+				continue
+			}
 			setPath(doc, f.Path, v)
 		}
 	}
@@ -646,6 +707,8 @@ func fmtValue(path, raw string) string {
 			return strings.ReplaceAll(s, "\n", "; ")
 		}
 		return "none"
+	case "schedule.update_window":
+		return updateWindowWords(v) // null (an override's "Any time") and an object alike
 	}
 	switch x := v.(type) {
 	case nil:
