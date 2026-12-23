@@ -101,3 +101,16 @@ func TestRetryPendingEndsWhenTheCommandExpires(t *testing.T) {
 		t.Fatal("after the command's lifetime: pending")
 	}
 }
+
+// addUIADR41Matrix puts the read-only update reads of ui_adr41.go in the scope matrix: a device
+// outside the caller's scope is ErrNotFound, like every byID method.
+func addUIADR41Matrix(m map[string]matrixCase) {
+	m["UpdateAgentCommandByKey"] = matrixCase{kind: byID, call: func(w *world, sc Scope, t *target) ([]string, error) {
+		_, err := w.s.UpdateAgentCommandByKey(w.ctx, sc, t.dev, "matrix-key")
+		return nil, err
+	}}
+	m["RetryPending"] = matrixCase{kind: byID, call: func(w *world, sc Scope, t *target) ([]string, error) {
+		_, err := w.s.RetryPending(w.ctx, sc, t.dev, "1.0.0")
+		return nil, err
+	}}
+}
