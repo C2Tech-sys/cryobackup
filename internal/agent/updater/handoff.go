@@ -31,9 +31,12 @@ import (
 //	rolling_back ──(guard: 3rd attempt failed)──▶ guard_failed
 //	installing | installed ──(old agent, deadline + 15 min, nothing happened)──▶ install_failed (reason internal)
 //
-//	(* only with the new version running.) The terminal phases install_failed,
-//	confirmed, rolled_back and guard_failed are reported by the agent that
-//	runs and then cleared: the record is removed.
+//	(* only with the new version running.) msiexec 0, 3010 and 1641 are
+//	success. The terminal phases install_failed, confirmed, rolled_back and
+//	guard_failed are reported by the agent that runs (persisted first, keyed
+//	on id + phase so a repeat reports nothing twice) and then cleared: the
+//	record is removed. A rolled_back whose uninstall or reinstall asked for a
+//	restart (3010, 1641) is kept, untouched, until the machine has restarted.
 
 // Phase is where a hand-off stands.
 type Phase string

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"syscall"
+	"time"
 )
 
 // errUnsupported: self-update installs Windows Installer packages; other
@@ -36,3 +37,6 @@ func (SCM) Stop(context.Context) error { return errUnsupported }
 
 // Start is not available off Windows.
 func (SCM) Start(context.Context) error { return errUnsupported }
+
+// BootTime is unknown off Windows (zero: no restart is waited for).
+func BootTime() time.Time { return time.Time{} }

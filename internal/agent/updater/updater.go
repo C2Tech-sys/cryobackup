@@ -105,6 +105,12 @@ type Options struct {
 	InstallPoll  time.Duration
 	Backoff      time.Duration
 	Rand         func() float64
+	// LockWait bounds the agent's wait for the hand-off lock; zero means
+	// agentLockWait.
+	LockWait time.Duration
+	// BootTime is when the machine started (a rollback whose msiexec asked
+	// for a restart is acted on only after it); nil means the platform's.
+	BootTime func() time.Time
 	// writeHook wraps the download's file writer (tests: a full disk).
 	writeHook func(io.Writer) io.Writer
 }
@@ -140,7 +146,8 @@ type Updater struct {
 	// retryStartup: Startup could not read the hand-off record (an I/O
 	// error); Run looks again.
 	retryStartup bool
-	badStatus    bool // a status that does not validate (logged once)
+	rebootLogged string // the hand-off whose wait for a restart was logged
+	badStatus    bool   // a status that does not validate (logged once)
 
 	kick        chan struct{}
 	kickForced  bool
@@ -175,6 +182,12 @@ func New(o Options) *Updater {
 	}
 	if o.Rand == nil {
 		o.Rand = rand.Float64
+	}
+	if o.LockWait <= 0 {
+		o.LockWait = agentLockWait
+	}
+	if o.BootTime == nil {
+		o.BootTime = BootTime
 	}
 	if o.OSBuild == nil {
 		o.OSBuild = OSBuild
@@ -497,10 +510,10 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 		return
 	}
 	u.mu.Lock()
-	busy := u.installing != nil || u.confirming != nil
+	busy := u.installing != nil || u.confirming != nil || u.retryStartup
 	u.mu.Unlock()
 	if busy {
-		return // a hand-off is under way: nothing new is looked for
+		return // a hand-off is under way, or its record unread: nothing new is looked for
 	}
 	resp, ok, err := u.o.Console.GetRelease(ctx, u.o.Trust.Version)
 	if err != nil {
@@ -665,7 +678,7 @@ func (u *Updater) Advance(ctx context.Context) {
 	}
 	u.mu.Lock()
 	t := u.target
-	if u.installing != nil || u.confirming != nil {
+	if u.installing != nil || u.confirming != nil || u.retryStartup {
 		t = nil
 	}
 	u.mu.Unlock()
@@ -990,8 +1003,19 @@ func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
 		ID: id, Phase: PhaseInstalling, From: running, To: t.m.Version, MSI: staged, MSISHA256: t.art.SHA256,
 		RollbackMSI: rb, RollbackSHA256: rbSum, HandoffAt: now, Deadline: now.Add(ConfirmWindow), Attempt: attempt, UpdatedAt: now,
 	}
-	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
-	err = p.withLock(lctx, func() error { return writeJSON(p.Handoff(), h) })
+	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
+	err = p.withLock(lctx, func() error {
+		// Never over a record that cannot be read, or one whose hand-off
+		// has not ended: only an ended (terminal) one is replaced.
+		old, have, rerr := p.readHandoff()
+		if rerr != nil {
+			return rerr
+		}
+		if have && !slices.Contains(phasesTerminal, old.Phase) {
+			return errHandoffLive
+		}
+		return writeJSON(p.Handoff(), h)
+	})
 	cancel()
 	if err != nil {
 		u.o.Log.Error("self-update: handoff.json could not be written", "err", err.Error())
@@ -1032,6 +1056,50 @@ func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
 	return true
 }
 
+// errRebootPending: the record waits for the restart its rollback asked for.
+var errRebootPending = errors.New("updater: the rollback waits for a restart")
+
+// errHandoffLive: a new hand-off found the record of one that has not ended.
+var errHandoffLive = errors.New("updater: another hand-off has not ended")
+
+// reportKey names one outcome of one hand-off in state.json (State.Handoff):
+// the id and the phase, so a second outcome of the same hand-off is reported
+// too.
+func reportKey(r Handoff) string { return r.ID + "/" + string(r.Phase) }
+
+// rebootPending: the guard's msiexec asked for a restart (3010 or 1641) and
+// the machine has not restarted since, so which version runs is not known
+// yet. Such a record is kept, and acted on after the restart.
+func (u *Updater) rebootPending(r Handoff) bool {
+	if r.Phase != PhaseRolledBack {
+		return false
+	}
+	asks := func(c *int) bool { return c != nil && (*c == exitSuccessRebootRequired || *c == exitRebootInitiated) }
+	if !asks(r.UninstallExitCode) && !asks(r.ReinstallExitCode) {
+		return false
+	}
+	boot := u.o.BootTime()
+	return !boot.IsZero() && boot.Before(r.UpdatedAt)
+}
+
+// waitForReboot keeps a rollback that waits for its restart: the record and
+// the files stay, runs are not held, nothing new starts, and the record is
+// looked at again (Run retries Startup; the restart starts a new process).
+func (u *Updater) waitForReboot(r Handoff) {
+	u.mu.Lock()
+	was := u.installing != nil
+	u.installing, u.confirming = nil, nil
+	if u.rebootLogged != r.ID {
+		u.rebootLogged = r.ID
+		u.o.Log.Warn("self-update: the rollback asked for a restart; its outcome is reported after the restart", "target", r.To)
+	}
+	u.retryStartup = true
+	u.mu.Unlock()
+	if was {
+		u.o.Host.Release()
+	}
+}
+
 // agentLockWait bounds the agent's wait for the hand-off lock. The guard
 // holds it through a rollback; an agent that cannot get it tries again at its
 // next poll or check-in.
@@ -1040,7 +1108,7 @@ const agentLockWait = 5 * time.Second
 // abortHandoff undoes a hand-off that did not reach Windows Installer.
 func (u *Updater) abortHandoff(ctx context.Context, t *target, h *Handoff, attempt int) {
 	u.deleteTasks(ctx)
-	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	_ = u.o.Paths.clearRecord(lctx, h.ID, []Phase{PhaseInstalling})
 	cancel()
 	_ = emptyDir(u.o.Paths.GuardDir())
@@ -1081,7 +1149,7 @@ func (u *Updater) PollInstall(ctx context.Context) {
 	r, ok, err := p.readHandoff()
 	switch {
 	case errors.Is(err, errParse):
-		lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+		lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 		removed, rerr := p.removeUnparsable(lctx)
 		cancel()
 		if !removed {
@@ -1119,13 +1187,17 @@ func (u *Updater) PollInstall(ctx context.Context) {
 		u.staleRollbackCheck(ctx, r)
 		return
 	}
+	if u.rebootPending(r) {
+		u.waitForReboot(r)
+		return
+	}
 	if slices.Contains(phasesTerminal, r.Phase) {
 		u.reportOld(ctx, r)
 		return
 	}
 	now := u.now()
 	if now.After(r.Deadline.Add(installGrace)) {
-		lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+		lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 		r2, _, err := p.transition(lctx, r.ID, []Phase{PhaseInstalling, PhaseInstalled}, now, func(h *Handoff) error {
 			h.Phase, h.Reason = PhaseInstallFailed, api.UpdateReasonInternal
 			return nil
@@ -1146,7 +1218,7 @@ func (u *Updater) staleRollbackCheck(ctx context.Context, r Handoff) {
 	if now.Sub(r.UpdatedAt) < staleRollback {
 		return
 	}
-	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	defer cancel()
 	_, _, err := u.o.Paths.transition(lctx, r.ID, []Phase{PhaseRollingBack}, now, func(h *Handoff) error {
 		if now.Sub(h.UpdatedAt) < staleRollback {
@@ -1175,10 +1247,24 @@ func (u *Updater) reportOld(ctx context.Context, r Handoff) {
 	}
 	reason := r.Reason
 	u.mu.Lock()
-	done := u.st.Handoff == r.ID
+	done := u.st.Handoff == reportKey(r)
 	var serr error
+	if done && r.Phase == PhaseRolledBack {
+		// Reported already; the no-retry record is applied whatever else
+		// was reported for this hand-off before.
+		if _, have := u.st.RolledBack[r.To]; !have {
+			if reason != api.UpdateReasonInstallFailed {
+				reason = api.UpdateReasonNotConfirmed
+			}
+			if u.st.RolledBack == nil {
+				u.st.RolledBack = map[string]api.UpdateReason{}
+			}
+			u.st.RolledBack[r.To] = reason
+			serr = u.saveLocked()
+		}
+	}
 	if !done {
-		u.st.Handoff = r.ID
+		u.st.Handoff = reportKey(r)
 		switch r.Phase {
 		case PhaseInstallFailed:
 			if reason == "" {
@@ -1205,9 +1291,9 @@ func (u *Updater) reportOld(ctx context.Context, r Handoff) {
 			u.o.Log.Error("self-update: the guard could not roll the update back and gave up", "target", r.To,
 				"reason", string(reason), "step", r.GuardStep, "exit_code", r.GuardExitCode, "attempts", r.GuardAttempts)
 			serr = u.failLocked(r.To, reason, r.Attempt, exit)
-		default: // confirmed, with the old version running
-			u.o.Log.Warn("self-update: a confirmed hand-off record found with the old version running; cleared", "target", r.To)
-			serr = u.saveLocked()
+		default: // confirmed, and yet the old version runs (put back by hand?)
+			u.o.Log.Warn("self-update: the update was confirmed, but the old version runs; reporting it as failed", "target", r.To)
+			serr = u.failLocked(r.To, api.UpdateReasonInternal, r.Attempt, nil)
 		}
 		if serr != nil {
 			u.st.Handoff = "" // not reported: the next poll tries again
@@ -1217,14 +1303,24 @@ func (u *Updater) reportOld(ctx context.Context, r Handoff) {
 	if serr != nil {
 		return
 	}
-	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	err := u.o.Paths.clearRecord(lctx, r.ID, []Phase{r.Phase})
 	cancel()
 	if err != nil && !errors.Is(err, errNoMatch) {
 		u.o.Log.Warn("self-update: the hand-off record could not be cleared; trying again", "err", err.Error())
 		return
 	}
+	if errors.Is(err, errNoMatch) && u.sameHandoffStillThere(r.ID) {
+		return // it moved to another phase meanwhile: the next poll reports that
+	}
 	u.endOld(ctx)
+}
+
+// sameHandoffStillThere reports whether the record still is hand-off id
+// (in whatever phase), or cannot be read: either way not ended.
+func (u *Updater) sameHandoffStillThere(id string) bool {
+	r, ok, err := u.o.Paths.readHandoff()
+	return err != nil || ok && r.ID == id
 }
 
 // endOld clears what the old agent's hand-off left and lets runs start.
@@ -1260,14 +1356,14 @@ func (u *Updater) Startup(ctx context.Context) {
 	if err := p.ensure(); err != nil {
 		u.o.Log.Error("self-update: the update folder cannot be created", "err", err.Error())
 	}
-	sctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	sctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	p.sweepTemp(sctx)
 	cancel()
 	running := u.o.Trust.Version
 	r, ok, err := p.readHandoff()
 	switch {
 	case errors.Is(err, errParse):
-		lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+		lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 		removed, rerr := p.removeUnparsable(lctx)
 		cancel()
 		if !removed {
@@ -1294,6 +1390,10 @@ func (u *Updater) Startup(ctx context.Context) {
 			_ = u.failLocked(cur.TargetVersion, api.UpdateReasonInternal, cur.Attempt, nil)
 		}
 		u.mu.Unlock()
+		return
+	}
+	if u.rebootPending(r) {
+		u.waitForReboot(r)
 		return
 	}
 	switch {
@@ -1341,14 +1441,20 @@ func (u *Updater) Startup(ctx context.Context) {
 func (u *Updater) clearStale(ctx context.Context, r Handoff) {
 	u.o.Log.Warn("self-update: a hand-off record this version has nothing to do with; clearing it",
 		"from", r.From, "to", r.To, "phase", string(r.Phase), "running", u.o.Trust.Version)
-	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	err := u.o.Paths.clearRecord(lctx, r.ID, []Phase{r.Phase})
 	cancel()
-	if err == nil {
-		u.deleteTasks(ctx)
-		_ = emptyDir(u.o.Paths.StagingDir())
-		_ = emptyDir(u.o.Paths.GuardDir())
+	if err != nil {
+		return
 	}
+	u.deleteTasks(ctx)
+	_ = emptyDir(u.o.Paths.StagingDir())
+	_ = emptyDir(u.o.Paths.GuardDir())
+	u.mu.Lock()
+	if cur := u.st.Status; cur != nil && cur.State == api.UpdateInstalling {
+		_ = u.failLocked(cur.TargetVersion, api.UpdateReasonInternal, cur.Attempt, nil)
+	}
+	u.mu.Unlock()
 }
 
 // confirm is the new version's confirmation (ADR 0041 decision 5), after its
@@ -1361,8 +1467,11 @@ func (u *Updater) clearStale(ctx context.Context, r Handoff) {
 func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 	p := u.o.Paths
 	var prev Phase
-	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
+	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	r, ok, err := p.transition(lctx, mine.ID, phasesConfirm, u.now(), func(h *Handoff) error {
+		if u.rebootPending(*h) {
+			return errRebootPending
+		}
 		prev = h.Phase
 		h.Phase = PhaseConfirmed
 		return nil
@@ -1370,6 +1479,9 @@ func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 	cancel()
 	switch {
 	case err == nil:
+	case errors.Is(err, errRebootPending):
+		u.waitForReboot(r)
+		return
 	case errors.Is(err, errNoMatch) && ok && r.ID == mine.ID && r.Phase == PhaseRollingBack:
 		u.o.Log.Warn("self-update: the guard is rolling this version back; not confirming")
 		u.staleRollbackCheck(ctx, r)
@@ -1402,11 +1514,12 @@ func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 // the Event Log.
 func (u *Updater) finishConfirm(ctx context.Context, r Handoff, prev Phase) {
 	p := u.o.Paths
+	key := r.ID + "/" + string(PhaseConfirmed)
 	u.mu.Lock()
-	done := u.st.Handoff == r.ID
+	done := u.st.Handoff == key
 	var serr error
 	if !done {
-		u.st.Handoff = r.ID
+		u.st.Handoff = key
 		u.st.Forced, u.st.NextAttempt = "", time.Time{}
 		if serr = u.setLocked(r.To, api.UpdateUpdated, "", r.Attempt, nil); serr != nil {
 			u.st.Handoff = ""
@@ -1425,27 +1538,41 @@ func (u *Updater) finishConfirm(ctx context.Context, r Handoff, prev Phase) {
 		u.o.Log.Info("self-update: updated and confirmed", "from", r.From, "to", r.To)
 		u.o.Event("info", EventUpdated, msgUpdated(r.To))
 	}
-	u.deleteTasks(ctx)
-	if _, err := os.Stat(r.MSI); err == nil {
-		dst := filepath.Join(p.CurrentDir(), filepath.Base(r.MSI))
-		_ = removeFile(dst)
-		if err := os.Rename(r.MSI, dst); err != nil {
-			u.o.Log.Warn("self-update: the new MSI could not be kept as the rollback copy; the next update needs the RMM installer once", "err", err.Error())
-		} else if entries, err := os.ReadDir(p.CurrentDir()); err == nil {
-			for _, e := range entries {
-				if e.Name() != filepath.Base(dst) {
-					_ = os.RemoveAll(filepath.Join(p.CurrentDir(), e.Name()))
+	// The clean-up runs under the lock, on the record read again: only a
+	// record that still is this hand-off, confirmed, lets anything go.
+	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
+	err := p.withLock(lctx, func() error {
+		cur, ok, err := p.readHandoff()
+		if err != nil {
+			return err
+		}
+		if !ok || cur.ID != r.ID || cur.Phase != PhaseConfirmed {
+			return errNoMatch
+		}
+		u.deleteTasks(ctx)
+		if _, err := os.Stat(r.MSI); err == nil {
+			dst := filepath.Join(p.CurrentDir(), filepath.Base(r.MSI))
+			_ = removeFile(dst)
+			if err := os.Rename(r.MSI, dst); err != nil {
+				u.o.Log.Warn("self-update: the new MSI could not be kept as the rollback copy; the next update needs the RMM installer once", "err", err.Error())
+			} else if entries, err := os.ReadDir(p.CurrentDir()); err == nil {
+				for _, e := range entries {
+					if e.Name() != filepath.Base(dst) {
+						_ = os.RemoveAll(filepath.Join(p.CurrentDir(), e.Name()))
+					}
 				}
 			}
 		}
-	}
-	_ = emptyDir(p.StagingDir())
-	_ = emptyDir(p.GuardDir())
-	lctx, cancel := context.WithTimeout(ctx, agentLockWait)
-	err := p.clearRecord(lctx, r.ID, []Phase{PhaseConfirmed})
+		_ = emptyDir(p.StagingDir())
+		_ = emptyDir(p.GuardDir())
+		return removeFile(p.Handoff())
+	})
 	cancel()
 	if err != nil && !errors.Is(err, errNoMatch) {
-		u.o.Log.Warn("self-update: the confirmed hand-off record could not be removed; trying again", "err", err.Error())
+		u.o.Log.Warn("self-update: the confirmed hand-off could not be cleaned up; trying again", "err", err.Error())
+		return
+	}
+	if errors.Is(err, errNoMatch) && u.sameHandoffStillThere(r.ID) {
 		return
 	}
 	u.mu.Lock()

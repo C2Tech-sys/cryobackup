@@ -61,6 +61,8 @@ type InstallOptions struct {
 	BusyWait       time.Duration
 	// Sleep waits d or until ctx ends; nil = a real timer.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// LockWait bounds the wait for the hand-off lock; zero means lockWait.
+	LockWait time.Duration
 }
 
 func (o *InstallOptions) defaults() {
@@ -84,6 +86,9 @@ func (o *InstallOptions) defaults() {
 	}
 	if o.BusyWait <= 0 {
 		o.BusyWait = defaultBusyWait
+	}
+	if o.LockWait <= 0 {
+		o.LockWait = lockWait
 	}
 	if o.Sleep == nil {
 		o.Sleep = func(ctx context.Context, d time.Duration) error {
@@ -147,7 +152,7 @@ func RunInstall(ctx context.Context, o InstallOptions, id string) error {
 		code = o.msiexec(ctx, "/i", h.MSI, "/qn", "/norestart", "/l*v", p.installLog(h.To))
 	}
 	o.Log.Info("update-install: msiexec returned", "exit_code", code)
-	lctx, cancel := context.WithTimeout(ctx, lockWait)
+	lctx, cancel := context.WithTimeout(ctx, o.LockWait)
 	defer cancel()
 	// The new version may have confirmed itself already (Windows Installer
 	// starts the service before msiexec returns), or the guard taken over:
@@ -227,7 +232,7 @@ func RunGuard(ctx context.Context, o InstallOptions, id string) (GuardOutcome, e
 			return GuardEarly, nil
 		}
 	}
-	lctx, cancel := context.WithTimeout(ctx, lockWait)
+	lctx, cancel := context.WithTimeout(ctx, o.LockWait)
 	defer cancel()
 	out := GuardNothing
 	var gerr error
@@ -334,18 +339,8 @@ func rollBack(ctx context.Context, o InstallOptions, h *Handoff) (GuardOutcome, 
 	return GuardRolledBack, nil
 }
 
-// writeRetry writes a record, trying a failed write (a rename held up for a
-// moment) a few times.
-func writeRetry(path string, v any) error {
-	var err error
-	for i := 0; i < 5; i++ {
-		if err = writeJSON(path, v); err == nil {
-			return nil
-		}
-		time.Sleep(time.Duration(i+1) * 100 * time.Millisecond)
-	}
-	return err
-}
+// writeRetry writes a record (writeJSON already retries a failed rename).
+func writeRetry(path string, v any) error { return writeJSON(path, v) }
 
 func deleteTasks(ctx context.Context, o InstallOptions) {
 	for _, name := range []string{TaskInstall, TaskGuard} {

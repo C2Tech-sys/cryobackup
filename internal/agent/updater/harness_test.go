@@ -395,6 +395,7 @@ type fixture struct {
 	exe     string
 	msi     []byte
 	osBuild int
+	boot    time.Time
 	log     *bytes.Buffer
 	u       *Updater
 	opts    Options
@@ -412,7 +413,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		t: t, key: newKey(t), paths: Paths{Layout: l}, console: newFakeConsole(t),
 		host: &fakeHost{window: true}, auth: &fakeAuth{}, tasks: &fakeTasks{}, ev: &events{},
-		clock: &fakeClock{now: t0}, osBuild: 26100, log: &bytes.Buffer{},
+		clock: &fakeClock{now: t0}, osBuild: 26100, log: &bytes.Buffer{}, boot: t0.Add(-24 * time.Hour),
 	}
 	f.exe = filepath.Join(t.TempDir(), "cryo-agent.exe")
 	if err := os.WriteFile(f.exe, []byte("the running agent executable"), 0o600); err != nil {
@@ -435,7 +436,8 @@ func (f *fixture) options(version string) Options {
 		Console: f.console.client(f.t), Host: f.host, Auth: f.auth, MSIVersion: fakeMSIVersion, Tasks: f.tasks,
 		OSBuild: func() int { return f.osBuild }, Executable: func() (string, error) { return f.exe, nil },
 		Clock: f.clock.Now, Log: slog.New(slog.NewTextHandler(f.log, nil)), Event: f.ev.add,
-		Rand: func() float64 { return 0.5 },
+		Rand: func() float64 { return 0.5 }, LockWait: 100 * time.Millisecond,
+		BootTime: func() time.Time { return f.boot },
 	}
 }
 

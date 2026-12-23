@@ -48,6 +48,7 @@ func TestReportIsPersistedBeforeTheRecordIsCleared(t *testing.T) {
 	f := newFixture(t)
 	f.toInstalling()
 	f.setPhase(PhaseRolledBack, func(h *Handoff) { h.Reason = api.UpdateReasonNotConfirmed })
+	id := f.record().ID
 	restore := failWrites(t, fileState)
 	f.u.PollInstall(context.Background())
 	if !fileExists(f.paths.Handoff()) || len(f.tasks.live()) != 2 || !f.host.isHeld() {
@@ -67,7 +68,7 @@ func TestReportIsPersistedBeforeTheRecordIsCleared(t *testing.T) {
 	}
 	// A restart in which the record was left (a crash after the state was
 	// written) reports nothing twice.
-	_ = writeJSON(f.paths.Handoff(), Handoff{ID: f.u.st.Handoff, Phase: PhaseRolledBack, From: testRunning, To: testTarget, Reason: api.UpdateReasonNotConfirmed})
+	_ = writeJSON(f.paths.Handoff(), Handoff{ID: id, Phase: PhaseRolledBack, From: testRunning, To: testTarget, Reason: api.UpdateReasonNotConfirmed})
 	f.restart(testRunning)
 	f.u.Startup(context.Background())
 	if f.ev.count(EventRolledBack) != 1 || fileExists(f.paths.Handoff()) {

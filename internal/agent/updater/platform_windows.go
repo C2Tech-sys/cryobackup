@@ -183,3 +183,15 @@ func waitState(ctx context.Context, h *mgr.Service, want svc.State) error {
 		}
 	}
 }
+
+var procGetTickCount64 = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetTickCount64")
+
+// BootTime is when Windows started: now minus GetTickCount64. Zero when it
+// cannot be read.
+func BootTime() time.Time {
+	if procGetTickCount64.Find() != nil {
+		return time.Time{}
+	}
+	ms, _, _ := procGetTickCount64.Call()
+	return time.Now().Add(-time.Duration(ms) * time.Millisecond)
+}

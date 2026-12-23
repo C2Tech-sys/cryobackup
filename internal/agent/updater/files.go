@@ -92,7 +92,7 @@ type State struct {
 // readJSON reads one record. ok is false when the file does not exist; a
 // file that does not parse is an error.
 func readJSON(path string, v any) (ok bool, err error) {
-	b, err := os.ReadFile(path) //nolint:gosec // a fixed name under the protected state directory
+	b, err := readFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -109,6 +109,9 @@ func readJSON(path string, v any) (ok bool, err error) {
 // one that could not be read (an I/O error: try again later, keep it).
 var errParse = errors.New("updater: a record is not valid JSON")
 
+// readFile reads a record (a variable so tests can make a read fail).
+var readFile = os.ReadFile
+
 // writeFile writes a record atomically: a temporary file, flushed, renamed
 // over the path. A variable so tests can make a write fail.
 var writeFile = config.WriteFileAtomic
@@ -119,8 +122,20 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(path, append(b, '\n'), 0o600)
+	// A rename over a file a scanner or reader holds open fails on Windows
+	// for a moment: a few short retries before the failure is returned.
+	for i := 0; ; i++ {
+		err = writeFile(path, append(b, '\n'), 0o600)
+		if err == nil || i == 4 {
+			return err
+		}
+		time.Sleep(time.Duration(i+1) * writeRetryDelay)
+	}
 }
+
+// writeRetryDelay is the first pause between write attempts (a variable for
+// tests).
+var writeRetryDelay = 100 * time.Millisecond
 
 // removeFile removes a file; a file that is not there is not an error.
 func removeFile(path string) error {
