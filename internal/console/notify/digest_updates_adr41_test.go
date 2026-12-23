@@ -26,30 +26,36 @@ func TestDigestListsAgentUpdateWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := "[UPDATE FAILED] SUMMIT-PC-01: the update to 1.5.0 failed: the downloaded MSI is not the file that was signed (its SHA-256 differs)."
-	rolled := "[ROLLED BACK] SUMMIT-PC-02: the update to 1.5.0 was rolled back: the new version never checked in, so it was removed and the previous version reinstalled. Not retried until you press Retry update on the device page."
+	rolled := "[ROLLED BACK] SUMMIT-PC-02: the update to 1.5.0 was rolled back: the new version never checked in, so it was removed and the previous version reinstalled. It is not offered to this device again until Retry update is pressed on the device page (shown there if already pressed)."
 	for _, want := range []string{"\nAgent updates\n  Summit Eye Care\n", failed, rolled, "Agent updates: 2 failed or rolled back.",
-		"All 3 devices backed up. 2 agent updates need attention."} {
+		"3 of 3 devices backed up. 2 agent updates need attention."} {
 		if !strings.Contains(c.Text, want) {
 			t.Errorf("text part lacks %q:\n%s", want, c.Text)
 		}
 	}
-	// A rollback whose release is the device's target again was retried: the line says so instead.
-	v.Devices[1].Detail.ExpectedVersion = "1.5.0"
-	r, err := RenderDigest(v, nil, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(r.Text, "reinstalled. Retry requested, waiting for the agent to report.") || strings.Contains(r.Text, "press Retry update") {
-		t.Errorf("a retried rollback:\n%s", r.Text)
+	// The digest has no evidence of a retry, so the rolled-back line is the same true sentence for a
+	// device pinned to the blocked release (its expected version is the pin), one that follows its
+	// ring (expected is another release), and one whose block a retry cleared (expected is the
+	// rolled-back release again): it never claims a retry, and never says none was pressed.
+	for _, expected := range []string{"1.5.0", "1.4.2", ""} {
+		v.Devices[1].Detail.ExpectedVersion = expected
+		r, err := RenderDigest(v, nil, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(r.Text, rolled) || strings.Contains(r.Text, "Retry requested") || strings.Contains(r.Text, "Not retried") {
+			t.Errorf("expected version %q: the rolled-back line is not the true one:\n%s", expected, r.Text)
+		}
 	}
 	if strings.Contains(c.Text, "SUMMIT-PC-03:") {
 		t.Errorf("an update in progress is listed:\n%s", c.Text)
 	}
-	if !strings.Contains(c.Subject, "all clear, 3 devices backed up, 2 agent update warnings") {
+	// Like a MISSED device (ADR 0040), a warning without an alarm keeps "all clear" out of the subject.
+	if !strings.HasSuffix(c.Subject, ": 3 of 3 devices backed up, 2 agent update warnings") || strings.Contains(strings.ToLower(c.Subject), "all clear") {
 		t.Errorf("subject %q", c.Subject)
 	}
 	for _, want := range []string{"Agent updates", "UPDATE FAILED", "ROLLED BACK", "the update to 1.5.0 failed: the downloaded MSI",
-		"Not retried until you press Retry update on the device page.", "SUMMIT-PC-02"} {
+		"It is not offered to this device again until Retry update is pressed on the device page (shown there if already pressed).", "SUMMIT-PC-02"} {
 		if !strings.Contains(c.HTML, want) {
 			t.Errorf("HTML part lacks %q", want)
 		}

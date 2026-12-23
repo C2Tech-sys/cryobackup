@@ -148,11 +148,11 @@ func updateDigestLines(ls []state.DigestUpdateLine) []digestUpdateGroup {
 			u.Text += ": " + why
 		}
 		u.Text += "."
-		switch {
-		case l.State == state.UpdateStateRolledBack && l.RetryRequested:
-			u.Text += " Retry requested, waiting for the agent to report."
-		case l.State == state.UpdateStateRolledBack:
-			u.Text += " Not retried until you press Retry update on the device page."
+		if l.State == state.UpdateStateRolledBack {
+			// True whether or not a retry was already pressed: the digest's facts carry no evidence of
+			// one (a pin names its version whether or not it is blocked), so it says the rule and
+			// leaves the answer to the device page, which reads the device's commands.
+			u.Text += " It is not offered to this device again until Retry update is pressed on the device page (shown there if already pressed)."
 		}
 		g := &out[len(out)-1]
 		g.Lines = append(g.Lines, u)
@@ -468,6 +468,12 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 	case len(rest) > 0: // an exception (a device in another state than OK): never "all clear"
 		summary = strconv.Itoa(backedUp) + " of " + strconv.Itoa(p.Checked) + " devices backed up, " + strings.Join(rest, ", ")
 		p.Title = strconv.Itoa(backedUp) + " of " + strconv.Itoa(p.Checked) + " devices backed up. " + upperFirst(strings.Join(rest, ", ")) + "."
+	case len(d.Updates) > 0:
+		// Failed or rolled-back agent updates on an otherwise clear day: like a MISSED device (ADR 0040),
+		// a warning that raises no alarm still keeps "all clear" out of the subject and the headline,
+		// which state the counts; the update count is added below.
+		summary = strconv.Itoa(backedUp) + " of " + strconv.Itoa(p.Checked) + " devices backed up"
+		p.Title = summary + "."
 	case len(left) == 0 && backedUp == p.Checked:
 		p.Level = "success"
 		summary = "all clear, " + count(p.Checked, "device", "devices") + " backed up"
@@ -485,8 +491,8 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 		p.Title += " " + upperFirst(strings.Join(left, ", ")) + "."
 	}
 	// Failed and rolled-back agent updates (ADR 0041 decision 6) are warnings: they are said in the
-	// headline and the subject, and a day that is otherwise all clear is not shown green, but they
-	// raise no alarm and change no state.
+	// headline and the subject, and a day that is otherwise all clear is neither shown green nor
+	// called "all clear" (the case above), but they raise no alarm and change no state.
 	p.Updates = updateDigestLines(d.Updates)
 	if n := len(d.Updates); n > 0 {
 		summary += ", " + count(n, "agent update warning", "agent update warnings")
