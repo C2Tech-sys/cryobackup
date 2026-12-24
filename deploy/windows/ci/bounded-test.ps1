@@ -45,11 +45,13 @@ try {
     $r = Invoke-Bounded (Join-Path $tmp 'missing.exe') 'x' 5
     Check ($r.Error -and $null -eq $r.Code -and -not $r.TimedOut) 'a program that cannot be started is an error without an exit code'
 
-    # Invoke-BoundedOutput: the output comes back, however much it is.
+    # Invoke-BoundedOutput: the output comes back, also when it is more than a pipe's
+    # buffer (64 KB) holds: 1000 lines of about 90 bytes on each stream. Not many more:
+    # each line is its own write, and a CI runner managed only about 300 a second.
     $mine = Join-Path ([IO.Path]::GetTempPath()) 'cryo-tool-*'
     $before = @(Get-ChildItem -Path $mine).Count
-    $r = Invoke-BoundedOutput $ps '-NoProfile -Command "foreach ($i in 1..20000) { [Console]::Out.WriteLine(''out '' + $i + '' '' + (''x'' * 80)); [Console]::Error.WriteLine(''err '' + $i + '' '' + (''x'' * 80)) }; exit 3"' 90
-    Check ($r.Code -eq 3 -and -not $r.TimedOut -and $r.Out.Count -eq 40000 -and $r.Out[0] -like 'out 1 *' -and $r.Out[19999] -like 'out 20000 *' -and $r.Out[39999] -like 'err 20000 *') "a long output does not block and comes back whole, errors last (exit $($r.Code), $($r.Out.Count) lines)"
+    $r = Invoke-BoundedOutput $ps '-NoProfile -Command "foreach ($i in 1..1000) { [Console]::Out.WriteLine(''out '' + $i + '' '' + (''x'' * 80)); [Console]::Error.WriteLine(''err '' + $i + '' '' + (''x'' * 80)) }; exit 3"' 90
+    Check ($r.Code -eq 3 -and -not $r.TimedOut -and $r.Out.Count -eq 2000 -and $r.Out[0] -like 'out 1 *' -and $r.Out[999] -like 'out 1000 *' -and $r.Out[1999] -like 'err 1000 *') "a long output does not block and comes back whole, errors last (exit $($r.Code), $($r.Out.Count) lines)"
 
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $r = Invoke-BoundedOutput $ps '-NoProfile -Command "Write-Output $PID; Start-Sleep -Seconds 120"' 8
