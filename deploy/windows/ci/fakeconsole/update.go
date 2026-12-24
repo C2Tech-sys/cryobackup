@@ -162,8 +162,12 @@ func (c *console) device(next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "refused", http.StatusUnauthorized)
 			return
 		}
+		version := r.Header.Get(api.HeaderAgentVersion)
+		if version == "" {
+			version = "unknown" // Windows PowerShell 5.1 cannot read an empty JSON name
+		}
 		c.mu.Lock()
-		c.st.Requests[r.Header.Get(api.HeaderAgentVersion)]++
+		c.st.Requests[version]++
 		c.mu.Unlock()
 		next(w, r)
 	}
