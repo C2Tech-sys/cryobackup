@@ -30,10 +30,12 @@ try {
     Set-Content -LiteralPath $native -Value '@echo Submitting digest& @exit /b 1'
     $unsigned = Join-Path $tmp 'unsigned.dll'
     Set-Content -LiteralPath $unsigned -Value 'not signed'
-    $restic = Join-Path $tmp 'restic.exe'
-    Set-Content -LiteralPath $restic -Value 'x'
     # Any file Windows calls validly signed; it is only read.
     $signed = Join-Path $PSHOME 'powershell.exe'
+    # A validly signed file under restic's name: only the refusal can make this one a failure.
+    $restic = Join-Path $tmp 'restic.exe'
+    Copy-Item -LiteralPath $signed -Destination $restic
+    if ((Get-AuthenticodeSignature -LiteralPath $restic).Status -ne 'Valid') { Say 'FAIL: the copy named restic.exe is not validly signed, so its case proves nothing'; $failed++ }
 
     Test-Sign $true  $prints $signed 'a signer that prints and succeeds, on a validly signed file, is a success'
     Test-Sign $false $fails $signed 'a script signer that prints and fails is a failure'
