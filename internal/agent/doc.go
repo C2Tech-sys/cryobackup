@@ -195,6 +195,17 @@
 // writes it, so a stop that could not close the run leaves it to the next
 // start. A cancelled backup writes none.
 //
+// # A journal that fails (ADR 0042, journal_hold.go)
+//
+// Whether a backup is due comes from the journal's rows, so a journal that
+// cannot be read or written holds every scheduled start instead of making each
+// one look due: until a read works, or, after a lost row, for 1 to 30 minutes
+// until the next try. Back up now is tried once per press, and no self-update is
+// installed. The second failure in a row writes Event Log 1014 and puts
+// backups_blocked = journal into the heartbeat, which reports a changed state
+// directory, a missing repository key and a refused restic binary in the same
+// field.
+//
 // # Trust boundary of the secrets
 //
 // The secrets are protected with machine-scope DPAPI: any process on this
