@@ -374,6 +374,68 @@ func TestDeviceAgentUpdatesBlock(t *testing.T) {
 	mustContain(t, "self-update off", e.page("/devices/"+dev+"/settings", 200), "No self-update.", "This agent was built without a release key; update it with your RMM.")
 }
 
+// The device page's Retry when an Update now of the same version is still queued: the retry
+// coalesces with it, and a double submit (the same key) lands on the first one's answer. A key that
+// Update now already used is refused, and the block and its button stay.
+func TestDeviceRetryWithAnUpdateNowInFlight(t *testing.T) {
+	t.Parallel()
+	e, _ := updatesEnv(t, nil, nil)
+	e.login()
+	dev := e.dev["DR-OFFICE-PC"]
+	post := func(action, key string) string {
+		t.Helper()
+		res, _ := e.post("/ui/devices/"+dev+"/update/"+action, url.Values{"version": {"1.5.0"}, "key": {key}}, false)
+		if res.StatusCode != 303 {
+			t.Fatalf("%s %s: %d", action, key, res.StatusCode)
+		}
+		return res.Header.Get("Location")
+	}
+	rollBack := func(attempt int) {
+		t.Helper()
+		out, err := e.st.AgentRecordUpdateStatus(context.Background(), dev, store.UpdateReport{TargetVersion: "1.5.0", State: "rolled_back",
+			Reason: "not_confirmed", Attempt: attempt, Since: e.now})
+		if err != nil || !out.Blocked {
+			t.Fatalf("roll back: %+v %v", out, err)
+		}
+	}
+	blocked := func() bool {
+		t.Helper()
+		return strings.Contains(e.page("/devices/"+dev+"/settings", 200), ">Retry update</button>")
+	}
+	post("pin", "")
+	if loc := post("now", "now-1"); !strings.Contains(loc, "cmd=upd_now") {
+		t.Fatalf("update now: %s", loc)
+	}
+	rollBack(1)
+
+	loc := post("retry", "now-1")
+	if !strings.Contains(loc, "cmd=err_upd_key") {
+		t.Errorf("a retry with Update now's key: %s", loc)
+	}
+	mustContain(t, "refused key", e.page(loc, 200), "Not retried.")
+	if !blocked() || countAudits(t, e, "device.update.retry", dev) != 0 {
+		t.Error("a refused retry changed something")
+	}
+
+	for i := 0; i < 2; i++ { // the second is the double submit
+		if loc = post("retry", "r-1"); !strings.Contains(loc, "cmd=upd_retry") {
+			t.Fatalf("submit %d: %s", i+1, loc)
+		}
+	}
+	mustContain(t, "retry waiting", e.page(loc, 200), "Retry requested for 1.5.0, waiting for the agent to report.")
+	if n := countAudits(t, e, "device.update.retry", dev); n != 1 {
+		t.Errorf("%d device.update.retry rows after a double submit, want 1", n)
+	}
+	// A second rollback: the old key never clears the new block, a new one does.
+	rollBack(2)
+	if loc = post("retry", "r-1"); !strings.Contains(loc, "cmd=upd_retry") || !blocked() {
+		t.Errorf("the old key after a second rollback: %s, blocked %v", loc, blocked())
+	}
+	if loc = post("retry", "r-2"); !strings.Contains(loc, "cmd=upd_retry") || blocked() {
+		t.Errorf("a new key after a second rollback: %s, blocked %v", loc, blocked())
+	}
+}
+
 // nowButton is the enabled Update now button (a disabled one says why beside it).
 const nowButton = `type="submit" aria-describedby="upd-now-help">Update now</button>`
 

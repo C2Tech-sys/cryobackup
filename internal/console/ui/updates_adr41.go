@@ -116,6 +116,7 @@ var updateNotices = map[string]CauseView{
 	"err_upd_pin":         {Class: ClassCrit, Title: "Not pinned.", Text: "Pin a registered release that is not withdrawn, or choose Follow ring."},
 	"err_upd_no_target":   {Class: ClassWarn, Title: "Nothing to update to.", Text: "No release is offered to this device: none is registered for its ring, every one is withdrawn or rolled back here, or its pin is not offered."},
 	"err_upd_not_blocked": {Class: ClassInfo, Title: "Nothing to retry.", Text: "That release did not roll back on this device. Use Update now to ask it to update."},
+	"err_upd_key":         {Class: ClassWarn, Title: "Not retried.", Text: "This form was already used for another action, so nothing was changed. Press Retry update on this page."},
 }
 
 var releaseNotices = map[string]CauseView{
@@ -248,8 +249,8 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 			Text: b.Version + " rolled back on this device (" + state.UpdateReasonWords(b.Reason) + "). It is not offered here again until you press Retry update."})
 	}
 	// ADR 0041 decision 5: a rolled_back report with no block. The page claims a retry only on
-	// positive evidence, an update_agent command for that version queued after the console recorded
-	// the rollback and still pending (store.RetryPending); otherwise it says what it knows.
+	// positive evidence, a retry of that version recorded since the rollback whose command is still
+	// pending (store.RetryPending); otherwise it says what it knows.
 	if u.State == state.UpdateStateRolledBack && release.IsRelease(u.TargetVersion) && !blocked[u.TargetVersion] {
 		pending, err := s.Store.RetryPending(ctx, p.Scope, dev.ID, u.TargetVersion)
 		if err != nil {
@@ -426,13 +427,18 @@ func (s *Service) deviceRetryPost(w http.ResponseWriter, r *http.Request) {
 	}
 	version := strings.TrimSpace(r.PostFormValue("version"))
 	key := formKey(r)
-	// A double submit lands on the first one's answer: a key that already queued this retry is
-	// answered as done before the block is judged (the first submit cleared it), and the store is
-	// not asked again (a new rollback since must stay blocked until a new retry).
-	if prev, err := s.Store.UpdateAgentCommandByKey(r.Context(), p.Scope, id, key); err != nil {
+	// A double submit lands on the first one's answer: a key that already made this retry is
+	// answered as done before the block is judged (the first submit cleared it). A new rollback
+	// since then stays blocked until a new retry.
+	prev, err := s.Store.RetryByKey(r.Context(), p.Scope, id, version, key)
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		back(w, r, id, "settings", "err_upd_key")
+		return
+	case err != nil:
 		s.storeFailed(w, r, p, err)
 		return
-	} else if prev != nil && adminapi.CommandVersion(prev) == version {
+	case prev != nil:
 		back(w, r, id, "settings", "upd_retry")
 		return
 	}
@@ -459,6 +465,8 @@ func (s *Service) deviceRetryPost(w http.ResponseWriter, r *http.Request) {
 		back(w, r, id, "settings", "upd_retry")
 	case errors.Is(err, store.ErrDeviceRetired):
 		back(w, r, id, "settings", "err_retired")
+	case errors.Is(err, store.ErrConflict): // the key was spent since the read above
+		back(w, r, id, "settings", "err_upd_key")
 	case len(store.FieldErrors(err)) > 0, errors.Is(err, store.ErrInvalid):
 		back(w, r, id, "settings", "err_invalid")
 	default:

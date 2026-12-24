@@ -1494,9 +1494,14 @@ paths:
         are). 409 `not_blocked` when the version did not roll back on the device (use Update
         now); 409 `updates_off` while agent updates are off. A repeat with the Idempotency-Key of
         an earlier retry on the device is answered with that retry's command (200, `unblocked`
-        false) before the block is judged, with or without `version`; the same key naming another
-        version is a 409. Audit rows `device.update.retry` and `command.queue`. Operator role,
-        inside the caller's scope.
+        false) before the block is judged, with or without `version`, also when that retry
+        coalesced with a command in flight; it changes nothing, so a release that rolled back again
+        since then stays blocked until a retry with a new key. The same key naming another version,
+        or a key already used for another command on the device, is a 409 `conflict` and changes
+        nothing. Audit rows: `device.update.retry` for every retry carried out (`version`,
+        `command_id`, `unblocked`, and `idempotency_sha256`, the SHA-256 of the key, when one was
+        sent) and `command.queue` when a command was queued. Operator role, inside the caller's
+        scope.
       x-min-role: OP
       parameters:
         - {$ref: '#/components/parameters/Id'}
