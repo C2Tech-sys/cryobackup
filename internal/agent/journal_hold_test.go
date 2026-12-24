@@ -95,9 +95,17 @@ func (h *holdRig) settle() {
 	}
 }
 
-// want settles and checks the number of tries.
+// ended waits until no run is active: a run that fails at its end has failed
+// by then, so the test may move the clock.
+func (h *holdRig) ended() {
+	h.t.Helper()
+	waitFor(h.t, "the end of the run", 20*time.Second, updateHost{h.a}.Idle)
+}
+
+// want lets the active run end, settles and checks the number of tries.
 func (h *holdRig) want(what string, n int) {
 	h.t.Helper()
+	h.ended()
 	h.settle()
 	if got := h.tries(); got != n {
 		h.t.Fatalf("%s: %d backups tried, want %d", what, got, n)
@@ -164,6 +172,7 @@ func TestARefusedStartWhoseRowIsLostIsHeld(t *testing.T) {
 	h.breakIt(breakInserts)
 	h.forward(25 * time.Hour)
 	waitFor(t, "the refused start", 20*time.Second, func() bool { return refused() >= 1 })
+	h.ended()
 	h.settle()
 	if n := refused(); n != 1 {
 		t.Fatalf("%d refused starts, want 1 and then a hold", n)
@@ -246,7 +255,7 @@ func TestTheJournalAlarmIsWrittenOncePerEpisode(t *testing.T) {
 				h.forward(31 * time.Minute)
 				waitFor(t, "the end of the episode in the log", 20*time.Second, func() bool { return ended() == episode })
 				waitFor(t, "a heartbeat without the reason", 20*time.Second, func() bool { return h.lastBlocked() == "" })
-				waitFor(t, "idle", 20*time.Second, updateHost{h.a}.Idle)
+				h.ended()
 			}
 			for _, l := range h.ev.with(1014) {
 				if !strings.HasPrefix(l, "error 1014 ") {
@@ -268,7 +277,6 @@ func TestBackupNowIsTriedOncePerPressWhileTheJournalFails(t *testing.T) {
 			for press := 1; press <= 2; press++ {
 				h.fc.enqueue(command(press, api.CommandBackupNow, ""))
 				h.waitTries("the press", press)
-				waitFor(t, "the end of the press's run", 20*time.Second, updateHost{h.a}.Idle)
 				h.want("after the press", press)
 			}
 			if f.name != "reads" {
