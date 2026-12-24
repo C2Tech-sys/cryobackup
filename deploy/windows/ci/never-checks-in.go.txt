@@ -1,0 +1,24 @@
+// Not part of the product, and not compiled by "go build ./...": the name ends
+// in .txt. selfupdate-build.ps1 adds it to cmd/cryo-agent of ONE throwaway build
+// with "go build -overlay" (nothing in the tree changes), which makes the
+// deliberately broken release the guard has to roll back.
+//
+// That build installs, configures and starts like any other (the MSI's
+// msi-configure step is untouched), and its service says Running and obeys a
+// stop. It just never does anything: no agent is created, so no check-in ever
+// reaches the console and the update is never confirmed.
+package main
+
+import (
+	"context"
+
+	"github.com/c2tech-sys/cryobackup/internal/agent/service"
+)
+
+func init() {
+	runService = func(h service.Host) error {
+		h.Run = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		h.OnEvent = nil
+		return service.Run(h)
+	}
+}

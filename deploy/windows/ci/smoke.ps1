@@ -10,8 +10,14 @@
 #   $env:CRYO_SMOKE_CONSOLE     fakeconsole.exe (deploy/windows/ci/fakeconsole)
 #   $env:CRYO_SMOKE_LOGS        folder for the MSI logs (uploaded by CI)
 #
+# Every msiexec, wrapper, sc.exe and "cryo-agent status" run has a time limit
+# (bounded.ps1). One that runs out of it ends the script: it names the step, writes
+# hang-facts.txt and copies the agent's logs into the logs folder. Only one step
+# can hang per run, so the worst case is a normal run (under 2 minutes) plus one
+# limit, inside the CI job's 20.
+#
 # Exit codes: 0 every check passed, 1 not elevated or the machine is not clean,
-# 2 bad input, 6 a check failed.
+# 2 bad input, 6 a check failed or a step ran out of its time.
 
 $Msi1    = $env:CRYO_SMOKE_MSI1
 $Msi2    = $env:CRYO_SMOKE_MSI2
@@ -27,8 +33,15 @@ $EventKey    = 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\Cry
 $ConsolePort = 18080
 $Wrapper     = Join-Path $PSScriptRoot '..\rmm\install-cryobackup.ps1'
 $Started     = Get-Date
+# Seconds. A normal msiexec run here takes under 10; an enrollment that finds the
+# console busy retries for up to 180 inside the MSI. The wrapper runs one MSI and
+# then waits up to 60 for the service.
+$MsiLimit     = 300
+$WrapperLimit = 360
+$ToolLimit    = 30     # sc.exe, cryo-agent status
 
 . (Join-Path $PSScriptRoot '..\pin.ps1')
+. (Join-Path $PSScriptRoot 'bounded.ps1')
 $script:failed = 0
 function Say($m)  { Write-Host "smoke: $m" }
 function Bad($m)  { Write-Host "smoke: FAIL: $m"; $script:failed++ }
@@ -40,9 +53,35 @@ $GoodToken = 'smoke-good-' + [guid]::NewGuid().ToString('N')
 
 function Invoke-Msi($name, $msiArgs) {
     $log = Join-Path $Logs "$name.log"
-    $p = Start-Process -FilePath msiexec.exe -ArgumentList "$msiArgs /qn /norestart /l*v `"$log`"" -Wait -PassThru
-    Say "$name -> msiexec exit $($p.ExitCode)"
-    return @{ Code = $p.ExitCode; Log = $log }
+    $r = Invoke-Bounded 'msiexec.exe' "$msiArgs /qn /norestart /l*v `"$log`"" $MsiLimit
+    if ($r.TimedOut -or $null -eq $r.Code) { Stop-OnHang "$name (msiexec)" $MsiLimit $r }
+    Say "$name -> msiexec exit $($r.Code)"
+    return @{ Code = $r.Code; Log = $log }
+}
+# The RMM wrapper in its own process, with the CRYO_* variables set by the caller.
+# Its output is in the logs folder as $name.out also when it hangs.
+function Invoke-Wrapper($name) {
+    $file = Join-Path $Logs "$name.out"
+    $r = Invoke-Bounded 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$Wrapper`"" $WrapperLimit $file
+    $out = @(Get-Content -LiteralPath $file, "$file.err" -ErrorAction SilentlyContinue)
+    $out | ForEach-Object { Say "wrapper: $_" }
+    if ($r.TimedOut -or $null -eq $r.Code) { Stop-OnHang "$name (the RMM wrapper)" $WrapperLimit $r }
+    return @{ Code = $r.Code; Out = $out }
+}
+# A step that hung (or could not be run at all) ends the test: the next steps
+# would only wait for the same installer. The finally blocks still run.
+function Stop-OnHang($step, $seconds, $r) {
+    if ($r.TimedOut) { Bad "HUNG: step $step did not end within $seconds s; the process this script started was stopped$(if ($r.Error) { " ($($r.Error))" })" }
+    else { Bad "step $step could not be run: $(if ($r.Error) { $r.Error } else { 'no exit code' })" }
+    Save-HangFacts (Join-Path $Logs 'hang-facts.txt')
+    Copy-AgentLogs $StateDir (Join-Path $Logs 'agent')
+    exit 6
+}
+# One console tool with its limit; its output lines.
+function Get-ToolOutput($step, $file, $argLine) {
+    $r = Invoke-BoundedOutput $file $argLine $ToolLimit
+    if ($r.TimedOut -or $null -eq $r.Code) { Stop-OnHang $step $ToolLimit $r }
+    return $r.Out
 }
 function LogHas($r, $text) { return [bool](Select-String -LiteralPath $r.Log -SimpleMatch $text -Quiet) }
 function Svc { return Get-Service -Name $ServiceName -ErrorAction SilentlyContinue }
@@ -54,7 +93,7 @@ function Installed {
     }
     return , $out
 }
-function Status { if (Test-Path -LiteralPath $AgentExe) { return (& $AgentExe status 2>&1) -join "`n" } return '' }
+function Status { if (Test-Path -LiteralPath $AgentExe) { return @(Get-ToolOutput 'cryo-agent status' $AgentExe 'status') -join "`n" } return '' }
 function WaitRunning($seconds) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) {
@@ -65,11 +104,11 @@ function WaitRunning($seconds) {
     return $false
 }
 function CheckServiceConfig($label) {
-    $qc = (& sc.exe qc $ServiceName) -join "`n"
+    $qc = @(Get-ToolOutput 'sc.exe qc' 'sc.exe' "qc $ServiceName") -join "`n"
     Check ($qc -match 'AUTO_START\s+\(DELAYED\)') "$label - service is automatic (delayed start)"
     Check ($qc -match 'LocalSystem') "$label - service runs as LocalSystem"
     Check ($qc -match [regex]::Escape('"' + $AgentExe + '" run --state-dir')) "$label - service command line runs cryo-agent.exe run --state-dir"
-    $qf = (& sc.exe qfailure $ServiceName) -join "`n"
+    $qf = @(Get-ToolOutput 'sc.exe qfailure' 'sc.exe' "qfailure $ServiceName") -join "`n"
     Check ($qf -match 'RESET_PERIOD \(in seconds\)\s*:\s*86400') "$label - failure counter resets after a day"
     Check ($qf -match 'RESTART -- Delay = 60000' -and $qf -match 'RESTART -- Delay = 300000' -and $qf -match 'RESTART -- Delay = 900000') "$label - restart after 1, 5 and 15 minutes"
     $pre = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" -Name PreshutdownTimeout -ErrorAction SilentlyContinue).PreshutdownTimeout
@@ -102,7 +141,7 @@ $MsiServiceKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\msiserver'
 function Stop-MsiServer {
     $svc = Get-Service -Name msiserver -ErrorAction Stop
     if ($svc.Status -ne 'Stopped') {
-        Stop-Service -Name msiserver -Force -ErrorAction Stop
+        Stop-Service -Name msiserver -Force -NoWait -ErrorAction Stop   # without -NoWait it waits for ever
         $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
     }
     if ((Get-Service -Name msiserver).Status -ne 'Stopped') { throw 'the Windows Installer service did not stop' }
@@ -144,7 +183,11 @@ New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 if ((Svc) -or (Test-Path -LiteralPath $StateDir) -or (Installed).Count -gt 0) { Say 'this machine already has CryoBackup on it; the smoke test needs a clean one'; exit 1 }
 $pin = Read-ResticPin (Join-Path $PSScriptRoot '..\restic.pin')
 
-# ---- 0: the RMM wrapper's version rule (L-UPG-1) --------------------------------
+# ---- 0: the time limits themselves -----------------------------------------------
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'bounded-test.ps1') | ForEach-Object { Say $_ }
+Check ($LASTEXITCODE -eq 0) 'a program that hangs is stopped at its limit and only the started one (bounded-test.ps1)'
+
+# ---- 0b: the RMM wrapper's version rule (L-UPG-1) --------------------------------
 # CI builds 0.0.1 and 0.0.2, which differ in the third field, so the fourth-
 # field cases (an untagged 0.0.0.N over 0.0.0.M) are a unit check of the
 # wrapper's Get-CryoMsiAction; steps 6 and 14 run the wrapper for real.
@@ -194,11 +237,11 @@ Check (Test-Path -LiteralPath $AgentExe) 'cryo-agent.exe is back after the rolle
 Check (Test-Path -LiteralPath $sentinel) 'state that existed before the upgrade is kept by its rollback'
 # Windows Installer restores the service from its own record, which has no
 # delayed start, recovery actions or pre-shutdown budget: the drift is real...
-$qc = (& sc.exe qc $ServiceName) -join "`n"
+$qc = @(Get-ToolOutput 'sc.exe qc' 'sc.exe' "qc $ServiceName") -join "`n"
 Check (-not ($qc -match 'AUTO_START\s+\(DELAYED\)')) "the rolled-back service has lost delayed start (the drift the agent must repair is real)"
 # ...and the service's next start repairs it (EnsureConfig), loudly: Event Log 1009.
 $beforeStart = Get-Date
-& sc.exe start $ServiceName | Out-Null
+[void](Get-ToolOutput 'sc.exe start' 'sc.exe' "start $ServiceName")
 Start-Sleep -Seconds 8
 CheckServiceConfig 'after the rolled-back upgrade and one service start'
 $ev = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'CryoBackup'; Id = 1009; StartTime = $beforeStart } -ErrorAction SilentlyContinue
@@ -228,11 +271,9 @@ try {
     $env:CRYO_ENROLL_TOKEN = $GoodToken
     $env:CRYO_INSECURE_LAB = '1'
     $env:CRYO_MSI_LOG = Join-Path $Logs '06-wrapper-enroll.log'
-    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $Wrapper 2>&1
-    $code = $LASTEXITCODE
+    $w = Invoke-Wrapper '06-wrapper'
+    $out = $w.Out; $code = $w.Code
     $env:CRYO_ENROLL_TOKEN = $null; $env:CRYO_SERVER = $null   # CRYO_INSECURE_LAB stays set for the re-run below: the CI MSI is unsigned
-    $out | ForEach-Object { Say "wrapper: $_" }
-    Set-Content -LiteralPath (Join-Path $Logs '06-wrapper.out') -Value $out
     Check ($code -eq 0) "RMM wrapper installs and enrolls (exit $code)"
     Check (WaitRunning 60) 'service running after the enrolled install'
     $st = Status
@@ -241,9 +282,8 @@ try {
 
     # The wrapper again: nothing to do.
     $env:CRYO_MSI_LOG = Join-Path $Logs '06b-wrapper-again.log'
-    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $Wrapper 2>&1
-    $code = $LASTEXITCODE
-    $out | ForEach-Object { Say "wrapper: $_" }
+    $w = Invoke-Wrapper '06b-wrapper-again'
+    $out = $w.Out; $code = $w.Code
     Check ($code -eq 0 -and ($out -join ' ') -match 'nothing to do') "RMM wrapper is idempotent (exit $code)"
     $env:CRYO_MSI_PATH = $null; $env:CRYO_MSI_LOG = $null; $env:CRYO_INSECURE_LAB = $null
 
@@ -308,11 +348,9 @@ try {
     $env:CRYO_ENROLL_TOKEN = $GoodToken
     $env:CRYO_INSECURE_LAB = '1'
     $env:CRYO_MSI_LOG = Join-Path $Logs '14-wrapper-enroll-later.log'
-    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $Wrapper 2>&1
-    $code = $LASTEXITCODE
+    $w = Invoke-Wrapper '14-wrapper'
+    $out = $w.Out; $code = $w.Code
     $env:CRYO_ENROLL_TOKEN = $null; $env:CRYO_SERVER = $null; $env:CRYO_INSECURE_LAB = $null; $env:CRYO_MSI_PATH = $null; $env:CRYO_MSI_LOG = $null
-    $out | ForEach-Object { Say "wrapper: $_" }
-    Set-Content -LiteralPath (Join-Path $Logs '14-wrapper.out') -Value $out
     Check ($code -eq 0 -and ($out -join ' ') -match 'agent: enrolled: device 01JB0000000000000000000M51') "RMM wrapper enrolls an installed device through msi-configure (exit $code)"
     # "enrolled: device" is also what the old CRYO_ENROLL_TOKEN path printed;
     # these two lines are msi-configure's own (cmd/cryo-agent/msi.go), so a
