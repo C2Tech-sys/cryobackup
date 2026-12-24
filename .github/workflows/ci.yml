@@ -1,9 +1,9 @@
 name: ci
 # Minutes policy (2026-10-29): the org's free Actions allowance was at 90 %,
 # and Windows minutes bill at double rate. Pull requests therefore run the
-# Linux race tests + cross-compile only; the Windows race tests, the fuzzers
-# and the MSI install smoke run on pushes to main (and on demand via
-# workflow_dispatch). Superseded runs on the same branch are cancelled.
+# Linux race tests + cross-compile only; the Windows race tests, the fuzzers,
+# the MSI install smoke and the self-update test run on pushes to main (and on
+# demand via workflow_dispatch). Superseded runs on the same branch are cancelled.
 #
 # The race runs switch off checkptr (pointer checks that -race turns on) in the
 # SQLite library (modernc.org) only: it is C translated to Go and the checks cost
@@ -119,7 +119,11 @@ jobs:
           }
           go build -o dist/fakeconsole.exe ./deploy/windows/ci/fakeconsole
           exit $LASTEXITCODE
+      # smoke.ps1 ends a step that hangs by itself (at most 6 minutes, normally the
+      # whole script takes under 2). The timeout here is the net under it: a step
+      # that runs out of time still lets the upload below run, the job's does not.
       - name: Install, upgrade, uninstall (smoke)
+        timeout-minutes: 12
         shell: powershell
         run: |
           $env:CRYO_SMOKE_MSI1 = (Resolve-Path dist/msi-0.0.1/cryobackup-agent.msi).Path
@@ -135,3 +139,62 @@ jobs:
           path: |
             dist/msi-*/cryobackup-agent.msi
             dist/smoke-logs/
+  # The agent updates itself for real (ADR 0041): signed releases through the real
+  # tools with throwaway keys, a fake console, the installed service, Task
+  # Scheduler and msiexec. The keys and the trusted certificate exist only on this
+  # runner and are deleted before anything is installed; only logs are uploaded.
+  #
+  # One job, not one per scenario: a scenario takes 2 to 4 minutes, so a job of its
+  # own would spend as much again on setup at the double rate, and the run would
+  # not end sooner (test-windows takes about 45 minutes beside it). The second
+  # scenario runs also when the first one failed.
+  selfupdate:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Fetch the pinned restic
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File deploy/windows/fetch-restic.ps1
+          exit $LASTEXITCODE
+      - name: Build the signed releases (throwaway keys)
+        id: build
+        timeout-minutes: 12
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File deploy/windows/ci/selfupdate-build.ps1
+          exit $LASTEXITCODE
+      - name: Refuse three bad offers, then update twice
+        timeout-minutes: 12
+        shell: powershell
+        env:
+          CRYO_SELFUPDATE_SCENARIO: update
+        run: |
+          $env:CRYO_SELFUPDATE_DIR = "$PWD/dist/selfupdate"
+          $env:CRYO_SELFUPDATE_LOGS = "$PWD/dist/selfupdate-logs/update"
+          powershell -NoProfile -ExecutionPolicy Bypass -File deploy/windows/ci/selfupdate.ps1
+          exit $LASTEXITCODE
+      - name: Roll back a release that never checks in
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 12
+        shell: powershell
+        env:
+          CRYO_SELFUPDATE_SCENARIO: rollback
+        run: |
+          $env:CRYO_SELFUPDATE_DIR = "$PWD/dist/selfupdate"
+          $env:CRYO_SELFUPDATE_LOGS = "$PWD/dist/selfupdate-logs/rollback"
+          powershell -NoProfile -ExecutionPolicy Bypass -File deploy/windows/ci/selfupdate.ps1
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selfupdate-logs
+          path: |
+            dist/selfupdate/build-*.log*
+            dist/selfupdate-logs/
