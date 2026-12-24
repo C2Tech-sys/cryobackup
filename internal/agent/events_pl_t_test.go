@@ -164,6 +164,31 @@ func TestStartClosedBackupWritesBackupInterrupted(t *testing.T) {
 	}
 }
 
+// The stop cancels the planner's journal read before the agent is marked as stopping: that must
+// not read as "never backed up, due now" and start a backup (with a 1013 of its own).
+func TestNothingIsPlannedOnceTheStopIsRequested(t *testing.T) {
+	var calls atomic.Int32
+	o, _ := plbOptions(t, &calls, 0)
+	plbSeed(t, o.StateDir, map[string]restic.Kind{plbBackupID: restic.KindBackup}, nil)
+	a, err := New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.sched = &scheduler.Loop{} // as Run does before it plans
+	a.sched.Init()
+	in, ok := a.plannerInput(context.Background(), time.Now())
+	if out := scheduler.Plan(in); !ok || out.Action != scheduler.ActionNone || out.Reason != scheduler.ReasonRetryWait {
+		t.Fatalf("before the stop: planned %v, %v (%s), want to wait for the retry", ok, out.Action, out.Reason)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	if in, ok := a.plannerInput(ctx, time.Now()); ok {
+		out := scheduler.Plan(in)
+		t.Errorf("after the stop was requested the planner still ran: %v (%s)", out.Action, out.Reason)
+	}
+}
+
 // A backup stopped before its restic child existed: interrupted by the service stop it writes
 // the one 1013 (whether it waited for the console after a resume, for its start lease, or the
 // supervisor was still checking the binary); cancelled by the agent's own rule it writes none.

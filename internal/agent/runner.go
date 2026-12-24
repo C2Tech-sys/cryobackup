@@ -161,6 +161,12 @@ func (a *Agent) plannerInput(ctx context.Context, now time.Time) (scheduler.Inpu
 		return scheduler.Input{}, false
 	}
 	f := a.facts(ctx)
+	if ctx.Err() != nil {
+		// The service is stopping (Run sets a.stopping a moment later). The stop also cancels the
+		// journal read, and without its rows the device looks never backed up: a backup that is not
+		// due would start, only to be interrupted.
+		return scheduler.Input{}, false
+	}
 	in := scheduler.Input{
 		Now: now.In(time.Local), DeviceID: a.cfg.DeviceID, Policy: pol.Policy,
 		Paused: pausedNow(pol, now), Running: running,
