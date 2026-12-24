@@ -143,7 +143,7 @@ try {
     # 3010: a ScheduleReboot row in the MSI, then signed again, MSI and manifest.
     $msi = "$(Get-Stem $Set.reboot).msi"
     Add-ScheduleReboot $msi
-    if (-not @(Invoke-CryoSign $signer $msi)[-1]) { Stop-Build 'the MSI with ScheduleReboot could not be signed again' }
+    if (-not (Invoke-CryoSign $signer $msi)) { Stop-Build 'the MSI with ScheduleReboot could not be signed again' }
     New-Manifest $Set.reboot
     # The downgrade: refused before anything is downloaded, so the MSI's content
     # does not matter; the manifest and its signature are genuine.
