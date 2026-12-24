@@ -1554,8 +1554,10 @@ table.fleet.reltable td small, table.fleet.rollout td small { white-space: norma
 .updcount { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font: 500 12px/1 var(--font-mono); }
 .relacts { display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
 table.fleet.reltable tr.open td { background: var(--accent-soft); }
-/* The version's notes get room of their own rather than one word a line. */
-table.fleet.reltable td.dev-cell { min-width: 24ch; }
+/* The version's notes get room of their own: the full 28ch a line, whatever the other columns want. */
+table.fleet.reltable td.dev-cell small { min-width: 28ch; }
+/* "withdrawn" and its date (never broken) sit under the chip they belong to. */
+table.fleet.reltable td.state-cell small { max-width: 20ch; }
 table.fleet.reltable td.due small { max-width: none; white-space: nowrap; }
 /* Promote and Withdraw confirm in a row of their own under the release, shown while it is the URL's target:
    nothing in the release's row moves, and nothing floats to be clipped by the scrolling table wrap. */
@@ -1580,11 +1582,12 @@ table.fleet.reltable tr.relconfirm td { white-space: normal; background: var(--s
   table.fleet.reltable td.state-cell, table.fleet.rollout td.state-cell, table.fleet.rejtable td.state-cell { grid-column: 2; grid-row: 1; text-align: right; }
   table.fleet.reltable td:not(.dev-cell):not(.state-cell), table.fleet.rollout td:not(.dev-cell):not(.state-cell), table.fleet.rejtable td:not(.dev-cell):not(.state-cell) { grid-column: 1 / -1; }
   table.fleet.reltable td small, table.fleet.rollout td small { max-width: none; }
+  table.fleet.reltable td.dev-cell small { min-width: 0; }
+  table.fleet.reltable td.state-cell small { margin-left: auto; }
   table.fleet.reltable td.act { width: auto; text-align: left; padding-top: 4px; }
   table.fleet.reltable .relacts { justify-content: flex-start; }
   table.fleet.reltable tr.open { background: var(--accent-soft); }
   table.fleet.reltable tr.open td { background: transparent; }
-  table.fleet.reltable td.dev-cell { min-width: 0; }
   table.fleet.reltable tr.relconfirm:target { display: block; padding: 0; }
   table.fleet.reltable tr.relconfirm:target td { display: block; }
 }

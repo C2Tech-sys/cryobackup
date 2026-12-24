@@ -23,7 +23,7 @@
 <thead><tr><th scope="col">Version</th><th scope="col">Channel</th><th scope="col">Released</th><th scope="col">Devices by state</th><th scope="col"><abbr title="Devices that run this release">Running</abbr></th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
 <tbody>{{range .Rows}}<tr id="rel-{{.Version}}" class="rel{{if .Open}} open{{end}}">
 <td class="dev-cell"><a class="hostname mono" href="{{.Href}}"{{if .Open}} aria-current="true"{{end}}>{{.Version}}</a>{{with .Notes}}<small>{{.}}</small>{{end}}</td>
-<td class="state-cell">{{template "chip" .Channel}}{{with .Withdrawn}}<small>withdrawn {{.}}</small>{{end}}</td>
+<td class="state-cell">{{template "chip" .Channel}}{{with .Withdrawn}}<small>withdrawn <span class="nowrap">{{.}}</span></small>{{end}}</td>
 <td class="due" data-label="Released"><time datetime="{{.ReleasedISO}}">{{.Released}}</time><small>registered {{.Registered}}</small></td>
 <td class="wrap" data-label="Devices">{{if .Counts}}<span class="updcounts">{{range .Counts}}<span class="updcount"><b>{{.N}}</b> {{template "chip" .Chip}}</span>{{end}}</span>{{else}}<span class="muted">no device yet</span>{{end}}</td>
 <td class="due" data-label="Running">{{.Running}}</td>

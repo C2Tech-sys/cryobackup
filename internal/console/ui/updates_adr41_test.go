@@ -113,6 +113,33 @@ func TestReleasesTableLayoutAndConfirmation(t *testing.T) {
 	}
 }
 
+// A release's notes take at most two lines beside the desktop's other columns, and "withdrawn" with
+// its date stays under its chip: no wider than a caption, against the chip's edge, on a phone too.
+func TestReleasesNotesAndWithdrawnCaption(t *testing.T) {
+	t.Parallel()
+	e, _ := updatesEnv(t, nil, nil)
+	e.login()
+	chromeOrSkip(t)
+	for _, w := range []int{1360, 390} {
+		got := e.layout(t, layoutOpts{Path: "/releases", CSS: e.appCSS(t), W: w, Probe: `
+	var R = {};
+	function n(b) { return b ? 1 : 0; }
+	function lines(el) { return Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)); }
+	var row = document.getElementById('rel-1.3.9');
+	R.noteLines = lines(row.querySelector('td.dev-cell small'));
+	var chip = row.querySelector('td.state-cell .st').getBoundingClientRect(), cap = row.querySelector('td.state-cell small');
+	var c = cap.getBoundingClientRect();
+	R.captionLines = lines(cap);
+	R.captionAtChip = n(Math.min(Math.abs(c.left - chip.left), Math.abs(c.right - chip.right)) <= 1 && c.top >= chip.bottom - 1 && c.top - chip.bottom <= 6 && c.width - chip.width <= 48);
+	var wrap = document.querySelector('.table-wrap');
+	R.fits = n(wrap.scrollWidth <= wrap.clientWidth);
+	return R;`})
+		if got["noteLines"] > 2 || got["captionLines"] != 2 || got["captionAtChip"] != 1 || got["fits"] != 1 {
+			t.Errorf("at %d px: %v", w, got)
+		}
+	}
+}
+
 func TestReleasesPageStates(t *testing.T) {
 	t.Parallel()
 	t.Run("updates_off", func(t *testing.T) {
