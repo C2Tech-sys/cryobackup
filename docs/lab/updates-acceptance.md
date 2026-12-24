@@ -2,7 +2,7 @@
 
 For the operator. Run it on a **lab VM, never a client PC**, against a real console with updates on, real releases built and
 signed on the build PC, and a real Windows Installer: CLAUDE.md requires a phase to be exercised on real machines before it is
-called done, and several things below cannot be proven by CI at all (the last section lists them). Hosts are described
+called done, and CI proves only part of it (the last section says which part). Hosts are described
 generically; keep concrete addresses, certificate names and the lab key's location outside the repository.
 
 Decisions this script checks: [ADR 0041](../decisions/0041-agents-are-updated-from-the-console.md) (all nine). The operator's
@@ -168,18 +168,20 @@ check before its retry time.
 | Fail if | The VM ends with no working agent after the reboot. |
 | Evidence | |
 
-## What CI cannot prove: check on the lab VM
+## What CI proves, and what is left for the lab VM
 
-These depend on a real Windows Installer, Task Scheduler and service manager running as SYSTEM. Tick each while the steps above
-run, with what you saw.
+CI's `selfupdate` job (`deploy/windows/ci/selfupdate.ps1`) runs the real agent service, Task Scheduler and Windows Installer on a
+clean Windows Server machine, with a fake console, throwaway keys and a throwaway certificate. It never reboots, never cuts the
+power, and moves the clock to the guard's deadline instead of waiting 30 minutes. The third column is what it showed; tick the rest
+while the steps above run, with what you saw.
 
-| # | Item | How to see it | Evidence |
-| --- | --- | --- | --- |
-| R1 | The guard and install tasks register and fire as SYSTEM: the install task at once, the guard at the deadline (hand-off + 30 min), then every 10 minutes, and at boot | During step 6: `schtasks /query /tn "CryoBackup Update Guard" /xml` and `"CryoBackup Update"` (principal SYSTEM, the triggers); Task Scheduler history; `logs\update-tasks.log` | |
-| R2 | The MSI stops and restarts the service during a self-update | Steps 3 and 6: System log, Service Control Manager events 7036 for `CryoBackup`; the service is Running afterwards | |
-| R3 | msiexec allows read sharing on its package: the rollback copy is copied from `update\staging` while Windows Installer holds the MSI | Step 3: the new MSI appears in `update\current` after the confirmation, with the manifest's SHA-256 | |
-| R4 | `msiexec /x` of a product that is not installed (the guard after a failed install), then a reinstall of the same version | Step 7 outcome (a) and step 6: the guard's `update-uninstall-*.log` exit code, then the reinstall's | |
-| R5 | A reinstall without a token keeps the device's state: same device id, same configuration, no new enrollment | Step 6: `cryo-agent status` before and after; the console shows one device, not two | |
-| R6 | The hand-off lock (LockFileEx on `update\handoff.lock`) excludes across SYSTEM processes: the service, the install task and the guard never act on the record at once | `logs\update-tasks.log` and `agent.log` around the hand-off in steps 6 and 7: no interleaved phase changes | |
-| R7 | msiexec exit codes 3010 and 1641 are taken as success | Step 13 (3010); 1641 if a reboot is started by the install; the device's report | |
-| R8 | Boot time after a real reboot: the guard's boot trigger runs, and its deadline arithmetic holds across the reboot | Step 7 and step 13: the guard's first run after boot in `update-tasks.log` | |
+| # | Item | CI | How to see it | Evidence |
+| --- | --- | --- | --- | --- |
+| R1 | The guard and install tasks register and fire as SYSTEM: the install task at once, the guard at the deadline (hand-off + 30 min), then every 10 minutes, and at boot | Yes: both tasks run as SYSTEM and the guard fires by its own trigger at the deadline (clock moved). **Left:** the 10-minute repeat and the boot trigger firing (CI sees them registered) | During step 6: `schtasks /query /tn "CryoBackup Update Guard" /xml` and `"CryoBackup Update"` (principal SYSTEM, the triggers); Task Scheduler history; `logs\update-tasks.log` | |
+| R2 | The MSI stops and restarts the service during a self-update | Yes: the new version runs as the service after each update and after the rollback. **Left:** the same on a client edition of Windows | Steps 3 and 6: System log, Service Control Manager events 7036 for `CryoBackup`; the service is Running afterwards | |
+| R3 | msiexec allows read sharing on its package: the rollback copy is copied from `update\staging` while Windows Installer holds the MSI | In part: `update\current` holds the new MSI after the confirmation. **Left:** the copy while Windows Installer still holds the package | Step 3: the new MSI appears in `update\current` after the confirmation, with the manifest's SHA-256 | |
+| R4 | `msiexec /x` of a product that is not installed (the guard after a failed install), then a reinstall of the same version | Yes: `/x` of a product that is not installed is 1605, a reinstall of the installed version is 0, and the guard removes and reinstalls. **Left:** the guard after an install that failed | Step 7 outcome (a) and step 6: the guard's `update-uninstall-*.log` exit code, then the reinstall's | |
+| R5 | A reinstall without a token keeps the device's state: same device id, same configuration, no new enrollment | Yes: same device id, state directory and service configuration, no second enrollment. **Left:** the real console shows one device | Step 6: `cryo-agent status` before and after; the console shows one device, not two | |
+| R6 | The hand-off lock (LockFileEx on `update\handoff.lock`) excludes across SYSTEM processes: the service, the install task and the guard never act on the record at once | No (exercised, not checked) | `logs\update-tasks.log` and `agent.log` around the hand-off in steps 6 and 7: no interleaved phase changes | |
+| R7 | msiexec exit codes 3010 and 1641 are taken as success | 3010: yes, from an MSI that only asks for a reboot. **Left:** a 3010 that needs the reboot (step 13), and 1641 | Step 13 (3010); 1641 if a reboot is started by the install; the device's report | |
+| R8 | Boot time after a real reboot: the guard's boot trigger runs, and its deadline arithmetic holds across the reboot | No | Step 7 and step 13: the guard's first run after boot in `update-tasks.log` | |

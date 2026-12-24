@@ -187,6 +187,10 @@ $pin = Read-ResticPin (Join-Path $PSScriptRoot '..\restic.pin')
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'bounded-test.ps1') | ForEach-Object { Say $_ }
 Check ($LASTEXITCODE -eq 0) 'a program that hangs is stopped at its limit and only the started one (bounded-test.ps1)'
 
+# ---- 0a: a failed signing is never read as a success ------------------------------
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'sign-test.ps1') | ForEach-Object { Say $_ }
+Check ($LASTEXITCODE -eq 0) 'the signing step returns true only for a signer that succeeded and a valid signature (sign-test.ps1)'
+
 # ---- 0b: the RMM wrapper's version rule (L-UPG-1) --------------------------------
 # CI builds 0.0.1 and 0.0.2, which differ in the third field, so the fourth-
 # field cases (an untagged 0.0.0.N over 0.0.0.M) are a unit check of the

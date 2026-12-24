@@ -14,7 +14,8 @@ The agent ships as one MSI, `cryobackup-agent.msi` (ADR 0006), built with WiX To
 | `eventlog/messages.mc`, `eventlog/build-messages.ps1` | The Event Log message table compiled into `cryo-agent.exe` (see **Event Log**). |
 | `rmm/install-cryobackup.ps1` | The RMM wrapper: install, upgrade or enroll, idempotent; takes the MSI from a path or an https URL. |
 | `ci/smoke.ps1`, `ci/fakeconsole/` | The CI test that installs for real: install, upgrade, downgrade, uninstall, rollback. |
-| `ci/wrapper-version.ps1` | Unit check of the wrapper's version rule (smoke.ps1 runs it). |
+| `ci/selfupdate-build.ps1`, `ci/selfupdate.ps1` | The CI test of the self-update with real installs: refused releases, two updates, the guard's rollback. |
+| `ci/wrapper-version.ps1`, `ci/bounded-test.ps1`, `ci/sign-test.ps1` | Unit checks of the wrapper's version rule, the CI scripts' time limits and the signing step (smoke.ps1 runs them). |
 | `rmm/test-install-cryobackup.ps1` | Unit and localhost checks of the wrapper's MSI source rules (URL, hash sidecar, signature, publisher) and of the self-update's rollback copy it places; needs no elevation. |
 
 ## Build

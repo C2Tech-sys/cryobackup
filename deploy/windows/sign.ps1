@@ -13,7 +13,10 @@
 # proven by the pinned SHA-256 (ADR 0006); Invoke-CryoSign refuses it.
 
 # Invoke-CryoSign runs the signing command on one file and checks the result
-# with Get-AuthenticodeSignature. It returns $true only for a Valid signature.
+# with Get-AuthenticodeSignature. It returns $true only for a Valid signature,
+# and only that one value: the command's own output goes to the console
+# (Out-Host). In the return value it would make a failure read as true. A
+# command that cannot be started has no exit code, which is a failure too.
 function Invoke-CryoSign($command, $file) {
     $leaf = Split-Path -Leaf $file
     if ($leaf -ieq 'restic.exe' -or $leaf -like 'restic_*') {
@@ -21,13 +24,17 @@ function Invoke-CryoSign($command, $file) {
         return $false
     }
     Write-Host "sign: $leaf"
-    if ($command -like '*.ps1') {
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $command $file
-    } else {
-        & $command $file
-    }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "sign: the signing command exited $LASTEXITCODE for $leaf"
+    $rc = $null; $global:LASTEXITCODE = $null
+    try {
+        if ($command -like '*.ps1') {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $command $file | Out-Host
+        } else {
+            & $command $file | Out-Host
+        }
+        $rc = $LASTEXITCODE
+    } catch { $rc = $null; Write-Host "sign: the signing command could not be run: $($_.Exception.Message)" }
+    if ($rc -ne 0) {
+        Write-Host "sign: the signing command failed for $leaf (exit code '$rc')"
         return $false
     }
     $sig = Get-AuthenticodeSignature -LiteralPath $file
