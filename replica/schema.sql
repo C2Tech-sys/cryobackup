@@ -397,8 +397,8 @@ CREATE TABLE device_presence (
   progress          TEXT    CHECK (progress IS NULL OR json_valid(progress)),      -- live run progress (counts only, no paths)
   source_ip         TEXT,
   created_at        INTEGER NOT NULL,
-  updated_at        INTEGER NOT NULL, backups_blocked TEXT, backups_blocked_since INTEGER CHECK (backups_blocked_since IS NULL OR backups_blocked_since >= 1000000000000)
-);
+  updated_at        INTEGER NOT NULL
+, backups_blocked TEXT, backups_blocked_since INTEGER CHECK (backups_blocked_since IS NULL OR backups_blocked_since >= 1000000000000));
 CREATE INDEX idx_device_presence_received ON device_presence(received_at);
 
 -- -----------------------------------------------------------------------------
