@@ -3,10 +3,12 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -433,6 +435,40 @@ func TestDeviceRetryWithAnUpdateNowInFlight(t *testing.T) {
 	}
 	if loc = post("retry", "r-2"); !strings.Contains(loc, "cmd=upd_retry") || blocked() {
 		t.Errorf("a new key after a second rollback: %s, blocked %v", loc, blocked())
+	}
+}
+
+// A double click sends two posts at once: both land on "Retry requested", whichever order they
+// commit in. Many rounds, because the window between the handler's two reads is short (with the
+// reads the other way round about one round in fifteen went wrong).
+func TestDeviceRetryDoubleSubmitAtOnce(t *testing.T) {
+	t.Parallel()
+	e, _ := updatesEnv(t, nil, nil)
+	e.login()
+	dev := e.dev["DR-OFFICE-PC"]
+	e.post("/ui/devices/"+dev+"/update/pin", url.Values{"version": {"1.5.0"}}, false)
+	const rounds = 100
+	for i := 1; i <= rounds; i++ {
+		out, err := e.st.AgentRecordUpdateStatus(context.Background(), dev, store.UpdateReport{TargetVersion: "1.5.0", State: "rolled_back",
+			Reason: "not_confirmed", Attempt: i, Since: e.now})
+		if err != nil || !out.Blocked {
+			t.Fatalf("roll back %d: %+v %v", i, out, err)
+		}
+		var wg sync.WaitGroup
+		for j := 0; j < 2; j++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res, _ := e.post("/ui/devices/"+dev+"/update/retry", url.Values{"version": {"1.5.0"}, "key": {fmt.Sprintf("double-%d", i)}}, false)
+				if loc := res.Header.Get("Location"); !strings.Contains(loc, "cmd=upd_retry") {
+					t.Errorf("round %d: %s", i, loc)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	if n := countAudits(t, e, "device.update.retry", dev); n != rounds {
+		t.Errorf("%d device.update.retry rows after %d double submits", n, rounds)
 	}
 }
 

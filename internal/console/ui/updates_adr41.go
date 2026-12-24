@@ -427,6 +427,14 @@ func (s *Service) deviceRetryPost(w http.ResponseWriter, r *http.Request) {
 	}
 	version := strings.TrimSpace(r.PostFormValue("version"))
 	key := formKey(r)
+	// The blocks are read before the key: when the first of two submits commits between the two
+	// reads, the second still finds its key. The other way round it would find neither the key nor
+	// the block and be told there is nothing to retry.
+	info, err := s.Store.DeviceUpdateStatus(r.Context(), p.Scope, id)
+	if err != nil {
+		s.storeFailed(w, r, p, err)
+		return
+	}
 	// A double submit lands on the first one's answer: a key that already made this retry is
 	// answered as done before the block is judged (the first submit cleared it). A new rollback
 	// since then stays blocked until a new retry.
@@ -440,11 +448,6 @@ func (s *Service) deviceRetryPost(w http.ResponseWriter, r *http.Request) {
 		return
 	case prev != nil:
 		back(w, r, id, "settings", "upd_retry")
-		return
-	}
-	info, err := s.Store.DeviceUpdateStatus(r.Context(), p.Scope, id)
-	if err != nil {
-		s.storeFailed(w, r, p, err)
 		return
 	}
 	blocked := false
