@@ -5,8 +5,8 @@
 ## Context
 
 The agent stores no "next run". At every look at the schedule it works out from the backup rows of its journal whether a backup is
-due. When the journal failed, both directions went wrong, measured with a healthy last backup in the 10 seconds after one look at
-the schedule:
+due. When the journal failed, both directions went wrong, measured in the 10 seconds after one look at the schedule, with a good
+backup just made (the last row: with a backup due):
 
 | Journal | Backups started | Run records that reached the console |
 |---|---|---|
