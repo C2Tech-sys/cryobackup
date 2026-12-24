@@ -64,6 +64,7 @@ type StateInputsJSON struct {
 	ClockOffsetMS       int64          `json:"clock_offset_ms,omitempty"`
 	LoadErrorClass      string         `json:"load_error_class,omitempty"`
 	GarbledFields       []string       `json:"garbled_fields,omitempty"`
+	BackupsBlocked      string         `json:"backups_blocked,omitempty"`
 }
 
 // DeviceStateResponse is GET /api/v1/devices/{id}/state: the computed state with
@@ -100,7 +101,8 @@ func inputsJSON(d state.Detail) StateInputsJSON {
 		OpenRunLimitS: secs(d.OpenRunLimit), OpenRunInitial: d.OpenRunInitial, FailedFiles: d.FailedFiles, TotalFiles: d.TotalFiles, ErrorClass: d.ErrorClass,
 		ConsecutiveFailures: d.ConsecutiveFailures, AgentVersion: d.AgentVersion, ExpectedVersion: d.ExpectedVersion, DeferredReason: d.DeferredReason,
 		GraceDeadline: ptrTime(d.GraceDeadline), PausedUntil: ptrTime(d.PauseUntil), PauseReason: d.PauseReason, MaintOp: d.MaintOp, EscrowIssue: string(d.EscrowIssue),
-		VSSVolumes: d.VSSVolumes, ClockOffsetMS: d.ClockOffset.Milliseconds(), LoadErrorClass: d.LoadErrorClass, GarbledFields: d.GarbledFields}
+		VSSVolumes: d.VSSVolumes, ClockOffsetMS: d.ClockOffset.Milliseconds(), LoadErrorClass: d.LoadErrorClass, GarbledFields: d.GarbledFields,
+		BackupsBlocked: d.BackupsBlocked}
 	if len(d.ErrorCounts) > 0 {
 		in.ErrorCounts = map[string]int{}
 		for _, c := range d.ErrorCounts {
@@ -162,10 +164,16 @@ func explainState(d state.DeviceState, st state.State, now time.Time) string {
 		}
 		return s + "."
 	case state.StateBlank:
+		if x.BackupsBlocked != "" { // the grace may still be running: do not say it is over
+			return "No successful backup since enrollment, and every scheduled backup is held on the device."
+		}
 		return "No successful backup since enrollment, and the first-backup grace is over (" + string(d.Reason) + ")."
 	case state.StateStuck:
 		return fmt.Sprintf("A backup has been running for %s, over its limit of %s.", ageWords(x.OpenRunAge), ageWords(x.OpenRunLimit))
 	case state.StateFailed:
+		if x.BackupsBlocked != "" {
+			return state.BackupsBlockedWords(x.BackupsBlocked)
+		}
 		s := "The newest backup failed"
 		if x.ErrorClass != "" {
 			s += " (" + x.ErrorClass + ")"

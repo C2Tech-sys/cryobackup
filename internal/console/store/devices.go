@@ -331,19 +331,23 @@ func (s *Store) AgentConfirmEnrollment(ctx context.Context, deviceID string) err
 type Presence struct {
 	DeviceID string
 	// ReceivedAt is SERVER time when the heartbeat arrived; zero means the store clock.
-	ReceivedAt           time.Time
-	AgentVersion         string
-	ResticVersion        string // also copied to devices.restic_version
-	UptimeS              *int64
-	OnAC                 *bool
-	BatteryPct           *int
-	Metered              *bool
-	VPN                  *bool
-	QueueDepth           *int
-	JournalDepth         *int
-	ClockOffsetMS        *int64 // device clock minus server clock
-	ServiceState         string // idle | running | paused | deferred
-	LastErrorClass       string
+	ReceivedAt     time.Time
+	AgentVersion   string
+	ResticVersion  string // also copied to devices.restic_version
+	UptimeS        *int64
+	OnAC           *bool
+	BatteryPct     *int
+	Metered        *bool
+	VPN            *bool
+	QueueDepth     *int
+	JournalDepth   *int
+	ClockOffsetMS  *int64 // device clock minus server clock
+	ServiceState   string // idle | running | paused | deferred
+	LastErrorClass string
+	// BackupsBlocked is why the agent starts no scheduled backup (ADR 0042); "" clears it.
+	// BackupsBlockedSince is read only: the store keeps the time the value was first received.
+	BackupsBlocked       string
+	BackupsBlockedSince  time.Time
 	PolicyVersionApplied *int // copied to devices.policy_version_applied
 	// Progress is live run progress, counts only, never paths. The store adds an
 	// "advanced_at" key (server time) that moves only when the counts change,
@@ -354,14 +358,14 @@ type Presence struct {
 }
 
 const presenceCols = `device_id, received_at, agent_version, uptime_s, on_ac, battery_pct, metered, vpn, queue_depth,
-	journal_depth, clock_offset_ms, service_state, last_error_class, progress, source_ip, updated_at`
+	journal_depth, clock_offset_ms, service_state, last_error_class, progress, source_ip, backups_blocked, backups_blocked_since, updated_at`
 
 func scanPresence(sc scanner) (Presence, error) {
 	var p Presence
-	var av, lec, progress, ip sql.NullString
-	var up, ac, bat, met, vpn, qd, jd, off sql.NullInt64
+	var av, lec, progress, ip, blocked sql.NullString
+	var up, ac, bat, met, vpn, qd, jd, off, blockedSince sql.NullInt64
 	var recv, u int64
-	err := sc.Scan(&p.DeviceID, &recv, &av, &up, &ac, &bat, &met, &vpn, &qd, &jd, &off, &p.ServiceState, &lec, &progress, &ip, &u)
+	err := sc.Scan(&p.DeviceID, &recv, &av, &up, &ac, &bat, &met, &vpn, &qd, &jd, &off, &p.ServiceState, &lec, &progress, &ip, &blocked, &blockedSince, &u)
 	if err != nil {
 		return Presence{}, err
 	}
@@ -369,6 +373,10 @@ func scanPresence(sc scanner) (Presence, error) {
 	p.UptimeS, p.OnAC, p.BatteryPct, p.Metered, p.VPN = ptrInt64(up), ptrBool(ac), ptrInt(bat), ptrBool(met), ptrBool(vpn)
 	p.QueueDepth, p.JournalDepth, p.ClockOffsetMS = ptrInt(qd), ptrInt(jd), ptrInt64(off)
 	p.Progress, p.UpdatedAt = rawOf(progress), timeOf(u)
+	p.BackupsBlocked = blocked.String
+	if blockedSince.Valid {
+		p.BackupsBlockedSince = timeOf(blockedSince.Int64)
+	}
 	return p, nil
 }
 
@@ -436,17 +444,25 @@ func (s *Store) AgentUpsertPresence(ctx context.Context, deviceID string, p Pres
 		if err := recordOfflinePeriod(tx, deviceID, last, lastOffset, recv, p); err != nil {
 			return err
 		}
+		// ADR 0042: the time a backups_blocked value was first received stands while the value does.
+		var blockedSince sql.NullInt64
+		if p.BackupsBlocked != "" {
+			blockedSince = sql.NullInt64{Int64: recv, Valid: true}
+		}
 		if _, err := tx.Exec(`INSERT INTO device_presence (`+presenceCols[:strings.Index(presenceCols, ", updated_at")]+`, created_at, updated_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(device_id) DO UPDATE SET received_at = excluded.received_at, agent_version = excluded.agent_version,
 				uptime_s = excluded.uptime_s, on_ac = excluded.on_ac, battery_pct = excluded.battery_pct,
 				metered = excluded.metered, vpn = excluded.vpn, queue_depth = excluded.queue_depth,
 				journal_depth = excluded.journal_depth, clock_offset_ms = excluded.clock_offset_ms,
 				service_state = excluded.service_state, last_error_class = excluded.last_error_class,
-				progress = excluded.progress, source_ip = excluded.source_ip, updated_at = excluded.updated_at`,
+				progress = excluded.progress, source_ip = excluded.source_ip, updated_at = excluded.updated_at,
+				backups_blocked = excluded.backups_blocked,
+				backups_blocked_since = CASE WHEN backups_blocked IS excluded.backups_blocked
+					THEN COALESCE(backups_blocked_since, excluded.backups_blocked_since) ELSE excluded.backups_blocked_since END`,
 			deviceID, recv, nullStr(p.AgentVersion), nullInt64(p.UptimeS), nullBool(p.OnAC), nullInt(p.BatteryPct),
 			nullBool(p.Metered), nullBool(p.VPN), nullInt(p.QueueDepth), nullInt(p.JournalDepth), nullInt64(p.ClockOffsetMS),
-			p.ServiceState, nullStr(p.LastErrorClass), progress, nullStr(p.SourceIP), now, now); err != nil {
+			p.ServiceState, nullStr(p.LastErrorClass), progress, nullStr(p.SourceIP), nullStr(p.BackupsBlocked), blockedSince, now, now); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO heartbeats (id, device_id, received_at, agent_version, uptime_s, on_ac, battery_pct,

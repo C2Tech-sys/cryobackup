@@ -63,6 +63,9 @@ type Detail struct {
 	EscrowIssue Reason
 	// VSSVolumes lists volumes that fell back from VSS on the newest backup, sorted.
 	VSSVolumes []string
+	// BackupsBlocked is the reason every scheduled backup is held on the device (ADR 0042); set
+	// exactly when it raises FAILED (never for a parked device), whatever state is primary.
+	BackupsBlocked string
 	// ClockOffset is the device clock offset, informational.
 	ClockOffset time.Duration
 	// LoadErrorClass is why the facts are incomplete, for UNKNOWN devices.

@@ -128,6 +128,14 @@ func Classify(f DeviceFacts, now time.Time) DeviceState {
 	note(f.EnrolledAt, "enrolled_at")
 	note(f.FirstBackupDueBy, "first_backup_due_by")
 
+	// ADR 0042: the agent says it starts no scheduled backup. Any value counts, known or not.
+	blocked := f.BackupsBlocked != ""
+	var blockedAt time.Time
+	if blocked {
+		blockedAt, _ = f.BackupsBlockedSince.Time()
+		note(f.BackupsBlockedSince, "backups_blocked_since")
+	}
+
 	// The newest backup run counts only if it belongs to this (re)enrollment: adoption
 	// by new hardware resets enrolled_at, and runs from the old hardware say nothing.
 	lb := f.LastBackup
@@ -179,7 +187,7 @@ func Classify(f DeviceFacts, now time.Time) DeviceState {
 	}
 	failureRun := lb != nil && OutcomeClass(lb.Outcome, false) == ClassFailure
 	hardFailure := failureRun && isHardFailureClass(lb.ErrorClass)
-	pending := noSuccess && !garbledSuccess && deadlineKnown && !now.After(deadline) && !hardFailure
+	pending := noSuccess && !garbledSuccess && deadlineKnown && !now.After(deadline) && !hardFailure && !blocked
 	blank := noSuccess && !pending
 
 	var blankReason Reason
@@ -188,6 +196,8 @@ func Classify(f DeviceFacts, now time.Time) DeviceState {
 	}
 	if blank {
 		switch {
+		case blocked:
+			blankReason = ReasonAgentBlocked
 		case failureRun:
 			blankReason = ReasonOnlyFailures
 		case f.EnrollConfirmedAt == 0:
@@ -203,6 +213,17 @@ func Classify(f DeviceFacts, now time.Time) DeviceState {
 			at = lbFin
 		case deadlineKnown:
 			at = deadline
+		}
+		if blocked {
+			// Since when the device is known to be without a backup: the block, a failed attempt or
+			// the passed deadline, whichever came first. A deadline still ahead says nothing.
+			at = blockedAt
+			if failureRun {
+				at = earliest(at, lbFin)
+			}
+			if deadlineKnown && now.After(deadline) {
+				at = earliest(at, deadline)
+			}
 		}
 		set(StateBlank, at)
 	}
@@ -233,7 +254,13 @@ func Classify(f DeviceFacts, now time.Time) DeviceState {
 		streak = 1 // the newest run itself is a failure
 	}
 	laterSuccess := succOK && lbFinOK && succ.After(lbFin)
-	if failureRun && streak >= th.ConsecutiveFailuresToAlarm && !laterSuccess {
+	runFailed := failureRun && streak >= th.ConsecutiveFailuresToAlarm && !laterSuccess
+	switch {
+	case blocked && runFailed: // one FAILED, since the earlier of the two
+		set(StateFailed, earliest(blockedAt, lbFin))
+	case blocked:
+		set(StateFailed, blockedAt)
+	case runFailed:
 		set(StateFailed, lbFin)
 	}
 
@@ -363,6 +390,10 @@ func Classify(f DeviceFacts, now time.Time) DeviceState {
 		}
 	case StateBlank:
 		ds.Reason = blankReason
+	case StateFailed:
+		if blocked {
+			ds.Reason = ReasonAgentBlocked
+		}
 	case StateEscrowUnverified:
 		ds.Reason = escReason
 	case StateMaintFailed:
@@ -444,8 +475,19 @@ func Classify(f DeviceFacts, now time.Time) DeviceState {
 	d.MaintOp = maintOp
 	d.EscrowIssue = escReason
 	d.ClockOffset = f.ClockOffset
+	if blocked && found[StateFailed.rank()] { // not for a parked device: the pause suppressed it
+		d.BackupsBlocked = f.BackupsBlocked
+	}
 	d.GarbledFields = garbled
 	return ds
+}
+
+// earliest is the earlier of two instants, the zero time meaning "not known".
+func earliest(a, b time.Time) time.Time {
+	if a.IsZero() || (!b.IsZero() && b.Before(a)) {
+		return b
+	}
+	return a
 }
 
 // attrSet collects attributes and lists them in the fixed attrOrder, so the

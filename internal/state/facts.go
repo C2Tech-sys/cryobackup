@@ -185,6 +185,11 @@ type DeviceFacts struct {
 	LastSeen Millis
 	// ServiceState is device_presence.service_state ("deferred" matters here).
 	ServiceState string
+	// BackupsBlocked is device_presence.backups_blocked: why the agent starts no scheduled backup
+	// (the newest heartbeat's words, ADR 0042); "" when nothing blocks them. A silent device keeps
+	// its last value. BackupsBlockedSince is when the console first saw that value.
+	BackupsBlocked      string
+	BackupsBlockedSince Millis
 	// ProgressAdvancedAt is when the open run last made progress.
 	ProgressAdvancedAt Millis
 	// ClockOffset is the device clock minus the server clock; informational only.

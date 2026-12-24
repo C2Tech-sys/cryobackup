@@ -377,6 +377,8 @@ CREATE UNIQUE INDEX uq_device_tokens_current ON device_tokens(device_id) WHERE r
 
 -- -----------------------------------------------------------------------------
 -- 15. device_presence   (recon: Heartbeat "latest row"; upserted every heartbeat)
+--     backups_blocked (0012, ADR 0042): why the agent starts no scheduled backup, NULL when nothing
+--     does; backups_blocked_since is when the console first received that value.
 -- -----------------------------------------------------------------------------
 CREATE TABLE device_presence (
   device_id         TEXT    PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
@@ -395,7 +397,7 @@ CREATE TABLE device_presence (
   progress          TEXT    CHECK (progress IS NULL OR json_valid(progress)),      -- live run progress (counts only, no paths)
   source_ip         TEXT,
   created_at        INTEGER NOT NULL,
-  updated_at        INTEGER NOT NULL
+  updated_at        INTEGER NOT NULL, backups_blocked TEXT, backups_blocked_since INTEGER CHECK (backups_blocked_since IS NULL OR backups_blocked_since >= 1000000000000)
 );
 CREATE INDEX idx_device_presence_received ON device_presence(received_at);
 

@@ -205,6 +205,9 @@ func qualifier(ds state.DeviceState, c fmtCtx, runPct float64) (qual, joiner str
 			}
 		}
 	case state.StateBlank:
+		if d.BackupsBlocked != "" {
+			return state.BackupsBlockedShort(d.BackupsBlocked), " · "
+		}
 		q := reasonWord(ds.Reason)
 		if d.ErrorClass != "" {
 			if q != "" {
@@ -218,6 +221,9 @@ func qualifier(ds state.DeviceState, c fmtCtx, runPct float64) (qual, joiner str
 			return fmt.Sprintf("running %d h (limit %d h)", int(d.OpenRunAge/time.Hour), int(d.OpenRunLimit/time.Hour)), " · "
 		}
 	case state.StateFailed:
+		if d.BackupsBlocked != "" {
+			return state.BackupsBlockedShort(d.BackupsBlocked), " · "
+		}
 		if d.ConsecutiveFailures > 1 {
 			return "×" + strconv.Itoa(d.ConsecutiveFailures), " "
 		}
@@ -249,8 +255,21 @@ func qualifier(ds state.DeviceState, c fmtCtx, runPct float64) (qual, joiner str
 	return "", ""
 }
 
-// reasonLine is the second line of the reason popover (components §3.1).
+// reasonLine is the second line of the reason popover (components §3.1). A device whose agent
+// holds every scheduled backup (ADR 0042) says why and what to do, whatever its primary state.
 func reasonLine(ds state.DeviceState, c fmtCtx) string {
+	why := state.BackupsBlockedWords(ds.Detail.BackupsBlocked)
+	switch {
+	case why == "":
+		return primaryLine(ds, c)
+	case ds.Primary == state.StateFailed:
+		return why
+	}
+	return primaryLine(ds, c) + " " + why
+}
+
+// primaryLine is the sentence of the primary state.
+func primaryLine(ds state.DeviceState, c fmtCtx) string {
 	d := ds.Detail
 	switch ds.Primary {
 	case state.StateRetired:

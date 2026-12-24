@@ -208,6 +208,10 @@ func overdueReasonChips(id string, r adminapi.OverdueRowJSON, c fmtCtx) []Chip {
 			ch.Title, ch.Reason = "MISSED RUN", "A scheduled run did not start. This becomes STALE if it continues."
 		case state.StateBlank:
 			ch.Title, ch.Reason = "NEVER BACKED UP", "No successful backup since enrollment, and the first-backup grace period is over."
+			if why := state.BackupsBlockedWords(r.BackupsBlocked); why != "" { // the grace may still be running
+				ch.Qual, ch.Joiner = state.BackupsBlockedShort(r.BackupsBlocked), " · "
+				ch.Reason = "No successful backup since enrollment. " + why
+			}
 		}
 		out = append(out, ch)
 	}

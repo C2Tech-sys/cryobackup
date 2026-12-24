@@ -625,6 +625,8 @@ type AlarmJSON struct {
 	Acknowledged bool       `json:"acknowledged,omitempty"`
 	Affected     int        `json:"affected,omitempty"`
 	Total        int        `json:"total,omitempty"`
+	// BackupsBlocked is why the agent starts no scheduled backup (ADR 0042), as on a device row.
+	BackupsBlocked string `json:"backups_blocked,omitempty"`
 }
 
 // AlarmGroupJSON is a customer's alarms.
@@ -713,7 +715,7 @@ func (s *Service) alarms(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			a := AlarmJSON{Kind: "device", DeviceID: d.ID, Hostname: d.Hostname, State: string(d.Primary), Flags: strs(d.AlarmFlags), Severity: d.Alarm.String(),
-				Reason: string(d.Reason), Since: ptrTime(d.Since), Acknowledged: d.Ack != nil}
+				Reason: string(d.Reason), Since: ptrTime(d.Since), Acknowledged: d.Ack != nil, BackupsBlocked: d.Detail.BackupsBlocked}
 			seen := map[string]bool{}
 			a.Categories = []string{}
 			for _, f := range d.AlarmFlags {
