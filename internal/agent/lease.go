@@ -171,7 +171,7 @@ func (a *Agent) deferForCap(jctx context.Context, rec *api.RunRecord, retryAfter
 	a.mu.Unlock()
 	// The boot label goes back to the next start in runBackup, as on every path
 	// on which restic did not start.
-	if err := a.jr.InsertFinished(jctx, *rec); err != nil {
+	if err := a.closedRow(jctx, *rec); err != nil {
 		a.log.Error("could not journal a deferred run", "run", rec.ID, "err", err.Error())
 	}
 	a.log.Info("backup deferred: the fleet concurrency cap is full", "run", rec.ID, "retry_in_s", int(wait/time.Second))
@@ -189,7 +189,7 @@ func (a *Agent) journalStoppedBeforeStart(ctx, jctx context.Context, rec *api.Ru
 	if errors.Is(context.Cause(ctx), supervisor.ErrServiceStop) {
 		rec.Outcome = restic.OutcomeInterrupted
 	}
-	if err := a.jr.InsertFinished(jctx, *rec); err != nil {
+	if err := a.closedRow(jctx, *rec); err != nil {
 		a.log.Error("could not journal a run stopped before it started", "run", rec.ID, "err", err.Error())
 	}
 	a.log.Info("backup stopped before restic started (it waited for its start lease or for the console)", "run", rec.ID, "outcome", string(rec.Outcome))

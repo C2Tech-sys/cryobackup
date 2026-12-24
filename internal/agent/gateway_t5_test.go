@@ -75,7 +75,10 @@ func TestT5GatewayLostMidRunIsDeferredNotFailed(t *testing.T) {
 
 	// The next attempt is owed after the scheduler's backoff (5 minutes, spread
 	// 0.8 to 1.2, for the first), not at once.
-	f := r.a.facts(ctx)
+	f, err := r.a.facts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	lo, hi := retryBounds(1)
 	if !f.Retry.Pending || f.Attempts != 1 || f.Last == nil || f.Last.FinishedAt == nil {
 		t.Fatalf("facts after the deferral = %+v", f)
@@ -96,7 +99,9 @@ func TestT5GatewayLostMidRunIsDeferredNotFailed(t *testing.T) {
 	if second.Outcome != restic.OutcomeDeferred || second.DeferredReason != restic.DeferredGateway || second.Attempt != 2 || second.Trigger != api.TriggerManual {
 		t.Fatalf("second run = %+v", second)
 	}
-	f = r.a.facts(ctx)
+	if f, err = r.a.facts(ctx); err != nil {
+		t.Fatal(err)
+	}
 	lo, hi = retryBounds(2)
 	if f.Attempts != 2 || !f.Retry.Pending || f.Last == nil || f.Last.FinishedAt == nil {
 		t.Fatalf("facts after two deferrals = %+v", f)

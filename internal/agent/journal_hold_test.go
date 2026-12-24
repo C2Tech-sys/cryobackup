@@ -25,13 +25,13 @@ import (
 type jFault struct{ name, breakSQL, healSQL string }
 
 var (
-	faultReads = jFault{"reads", "ALTER TABLE runs RENAME COLUMN reject_reason TO rr_gone",
+	breakReads = jFault{"reads", "ALTER TABLE runs RENAME COLUMN reject_reason TO rr_gone",
 		"ALTER TABLE runs RENAME COLUMN rr_gone TO reject_reason"}
-	faultInserts = jFault{"inserts", "CREATE TRIGGER upi_ins BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+	breakInserts = jFault{"inserts", "CREATE TRIGGER upi_ins BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END",
 		"DROP TRIGGER upi_ins"}
-	faultFinishes = jFault{"finishes", "CREATE TRIGGER upi_fin BEFORE UPDATE OF finished_at ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+	breakFinishes = jFault{"finishes", "CREATE TRIGGER upi_fin BEFORE UPDATE OF finished_at ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END",
 		"DROP TRIGGER upi_fin"}
-	faultKV = jFault{"kv", `CREATE TRIGGER upi_kvi BEFORE INSERT ON kv BEGIN SELECT RAISE(ABORT, 'disk full'); END;
+	breakKV = jFault{"kv", `CREATE TRIGGER upi_kvi BEFORE INSERT ON kv BEGIN SELECT RAISE(ABORT, 'disk full'); END;
 		CREATE TRIGGER upi_kvu BEFORE UPDATE ON kv BEGIN SELECT RAISE(ABORT, 'disk full'); END;
 		CREATE TRIGGER upi_kvd BEFORE DELETE ON kv BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
 		"DROP TRIGGER upi_kvi; DROP TRIGGER upi_kvu; DROP TRIGGER upi_kvd"}
@@ -125,10 +125,10 @@ func TestABrokenJournalStartsNoBackupLoop(t *testing.T) {
 	}{
 		{"control, nothing due", nil, false, 0},
 		{"control, due", nil, true, 1},
-		{"reads fail, nothing due", &faultReads, false, 0},
-		{"reads fail, due", &faultReads, true, 0},
-		{"inserts fail, due", &faultInserts, true, 1},
-		{"finishes fail, due", &faultFinishes, true, 1},
+		{"reads fail, nothing due", &breakReads, false, 0},
+		{"reads fail, due", &breakReads, true, 0},
+		{"inserts fail, due", &breakInserts, true, 1},
+		{"finishes fail, due", &breakFinishes, true, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHoldRig(t)
@@ -161,7 +161,7 @@ func TestARefusedStartWhoseRowIsLostIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused := func() int { return strings.Count(h.log.String(), "backup refused before start") }
-	h.breakIt(faultInserts)
+	h.breakIt(breakInserts)
 	h.forward(25 * time.Hour)
 	waitFor(t, "the refused start", 20*time.Second, func() bool { return refused() >= 1 })
 	h.settle()
@@ -169,7 +169,7 @@ func TestARefusedStartWhoseRowIsLostIsHeld(t *testing.T) {
 		t.Fatalf("%d refused starts, want 1 and then a hold", n)
 	}
 	// Written again, the row's own backoff takes over and the hold is over.
-	h.heal(faultInserts)
+	h.heal(breakInserts)
 	h.forward(61 * time.Second)
 	waitFor(t, "the second refused start", 20*time.Second, func() bool { return refused() >= 2 })
 	waitFor(t, "the end of the hold", 10*time.Second, func() bool { return strings.Contains(h.log.String(), "the journal works again") })
@@ -179,11 +179,11 @@ func TestARefusedStartWhoseRowIsLostIsHeld(t *testing.T) {
 // all along runs then, as what it is: not the first of the device.
 func TestAReadFailureEndsWithAGoodRead(t *testing.T) {
 	h := newHoldRig(t)
-	h.breakIt(faultReads)
+	h.breakIt(breakReads)
 	h.forward(25 * time.Hour)
 	waitFor(t, "a heartbeat that says journal", 20*time.Second, func() bool { return h.lastBlocked() == api.BlockedJournal })
 	h.want("held", 0)
-	h.heal(faultReads)
+	h.heal(breakReads)
 	waitFor(t, "the backup after the recovery", 20*time.Second, func() bool { return len(h.fc.closedRuns()) == 2 })
 	run := h.fc.closedRuns()[1]
 	if run.Initial || run.Attempt != 1 || run.Trigger == api.TriggerManual || run.Outcome != restic.OutcomeSuccess {
@@ -196,7 +196,7 @@ func TestAReadFailureEndsWithAGoodRead(t *testing.T) {
 // A write failure ends with a good try. The tries come after 1, 2, 4 minutes.
 func TestAWriteFailureIsTriedAgainOnTheLadderAndEndsWithAGoodStart(t *testing.T) {
 	h := newHoldRig(t)
-	h.breakIt(faultInserts)
+	h.breakIt(breakInserts)
 	h.forward(25 * time.Hour)
 	h.waitTries("the first try", 1)
 	h.want("held for a minute", 1)
@@ -205,7 +205,7 @@ func TestAWriteFailureIsTriedAgainOnTheLadderAndEndsWithAGoodStart(t *testing.T)
 	h.want("held for two minutes", 2)
 	h.forward(61 * time.Second)
 	h.want("one minute into the second wait", 2)
-	h.heal(faultInserts) // healed, but nothing tries before the wait is over
+	h.heal(breakInserts) // healed, but nothing tries before the wait is over
 	h.want("healed, still waiting", 2)
 	h.forward(61 * time.Second)
 	waitFor(t, "the backup after the recovery", 20*time.Second, func() bool { return len(h.fc.closedRuns()) == 2 })
@@ -216,7 +216,7 @@ func TestAWriteFailureIsTriedAgainOnTheLadderAndEndsWithAGoodStart(t *testing.T)
 // Event Log 1014: on the second failure in a row, once per episode, no path;
 // the heartbeat says journal from the same moment; an INFO line ends it.
 func TestTheJournalAlarmIsWrittenOncePerEpisode(t *testing.T) {
-	for _, f := range []jFault{faultReads, faultInserts, faultFinishes} {
+	for _, f := range []jFault{breakReads, breakInserts, breakFinishes} {
 		t.Run(f.name, func(t *testing.T) {
 			h := newHoldRig(t)
 			ended := func() int { return strings.Count(h.log.String(), "the journal works again") }
@@ -260,7 +260,7 @@ func TestTheJournalAlarmIsWrittenOncePerEpisode(t *testing.T) {
 
 // Back up now is tried once per press, whatever the journal does.
 func TestBackupNowIsTriedOncePerPressWhileTheJournalFails(t *testing.T) {
-	for _, f := range []jFault{faultReads, faultInserts, faultFinishes} {
+	for _, f := range []jFault{breakReads, breakInserts, breakFinishes} {
 		t.Run(f.name, func(t *testing.T) {
 			h := newHoldRig(t)
 			h.breakIt(f)
@@ -287,7 +287,7 @@ func TestBackupNowIsTriedOncePerPressWhileTheJournalFails(t *testing.T) {
 // The updater installs nothing while the journal fails, also when no backup
 // is due: a restarted agent refuses a damaged journal.
 func TestNoUpdateIsInstalledWhileTheJournalFails(t *testing.T) {
-	for _, f := range []jFault{faultReads, faultInserts} {
+	for _, f := range []jFault{breakReads, breakInserts} {
 		t.Run(f.name, func(t *testing.T) {
 			h := newHoldRig(t)
 			host := updateHost{h.a}
@@ -333,8 +333,8 @@ func TestStatusClaimsNoPlannedStartWhileHeld(t *testing.T) {
 		return rep.PlannedAt
 	}
 	waitFor(t, "the plan of the next backup", 20*time.Second, func() bool { return !planned().IsZero() })
-	h.breakIt(faultKV)
-	h.breakIt(faultInserts)
+	h.breakIt(breakKV)
+	h.breakIt(breakInserts)
 	h.forward(25 * time.Hour)
 	h.waitTries("the failing try", 1)
 	h.settle()
@@ -384,11 +384,11 @@ func TestALostRowHoldsTheNextStart(t *testing.T) {
 		lease int32
 		fin   bool // a run reaches restic
 	}{
-		{"read fails after the plan", faultReads, nil, leaseGrant, false},
-		{"run row", faultInserts, nil, leaseGrant, false},
-		{"cancelled before restic", faultInserts, supervisor.ErrCancelled, leaseGrant, false},
-		{"refused by the fleet cap", faultInserts, nil, leaseRefused, false},
-		{"finish", faultFinishes, nil, leaseGrant, true},
+		{"read fails after the plan", breakReads, nil, leaseGrant, false},
+		{"run row", breakInserts, nil, leaseGrant, false},
+		{"cancelled before restic", breakInserts, supervisor.ErrCancelled, leaseGrant, false},
+		{"refused by the fleet cap", breakInserts, nil, leaseRefused, false},
+		{"finish", breakFinishes, nil, leaseGrant, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fc := newFakeConsole(t)

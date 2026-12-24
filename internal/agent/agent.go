@@ -223,6 +223,9 @@ type Agent struct {
 	// (re-checked before every heartbeat). stateErr: it no longer does.
 	stateVerified bool
 	stateErr      error
+	// jhold holds the scheduled backups while the journal cannot be used
+	// (journal_hold.go, ADR 0042).
+	jhold journalHold
 
 	baseCtx context.Context
 	runWG   sync.WaitGroup

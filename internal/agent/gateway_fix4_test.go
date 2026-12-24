@@ -267,7 +267,10 @@ func TestGatewayDownMidRunIsDeferredByTheWatchdog(t *testing.T) {
 	if len(rows) != 1 || rows[0].Outcome != restic.OutcomeDeferred || rows[0].DeferredReason != restic.DeferredGateway || rows[0].ErrorClass != restic.ClassNetwork {
 		t.Fatalf("journal rows = %+v", rows)
 	}
-	f := g.r.a.facts(ctx)
+	f, err := g.r.a.facts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	lo, hi := retryBounds(1)
 	if !f.Retry.Pending || f.Attempts != 1 || f.Last == nil || f.Last.FinishedAt == nil {
 		t.Fatalf("facts after the deferral = %+v", f)

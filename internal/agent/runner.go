@@ -160,11 +160,15 @@ func (a *Agent) plannerInput(ctx context.Context, now time.Time) (scheduler.Inpu
 	if pol == nil || refused {
 		return scheduler.Input{}, false
 	}
-	f := a.facts(ctx)
+	f, err := a.facts(ctx)
 	if ctx.Err() != nil {
-		// The service is stopping (Run sets a.stopping a moment later). The stop also cancels the
-		// journal read, and without its rows the device looks never backed up: a backup that is not
-		// due would start, only to be interrupted.
+		// The service is stopping (Run sets a.stopping a moment later) and the stop cancelled the
+		// journal read too: whatever was read, nothing starts any more, a Back up now included.
+		return scheduler.Input{}, false
+	}
+	if !force && (err != nil || a.journalHeld(now)) {
+		// The journal hold (journal_hold.go). Back up now needs no facts, so it is planned on empty
+		// ones when they cannot be read.
 		return scheduler.Input{}, false
 	}
 	in := scheduler.Input{
@@ -210,7 +214,7 @@ func (a *Agent) journalSkipped(ctx context.Context, trigger api.Trigger) {
 		rec.PolicyVersion = a.pol.Version
 	}
 	a.mu.Unlock()
-	if err := a.jr.InsertFinished(ctx, rec); err != nil {
+	if err := a.closedRow(ctx, rec); err != nil {
 		a.log.Error("could not journal a skipped run", "err", err.Error())
 		return
 	}
@@ -280,12 +284,23 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 	a.mu.Lock()
 	pol := *a.pol
 	a.mu.Unlock()
-	f := a.facts(jctx)
-	hasSnap, _ := a.jr.HasSnapshot(jctx)
+	f, hasSnap, factsErr := a.readFacts(jctx)
+	if factsErr != nil && out.Trigger != api.TriggerManual && !stoppedWaiting {
+		if ctx.Err() == nil {
+			// The journal failed after the plan was made. Nothing starts and
+			// nothing is journaled: without the facts this would be recorded as
+			// the first attempt of a device that never backed up.
+			a.log.Warn("the backup does not start: the journal cannot be read", "run", id)
+			return
+		}
+		stoppedWaiting = true // stopped or cancelled already: recorded as that
+	}
 	started := a.clock().UTC()
 	rec := api.RunRecord{
 		ID: id, Kind: restic.KindBackup, Trigger: out.Trigger, StartedAt: started,
-		Attempt: f.Attempts + 1, PolicyVersion: pol.Version, AgentVersion: versionLabel(), Initial: !hasSnap,
+		Attempt: f.Attempts + 1, PolicyVersion: pol.Version, AgentVersion: versionLabel(),
+		// Unknown is not "the first": a Back up now on an unreadable journal.
+		Initial: factsErr == nil && !hasSnap,
 	}
 	if stoppedWaiting {
 		a.journalStoppedBeforeStart(ctx, jctx, &rec)
@@ -308,7 +323,7 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 		a.log.Error("backup refused before start", "run", id, "class", string(class), "why", why)
 		done := a.clock().UTC()
 		rec.FinishedAt, rec.Outcome, rec.ErrorClass = &done, restic.OutcomeFailed, class
-		if err := a.jr.InsertFinished(jctx, rec); err != nil {
+		if err := a.closedRow(jctx, rec); err != nil {
 			a.log.Error("could not journal a refused run", "err", err.Error())
 		}
 	}
@@ -336,7 +351,7 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 	}
 	rec.Stats.Lease = lease
 
-	if err := a.jr.StartRun(jctx, rec); err != nil {
+	if err := a.startRow(jctx, rec); err != nil {
 		a.log.Error("run row could not be written; not starting restic", "run", id, "err", err.Error())
 		return
 	}
@@ -403,7 +418,7 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 		// the stop was pending keeps that code's outcome.
 		rec.Outcome, rec.DeferredReason, rec.ErrorClass = restic.OutcomeDeferred, restic.DeferredGateway, restic.ClassNetwork
 	}
-	finishErr := a.jr.FinishRun(jctx, rec)
+	finishErr := a.finishRow(jctx, rec)
 	if finishErr != nil {
 		a.log.Error("run could not be closed in the journal", "run", id, "err", finishErr.Error())
 	}
