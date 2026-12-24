@@ -1,6 +1,7 @@
 {
   "active_run_id": "01JAZK3Q8W5N6X7Y8Z9A0B1C2E",
   "agent_version": "1.2.3",
+  "backups_blocked": "journal",
   "battery_pct": 87,
   "deferred_reason": "battery",
   "device_time": "2026-10-22T14:03:09.512Z",

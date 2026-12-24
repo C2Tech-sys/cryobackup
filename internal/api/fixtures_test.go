@@ -69,7 +69,7 @@ func okHeartbeat() HeartbeatRequest {
 		QueueDepth: 3, JournalDepth: 2, DeviceTime: t0,
 		ServiceState: ServiceDeferred, LastErrorClass: restic.ClassNetwork, DeferredReason: restic.DeferredBattery,
 		Progress: &p, PolicyETag: `"` + hex6 + `"`, PolicyVersionApplied: 7, HWFingerprint: hexF,
-		GatewaySecretAcked: true, ActiveRunID: ulidB,
+		GatewaySecretAcked: true, BackupsBlocked: BlockedJournal, ActiveRunID: ulidB,
 		Update: &UpdateStatus{
 			TargetVersion: "1.3.0", State: UpdateFailed, Reason: UpdateReasonInstallFailed,
 			Since: t0, Attempt: 2, InstallExitCode: ptr(1603),
