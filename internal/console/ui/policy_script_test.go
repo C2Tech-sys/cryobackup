@@ -124,7 +124,7 @@ func TestPLQScriptClearAllMarksRowsAndSearchAndFilterWork(t *testing.T) {
 	R.advOpenByFilter = n(maxRow.closest('details.adv2').open && $('sec-sla').querySelector('details').open);
 	R.emptySectionsHidden = n(!shown($('sec-retention')));
 	$('pol-all').click();
-	R.allBack = n(visibleRows() === 63 && $('pol-all').getAttribute('aria-pressed') === 'true');
+	R.allBack = n(visibleRows() === 64 && $('pol-all').getAttribute('aria-pressed') === 'true');
 	R.restored = n([].map.call(root.querySelectorAll('.polsec > details'), function (d) { return d.open; }).join() === openBefore);
 	// search: the shadow-copy rows only, Advanced open; empty again restores
 	var q = $('pol-q'); typeInto(q, 'vss');
@@ -134,7 +134,7 @@ func TestPLQScriptClearAllMarksRowsAndSearchAndFilterWork(t *testing.T) {
 	typeInto(q, 'zzzz-no-such');
 	R.noMatch = n(visibleRows() === 0 && shown($('pol-none')) && $('pol-none').textContent === 'No setting matches.');
 	typeInto(q, '');
-	R.searchRestored = n(visibleRows() === 63 && !$('sec-selection').querySelector('details').open && !shown($('pol-none')));
+	R.searchRestored = n(visibleRows() === 64 && !$('sec-selection').querySelector('details').open && !shown($('pol-none')));
 	// open all / close all
 	$('pol-open').click();
 	R.openAll = n([].every.call(root.querySelectorAll('.polsec > details'), function (d) { return d.open; }) && $('pol-open').textContent === 'Close all sections');

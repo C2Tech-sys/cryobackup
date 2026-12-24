@@ -208,7 +208,8 @@ type DeviceFacts struct {
 	// UpdateState, UpdateReason and UpdateTargetVersion are the self-update state the agent last
 	// reported (ADR 0041 decision 6: pending, waiting, ..., failed, rolled_back, with the reason of a
 	// waiting, failed or rolled-back update) and the release it was about. All "" when the device
-	// never reported one. Informational: no state rule reads them.
+	// never reported one. Informational: no state rule reads them; the daily digest lists a failed
+	// or rolled-back one as a warning line (DigestView.Updates).
 	UpdateState, UpdateReason, UpdateTargetVersion string
 
 	// Escrow is the active escrow row; nil when none exists.
@@ -457,11 +458,19 @@ type QuotaFacts struct {
 
 // ReleaseFacts is the release-check job's verdict on the release manifests (C16).
 type ReleaseFacts struct {
-	// NotInBuild marks a build that does not run release-check (M11): C16 is then not judged.
+	// NotInBuild marks a console that does not run release-check (agent updates off, no
+	// releases_dir; ADR 0041): C16 is then not judged.
 	NotInBuild bool
-	// CheckedAt is when release-check last ran; zero means never.
+	// CheckedAt is when release-check last finished a pass that read the releases directory; zero
+	// means never.
 	CheckedAt Millis
-	// Rejected is true when a manifest's signature did not verify.
+	// FailedClass is the error class of release-check's newest run when that run failed (the
+	// directory could not be read, the store could not be written); "" when it succeeded. A failed
+	// newest run is C16b, whatever CheckedAt says: the directory was not read.
+	FailedClass string
+	// Rejected is true when the newest scan of the releases directory rejected at least one file,
+	// for any reason: a missing or invalid signature, an unknown key, an invalid manifest, a missing
+	// or mismatched MSI, or a file whose version is registered with other bytes.
 	Rejected bool
 }
 

@@ -35,7 +35,7 @@ const (
 // registered while its check is still marked.
 var NotInBuild = map[string]string{
 	CheckQuota:   "usage-sampler", // M5, the provider-side listing
-	CheckRelease: "release-check", // M11
+	CheckRelease: "release-check", // ADR 0041; marked only while agent updates are off (Evaluator.Releases nil)
 	// The digest (M4) has its daily-digest job since P20-W2B: its facts come from the prober
 	// (store.MailFacts) and carry no marker. The self-backup (db-self-backup, written by the
 	// maintenance worker, ADR 0029) has been read from its settings rows since P22-F
@@ -147,7 +147,13 @@ func (e *Evaluator) ProbeFacts(jobs []store.JobState, jerr error, page bool) sta
 		p.Quota = &state.QuotaFacts{NotInBuild: true}
 	}
 	if p.Release == nil {
-		p.Release = &state.ReleaseFacts{NotInBuild: true}
+		p.Release = &state.ReleaseFacts{NotInBuild: true} // agent updates off: release-check is not scheduled
+		if e.Releases != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), selfBackupReadTimeout) // this path takes no request context
+			f := e.Releases.Facts(ctx, jobs, jerr)
+			cancel()
+			p.Release = &f
+		}
 	}
 	if p.LoginFile != nil {
 		f := e.withRetired(context.Background(), *p.LoginFile) // two counts; this path takes no request context

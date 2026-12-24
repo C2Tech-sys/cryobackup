@@ -254,6 +254,7 @@ func (s *Service) Register(reg httpx.Registrar) {
 	s.registerPolicies(r)   // M2-W2A: policies, customer Policy tab, device overrides (policy_routes.go)
 	s.registerCommandsUI(r) // M2-W2C (commands.go)
 	s.registerM4(r)         // P20-W3B: /settings/email, acknowledge and snooze (m4_email.go, m4_acks.go)
+	s.registerUpdates(r)    // ADR 0041: /releases and the device page's Agent updates (updates_adr41.go)
 	r.Handle("GET /devices/{id}/restore", op(s.restorePage))
 	// The wizard post carries the selection: its 64 KiB cap is enforced before the gate parses the form (fix G2).
 	r.Handle("POST /ui/devices/{id}/restore", auth.LimitBody(restoreBodyMax, op(s.restorePost)))
@@ -287,7 +288,8 @@ func Patterns(fixtures bool) []string {
 	p = append(p, enrollUIPatterns()...)  // M2-W2B
 	p = append(p, auditUIPatterns()...)   // M2-W3A
 	p = append(p, settingsUIPatterns()...)
-	p = append(p, m4UIPatterns()...) // P20-W3B
+	p = append(p, m4UIPatterns()...)      // P20-W3B
+	p = append(p, updatesUIPatterns()...) // ADR 0041
 	if fixtures {
 		p = append(p, "GET /design", "GET /design/{component}")
 		p = append(p, fixturesM3Patterns()...) // M3-T4

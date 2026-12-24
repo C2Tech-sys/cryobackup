@@ -92,6 +92,22 @@ type DigestView struct {
 	// listed. The digest names both, so a day never reads as all clear without saying what it
 	// left out. Banners are never excluded.
 	ExcludedCustomers, ExcludedDevices int
+	// Updates are the devices whose agent update failed or rolled back (ADR 0041 decision 6), by
+	// customer name then hostname. Each is a warning, not an alarm: the device still runs a working
+	// agent, so they neither change AllClear nor mail anyone. A device the policy leaves out of the
+	// digest is left out here too (and is already counted as excluded).
+	Updates []DigestUpdateLine
+}
+
+// DigestUpdateLine is one device whose agent update failed or rolled back.
+type DigestUpdateLine struct {
+	CustomerID, CustomerName string
+	DeviceID, Hostname       string
+	// Version is the release the update was about; State is UpdateStateFailed or
+	// UpdateStateRolledBack and Reason its code (UpdateReasonWords words it).
+	Version, State, Reason string
+	// Muted marks a suspended customer, as on DigestLine.
+	Muted bool
 }
 
 // digestKindOf maps a device to its section: by its primary state, or, when the
@@ -199,6 +215,25 @@ func DigestOf(v FleetView, now time.Time) DigestView {
 			Alarm: d.Alarm, Alarms: append([]State(nil), d.AlarmFlags...),
 			Attrs: append([]Attr(nil), d.Attrs...), Muted: muted[d.CustomerID]})
 	}
+	for i := range v.Devices {
+		d := &v.Devices[i]
+		if d.DigestExcluded || d.Primary == StateRetired || !UpdateNeedsAttention(d.Detail.UpdateState) {
+			continue
+		}
+		out.Updates = append(out.Updates, DigestUpdateLine{CustomerID: d.CustomerID, CustomerName: names[d.CustomerID],
+			DeviceID: d.ID, Hostname: d.Hostname, Version: d.Detail.UpdateTargetVersion, State: d.Detail.UpdateState,
+			Reason: d.Detail.UpdateReason, Muted: muted[d.CustomerID]})
+	}
+	sort.SliceStable(out.Updates, func(i, j int) bool {
+		a, b := &out.Updates[i], &out.Updates[j]
+		if la, lb := strings.ToLower(a.CustomerName), strings.ToLower(b.CustomerName); la != lb {
+			return la < lb
+		}
+		if la, lb := strings.ToLower(a.Hostname), strings.ToLower(b.Hostname); la != lb {
+			return la < lb
+		}
+		return a.DeviceID < b.DeviceID
+	})
 	sort.SliceStable(out.Lines, func(i, j int) bool {
 		a, b := &out.Lines[i], &out.Lines[j]
 		if ra, rb := a.Kind.rank(), b.Kind.rank(); ra != rb {

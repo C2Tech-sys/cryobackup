@@ -168,6 +168,12 @@ func TestSystemHealthEachRowNeedsItsOwnEvidence(t *testing.T) {
 		{"release_manifest", statusWarn, "ran, and rejected a manifest", func(f *healthFacts) {
 			f.Probes.Release = &state.ReleaseFacts{CheckedAt: ms(now.Add(-time.Minute)), Rejected: true}
 		}},
+		{"release_manifest", statusNotChecked, "the newest release-check failed (ADR 0041)", func(f *healthFacts) {
+			f.Probes.Release = &state.ReleaseFacts{FailedClass: "io"}
+		}},
+		{"release_manifest", statusNotChecked, "the newest release-check failed, an older pass notwithstanding", func(f *healthFacts) {
+			f.Probes.Release = &state.ReleaseFacts{CheckedAt: ms(now.Add(-time.Minute)), FailedClass: "store"}
+		}},
 		// the other checks a later milestone produces
 		{"storage_quota", statusNotChecked, "no usage facts", func(f *healthFacts) { f.Probes.Quota = nil }},
 		{"storage_quota", statusNotApplicable, "in the build, and no target has a quota", func(f *healthFacts) { f.Probes.Quota = &state.QuotaFacts{} }},

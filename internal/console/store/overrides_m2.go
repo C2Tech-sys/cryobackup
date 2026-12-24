@@ -111,6 +111,10 @@ func (s *Store) GetDeviceOverride(ctx context.Context, scope Scope, deviceID str
 func overrideSchema() (any, error) {
 	p := policy.Default(policy.ClassUnknown)
 	p.Retention.Rules = &policy.KeepCounts{}
+	// The default's update window is nil ("any time") and omitempty, so it would
+	// be missing from the schema and every policy or override setting it would be
+	// refused as "not a policy field". Any value will do: only the keys are read.
+	p.Schedule.UpdateWindow = &policy.UpdateWindow{Start: "00:00", End: "00:01"}
 	b, err := policy.Canonical(p)
 	if err != nil {
 		return nil, err

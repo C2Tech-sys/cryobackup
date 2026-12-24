@@ -209,10 +209,13 @@ func TestTheRealFixturesAppShowsEveryM3State(t *testing.T) {
 			t.Errorf("fixtures mode reads %s OK with no evidence", id)
 		}
 	}
-	for _, id := range []string{"release_manifest", "storage_quota"} {
-		if got := row(sys, id); got != "NOT IN THIS BUILD" {
-			t.Errorf("fixtures mode reads %s %q, want NOT IN THIS BUILD", id, got)
-		}
+	if got := row(sys, "storage_quota"); got != "NOT IN THIS BUILD" {
+		t.Errorf("fixtures mode reads storage_quota %q, want NOT IN THIS BUILD", got)
+	}
+	// ADR 0041: fixtures mode has agent updates on with a fictional releases directory that holds one
+	// rejected file (fixtures.ReleaseScan), so the release-check row reads as C16 judges it: a warning.
+	if got := row(sys, "release_manifest"); got != "WARNING" {
+		t.Errorf("fixtures mode reads release_manifest %q, want WARNING (one rejected release file)", got)
 	}
 	// P22-F: the self-backup is in this build; health.FixtureProbes supplies one
 	// written two hours ago and verified two days ago.

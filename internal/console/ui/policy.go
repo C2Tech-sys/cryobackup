@@ -270,6 +270,7 @@ func (s *Service) editorPage(ctx context.Context, p *auth.Principal, fleet healt
 		Action: "/ui/policies/" + rec.ID + "/impact", Name: st.name, Desc: st.desc, Note: st.note, IsDefault: rec.Scope == "default", Sparse: rec.Scope != "default"}
 	pg.Class = rec.TemplateDeviceClass
 	pg.Sections = buildSections(st.vals, st.errs)
+	s.updateWindowFloor(ctx, pg.Sections, rec)
 	if plan := s.repairPlanFor(ctx, rec); plan != nil { // M2-W3A: flag the stored parts the form could not carry
 		flagSections(pg.Sections, plan)
 		pg.Repair = repairView(plan)
@@ -368,6 +369,7 @@ func (s *Service) proposal(ctx context.Context, rec store.PolicyRecord, vals url
 		return store.ProposedPolicy{}, errs
 	}
 	pol, err := policy.DecodeDocument(doc, false)
+	decoded := err == nil
 	if err == nil {
 		err = pol.ValidateWrite() // a save: escrow_recheck_days must meet its floor (ADR 0033)
 	}
@@ -386,6 +388,9 @@ func (s *Service) proposal(ctx context.Context, rec store.PolicyRecord, vals url
 		} else {
 			errs["_"] = "The settings do not form a valid policy."
 		}
+	}
+	if msg := updateWindowFloorErr(rec, def, pol); decoded && msg != "" && errs[uwPath] == "" {
+		errs[uwPath] = msg
 	}
 	if len(errs) > 0 {
 		return store.ProposedPolicy{}, errs
@@ -641,6 +646,7 @@ func (s *Service) newPolicyPage(ctx context.Context, p *auth.Principal, fleet he
 	pg := PolicyPage{Page: s.page(ctx, p, fleet, "New policy", "policies", ""), Mode: "new", Action: "/ui/policies", Name: st.name, Desc: st.desc, Note: st.note, Sparse: true,
 		Head: PolHead{Name: "New policy", Scope: "template", ScopeLabel: "NEW"}}
 	pg.Sections = buildSections(st.vals, st.errs)
+	s.updateWindowFloor(ctx, pg.Sections, store.PolicyRecord{Scope: "template"})
 	pg.SecNav = pg.Sections
 	pg.NameErr, pg.DescErr, pg.CustErr = st.errs["name"], st.errs["description"], st.errs["customer_id"]
 	pg.Summary = polSummary(st.errs, nil)

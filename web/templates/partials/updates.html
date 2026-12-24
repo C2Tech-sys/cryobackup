@@ -1,0 +1,29 @@
+{{/* updates.html - ADR 0041: the device page's "Agent updates" block (Settings tab). Every control is a form post that
+     redirects back to the tab with a notice, so the block works without JavaScript. Built by internal/console/ui/updates_adr41.go. */}}
+{{define "agent_updates"}}<section class="stack" id="agent-updates" aria-labelledby="h-upd">
+<h3 class="h-label" id="h-upd">Agent updates</h3>
+{{if .Off}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Updates are off.</b> {{.OffText}}</div></div>{{end}}
+<dl class="kv">{{range .Facts}}<dt>{{.Key}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{.Value}}</dd>{{end}}
+<dt>Update state</dt><dd>{{template "chip" .State}} <span>{{.StateText}}</span>{{if .Since}}<br><span class="meta-mono">since <time datetime="{{.SinceISO}}">{{.Since}}</time>{{if .Reported}} · last reported {{.Reported}}{{end}}</span>{{end}}</dd></dl>
+{{if .Held}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Held by its pin.</b> {{.Held}}</div></div>{{end}}
+{{if .SelfUpdateOff}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>No self-update.</b> {{.SelfUpdateOffText}}</div></div>{{end}}
+{{if .RetryRequested}}<div class="banner info dense" role="status"><i class="g g-info" aria-hidden="true"></i><div class="b-text"><b>{{.RetryRequested}}</b></div></div>{{end}}
+{{if .RolledBackNote}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Rolled back.</b> {{.RolledBackNote}}</div></div>{{end}}
+{{range .Retries}}<div class="banner warn dense updretry" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Rolled back.</b> {{.Text}}</div>
+  <form class="inl" method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="version" value="{{.Version}}"><input type="hidden" name="key" value="{{.Key}}"><button class="btn sm primary" type="submit">Retry update</button></form></div>{{end}}
+{{if .Retired}}<p class="meta-mono">This device is retired; it takes no agent update.</p>
+{{else if not .Off}}<div class="frow updctl">
+  <form class="stack" method="post" action="{{.Pin.Action}}" aria-label="Pin version"><input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div class="field"><label for="upd-pin">Pin version</label>
+      <select class="input" id="upd-pin" name="version"{{if not .Pin.CanEdit}} disabled{{end}} aria-describedby="upd-pin-help">{{range .Pin.Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+      <span class="help" id="upd-pin-help">Follow ring takes the newest release of the device's ring. A pinned device is offered only that version, from either ring.</span></div>
+    {{if .Pin.CanEdit}}<div class="actions"><button class="btn sm" type="submit">Save pin</button></div>{{else if .PinWhy}}<p class="meta-mono">{{.PinWhy}}</p>{{end}}
+  </form>
+  <div class="stack updnow">
+    {{if .CanNow}}<form class="inl" method="post" action="{{.NowAction}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="key" value="{{.NowKey}}"><button class="btn sm primary" type="submit" aria-describedby="upd-now-help">Update now</button></form>
+    <span class="meta-mono" id="upd-now-help">Asks the agent to check for its release at once and ignore its update window. It still waits until no backup, restore or forget is running.</span>
+    {{else}}<button class="btn sm" type="button" disabled aria-describedby="upd-now-help">Update now</button>
+    <p class="meta-mono" id="upd-now-help">{{if .ActionsWhy}}{{.ActionsWhy}}{{else}}{{.NowWhy}}{{end}}</p>{{end}}
+  </div>
+</div>{{end}}
+</section>{{end}}

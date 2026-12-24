@@ -970,6 +970,57 @@ func uiMutationCases() map[string]uiMutation {
 				}
 			},
 		},
+		// ---- ADR 0041: the Releases page and the device page's Agent updates block (the store's audited calls) ----
+		"POST /ui/releases/{version}/promote": {
+			build: func(e *env) func() (*http.Response, string) {
+				withUpdates(e, nil, nil)
+				e.login()
+				return func() (*http.Response, string) { return e.post("/ui/releases/1.5.0/promote", vals(), false) }
+			},
+		},
+		"POST /ui/releases/{version}/withdraw": {
+			build: func(e *env) func() (*http.Response, string) {
+				withUpdates(e, nil, nil)
+				e.login()
+				return func() (*http.Response, string) { return e.post("/ui/releases/1.5.0/withdraw", vals(), false) }
+			},
+		},
+		"POST /ui/releases/scan": {
+			zeroWhy: "Scan now only signals release-check; what the pass registers is audited by the job (release.register, by the system)",
+			build: func(e *env) func() (*http.Response, string) {
+				withUpdates(e, nil, nil)
+				e.login()
+				return func() (*http.Response, string) { return e.post("/ui/releases/scan", vals(), false) }
+			},
+		},
+		"POST /ui/devices/{id}/update/pin": {
+			build: func(e *env) func() (*http.Response, string) {
+				withUpdates(e, nil, nil)
+				e.login()
+				return func() (*http.Response, string) {
+					return e.post("/ui/devices/"+e.dev["DR-OFFICE-PC"]+"/update/pin", vals("version", "1.5.0"), false)
+				}
+			},
+		},
+		"POST /ui/devices/{id}/update/now": {
+			build: func(e *env) func() (*http.Response, string) {
+				withUpdates(e, nil, nil)
+				e.login()
+				return func() (*http.Response, string) {
+					return e.post("/ui/devices/"+e.dev["EXAM-ROOM-3"]+"/update/now", vals(), false) // a pilot device: 1.5.0 is its target
+				}
+			},
+		},
+		"POST /ui/devices/{id}/update/retry": {
+			audits: 2, // device.update.retry (the block cleared) and command.queue (update_agent)
+			build: func(e *env) func() (*http.Response, string) {
+				withUpdates(e, nil, nil)
+				e.login()
+				return func() (*http.Response, string) {
+					return e.post("/ui/devices/"+e.dev["TECH-BENCH-07"]+"/update/retry", vals("version", "1.5.0"), false) // rolled back on 1.5.0, blocked
+				}
+			},
+		},
 	}
 }
 

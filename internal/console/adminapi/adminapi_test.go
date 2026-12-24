@@ -63,7 +63,10 @@ type session struct {
 // -race one argon2 run takes about a second.
 var testPasswordHash = sync.OnceValues(func() (string, error) { return auth.HashPassword("pw-for-tests-1") })
 
-func newEnv(t *testing.T) *env {
+// newEnv builds a test console; opts change the Service before its routes are registered and
+// served (ADR 0041's tests turn agent updates on through Fleet.Releases), so no handler can see a
+// field change while it runs.
+func newEnv(t *testing.T, opts ...func(*Service)) *env {
 	t.Helper()
 	ctx := context.Background()
 	clk := &clock{t: fixtures.Now()}
@@ -89,6 +92,9 @@ func newEnv(t *testing.T) *env {
 	extra := &bannerHook{}
 	svc := &Service{Auth: am, Store: st, Restores: rest, Backend: be, Clock: clk.Now,
 		Fleet: &health.Evaluator{Store: st, Clock: clk.Now, MasterLoaded: mk.Loaded, Extra: extra.banners}}
+	for _, o := range opts {
+		o(svc)
+	}
 	mux := http.NewServeMux()
 	svc.Register(muxReg{mux})
 	srv := httptest.NewServer(mux)

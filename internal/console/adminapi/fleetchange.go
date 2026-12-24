@@ -62,6 +62,7 @@ var fleetNeutral = map[string]string{
 	PatternRestoreDownload: "streams a finished restore's archive and counts the download (a GET: never wrapped)",
 	PatternSystemJobRun:    "only accepts the run (202); the job writes its facts later, and the hub's refresh tick re-evaluates them",
 	PatternStepUp:          "renews the caller's own session's MFA mark (ADR 0019)",
+	PatternReleaseScan:     "only signals release-check (202); what its pass registers or rejects is read on the hub's refresh tick (ADR 0041)",
 }
 
 // fleetRegistrar wraps the mutating routes it registers in fleetSignal.

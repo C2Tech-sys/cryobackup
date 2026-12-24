@@ -46,6 +46,10 @@ type Detail struct {
 	ConsecutiveFailures int
 	// AgentVersion and ExpectedVersion are the compared versions.
 	AgentVersion, ExpectedVersion string
+	// UpdateState, UpdateReason and UpdateTargetVersion are the self-update state the agent last
+	// reported (DeviceFacts, ADR 0041 decision 6); all "" when it never reported one. No state
+	// reads them: the digest lists a failed or rolled-back update as a warning (DigestOf).
+	UpdateState, UpdateReason, UpdateTargetVersion string
 	// DeferredReason is the raw deferred reason of the newest backup run, when it was deferred.
 	DeferredReason string
 	// GraceDeadline is the first-backup deadline, after any seed extension; zero when unknown.

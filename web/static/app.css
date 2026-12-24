@@ -691,6 +691,11 @@ pre.caretline { margin: 0; font: 500 12px/1.3 var(--font-mono); color: var(--dan
 .retset .retpresets label span { display: grid; gap: 2px; }
 .retset .retrules { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: var(--space-3); }
 .retset:has(input[value="preset"]:checked) .retrules, .retset:has(input[value="rules"]:checked) .retpresets { opacity: .5; }
+/* ADR 0041: the update window. The times are dimmed while Any time is chosen, never hidden, so the control works without JavaScript. */
+.uwset { display: grid; gap: var(--space-3); }
+.uwset .uwmode { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.uwset .uwtimes { max-width: 420px; }
+.uwset:has(input[value="any"]:checked) .uwtimes { opacity: .5; }
 .review .blast dd b { font-size: 16px; }
 td.chg-old { color: var(--text-muted); text-decoration: line-through; text-decoration-color: var(--border-input); }
 td.chg-new { color: var(--text); font-weight: 600; }
@@ -1537,3 +1542,52 @@ table.rs-errs .num { text-align: right; }
 @media (max-width: 639px) { .rs-facts { grid-template-columns: 96px minmax(0, 1fr); } }
 /* /design/restore: the status samples side by side where there is room */
 .d-rs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: var(--space-4); }
+
+/* ---- ADR 0041: the Releases page (S20) and the device page's Agent updates block ---- */
+.scanrow { gap: var(--space-2); }
+/* A grid item takes its content's min width: without this, a wide table widens the whole page instead of scrolling in its wrap. */
+.relsec { min-width: 0; }
+/* Notes under a version, a channel or a host wrap, so the tables fit a desktop width. */
+table.fleet.reltable td small, table.fleet.rollout td small { white-space: normal; max-width: 28ch; }
+.row.between { justify-content: space-between; }
+.updcounts { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.updcount { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font: 500 12px/1 var(--font-mono); }
+.relacts { display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+table.fleet.reltable tr.open td { background: var(--accent-soft); }
+/* The version's notes get room of their own: the full 28ch a line, whatever the other columns want. */
+table.fleet.reltable td.dev-cell small { min-width: 28ch; }
+/* "withdrawn" and its date (never broken) sit under the chip they belong to. */
+table.fleet.reltable td.state-cell small { max-width: 20ch; }
+table.fleet.reltable td.due small { max-width: none; white-space: nowrap; }
+/* Promote and Withdraw confirm in a row of their own under the release, shown while it is the URL's target:
+   nothing in the release's row moves, and nothing floats to be clipped by the scrolling table wrap. */
+table.fleet.reltable tr.relconfirm { display: none; }
+table.fleet.reltable tr.relconfirm:target { display: table-row; }
+table.fleet.reltable tr.relconfirm td { white-space: normal; background: var(--surface-raised); padding: 12px 10px; }
+.relconfirm-box { display: grid; gap: 10px; max-width: 640px; margin-left: auto; }
+.relconfirm-box p { margin: 0; }
+.relconfirm-box .actions { display: flex; gap: 8px; }
+.updretry { align-items: center; }
+.updretry .inl { margin-left: auto; }
+.updctl { align-items: start; }
+.updctl > .stack { gap: 8px; }
+/* Update now sits level with the pin select (below the select's label), not under a label of its own. */
+.updctl > .updnow { padding-top: 24px; justify-items: start; }
+/* Phone (<= 640px): the Releases tables become cards like the fleet's: name and verdict on the first line,
+   each other value labelled below (data-label), the actions last. The page never scrolls sideways. */
+@media (max-width: 640px) {
+  table.fleet.reltable tbody tr, table.fleet.rollout tbody tr, table.fleet.rejtable tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 10px; border-bottom: 1px solid var(--border); }
+  table.fleet.reltable tbody td, table.fleet.rollout tbody td, table.fleet.rejtable tbody td { border: 0; padding: 0; white-space: normal; min-width: 0; }
+  table.fleet.reltable td.dev-cell, table.fleet.rollout td.dev-cell, table.fleet.rejtable td.dev-cell { grid-column: 1; grid-row: 1; }
+  table.fleet.reltable td.state-cell, table.fleet.rollout td.state-cell, table.fleet.rejtable td.state-cell { grid-column: 2; grid-row: 1; text-align: right; }
+  table.fleet.reltable td:not(.dev-cell):not(.state-cell), table.fleet.rollout td:not(.dev-cell):not(.state-cell), table.fleet.rejtable td:not(.dev-cell):not(.state-cell) { grid-column: 1 / -1; }
+  table.fleet.reltable td small, table.fleet.rollout td small { max-width: none; }
+  table.fleet.reltable td.dev-cell small { min-width: 0; }
+  table.fleet.reltable td.state-cell small { margin-left: auto; }
+  table.fleet.reltable td.act { width: auto; text-align: left; padding-top: 4px; }
+  table.fleet.reltable .relacts { justify-content: flex-start; }
+  table.fleet.reltable tr.open { background: var(--accent-soft); }
+  table.fleet.reltable tr.open td { background: transparent; }
+  table.fleet.reltable tr.relconfirm:target { display: block; padding: 0; }
+  table.fleet.reltable tr.relconfirm:target td { display: block; }
+}

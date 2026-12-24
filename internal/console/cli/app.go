@@ -23,6 +23,7 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/console/mail"
 	"github.com/c2tech-sys/cryobackup/internal/console/notify"
 	"github.com/c2tech-sys/cryobackup/internal/console/probe"
+	"github.com/c2tech-sys/cryobackup/internal/console/releases"
 	"github.com/c2tech-sys/cryobackup/internal/console/restores"
 	"github.com/c2tech-sys/cryobackup/internal/console/server"
 	"github.com/c2tech-sys/cryobackup/internal/console/store"
@@ -78,9 +79,14 @@ type App struct {
 	Htpasswd  *jobs.HtpasswdSync
 	// ReleaseCheck is the release-check job (ADR 0041). Its Sig runs it at once. Nil while updates
 	// are off (no releases_dir), in fixtures mode and in a drill copy: then the job is not
-	// scheduled and the System page's release check keeps its "not in build" marker
-	// (health.NotInBuild), which is true of such a console.
+	// scheduled.
 	ReleaseCheck *jobs.ReleaseCheck
+	// Releases is the agent-update side the health evaluator, the admin API and the pages share
+	// (health.Releases: release-check's run, the newest scan of the releases directory, Scan now).
+	// Nil while updates are off and in a drill copy: then the release check keeps its "not in
+	// build" marker (health.NotInBuild) and every release route says updates are off. Fixtures
+	// mode has a fictional one (fixtures.ReleaseScan, fixtures.ReleaseCheckJob).
+	Releases *health.Releases
 	// Display is the live display zone and refresh interval (M2-W3A) shared by the UI and the API.
 	Display *store.DisplayPrefs
 	// Mail sends the operator mail (ADR 0020): the relay of config.json, or a mail.FakeSender in
@@ -215,6 +221,9 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 		if err := fixtures.SeedM3(ctx, a.Store, a.clock()); err != nil {
 			return nil, errors.New("cli: cannot load the fixtures")
 		}
+		if err := fixtures.SeedUpdates(ctx, a.Store, a.clock()); err != nil { // ADR 0041: releases, rings, pins, update states
+			return nil, errors.New("cli: cannot load the fixtures")
+		}
 		if o.FixtureMailWorld {
 			if err := fixtures.SeedM4(ctx, a.Store, a.clock()); err != nil {
 				return nil, errors.New("cli: cannot load the fixtures")
@@ -268,7 +277,10 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 	} else {
 		a.Probe = NewProbe(nil, a.clock, true)
 	}
-	fleet := &health.Evaluator{Store: a.Store, Clock: a.clock, MasterLoaded: a.Master.Loaded, Maintain: a.Probe.Status, Endpoint: a.Endpoint.Status,
+	// ADR 0041: release-check and its releases are built before the evaluator, the admin API and the
+	// pages, so all three read the same job, directory and keys (a nil Releases is "updates off").
+	a.Releases = a.newReleases(fix, releasesDir, releaseKeys)
+	fleet := &health.Evaluator{Store: a.Store, Clock: a.clock, MasterLoaded: a.Master.Loaded, Maintain: a.Probe.Status, Endpoint: a.Endpoint.Status, Releases: a.Releases,
 		DisplayLoc: a.Display.Loc, // PL-G: banner times of day are judged in the live display zone, not UTC
 		Probes:     a.probeSource(fix), Refresh: func() time.Duration { return time.Duration(disp.RefreshS()) * time.Second },
 		PurgeBanner: true} // ADR 0019: "Purge not finished", in serve and in fixtures mode
@@ -372,9 +384,8 @@ func Build(ctx context.Context, cfg config.Config, o BuildOptions) (*App, error)
 			}
 			a.Runner.Add(j)
 		}
-		if releasesDir != "" { // ADR 0041; releaseConfig leaves it empty in a drill copy
-			a.ReleaseCheck = &jobs.ReleaseCheck{Store: a.Store, Dir: releasesDir, Keys: releaseKeys, Log: a.log, Sig: &jobs.Signal{}}
-			a.Runner.Add(a.ReleaseCheck.Job())
+		if a.ReleaseCheck != nil { // ADR 0041: built with a.Releases (newReleases); nil in a drill copy and while updates are off
+			a.Runner.Add(a.releaseCheckJob())
 		}
 		if !drill {
 			a.addMonitorJobs(cfg, fleet) // every one of them is off in a drill copy (drillJobs)
@@ -577,6 +588,40 @@ func syncFixtureEpisodes(ctx context.Context, a *App, fleet *health.Evaluator) e
 	}
 	_, err = (&notify.Notifier{Store: a.Store, Log: a.log}).Pass(ctx, f.View)
 	return err
+}
+
+// newReleases builds the agent-update side (ADR 0041): in fixtures mode the fictional releases
+// directory; with releases_dir set the release-check job (a.ReleaseCheck) and the same directory
+// read through releases.Scan with the same keys; otherwise nil (updates off; a drill copy, whose
+// releaseConfig is empty).
+func (a *App) newReleases(fix bool, dir string, keys []release.PublicKey) *health.Releases {
+	switch {
+	case fix:
+		r := &health.Releases{Scan: fixtures.ReleaseScan, Store: a.Store, Clock: a.clock,
+			Job: func() *store.JobState { return fixtures.ReleaseCheckJob(a.clock()) }}
+		r.ScanNow = func() { r.Refresh(context.Background()) } // no job runs: Scan now reads the fictional directory again
+		return r
+	case dir == "":
+		return nil
+	}
+	a.ReleaseCheck = &jobs.ReleaseCheck{Store: a.Store, Dir: dir, Keys: keys, Log: a.log, Sig: &jobs.Signal{}}
+	return &health.Releases{Scan: func() ([]releases.Result, error) { return releases.Scan(dir, keys) }, Store: a.Store, Clock: a.clock,
+		ScanNow: a.ReleaseCheck.Sig.Notify}
+}
+
+// releaseCheckJob is release-check's schedule with one step after each pass: the Releases page's
+// scan (health.Releases.Refresh), so the rejected files and C16 follow the job's passes and no page
+// or evaluation reads the directory itself. The job keeps its verdicts to itself
+// (internal/console/jobs), so the directory is read a second time; it holds a handful of releases.
+func (a *App) releaseCheckJob() jobs.Job {
+	j := a.ReleaseCheck.Job()
+	run := j.Run
+	j.Run = func(ctx context.Context) error {
+		err := run(ctx)
+		a.Releases.Refresh(ctx)
+		return err
+	}
+	return j
 }
 
 // releaseConfig is the releases directory and keys the agent API and the release-check job use

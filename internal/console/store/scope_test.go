@@ -374,6 +374,7 @@ func matrix() map[string]matrixCase {
 	addRestoreP22Matrix(m)    // P22-E: device restore create (restores_p22_test.go)
 	addEscrowP22Matrix(m)     // P22-H: escrow verifier (escrow_verify_test.go)
 	addReleasesADR41Matrix(m) // ADR 0041: releases, rollout, pins and update actions (releases_adr41_test.go)
+	addUIADR41Matrix(m)       // UP-C: update reads for the pages (ui_adr41_test.go)
 	return m
 }
 

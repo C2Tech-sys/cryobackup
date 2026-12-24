@@ -151,6 +151,7 @@ type PolFieldView struct {
 	Adv            bool
 	Mono           bool
 	Ret            *PolRetention
+	UW             *PolUpdateWindow
 	Grid           *WinGrid
 	// Flag says the stored value of this control was not usable and the default is shown (repair editor, M2-W3A).
 	Flag string
@@ -252,8 +253,27 @@ func buildField(f pfield, vals url.Values, errs map[string]string) PolFieldView 
 			r.Rules = append(r.Rules, PolRule{Key: k.Key, Label: k.Label, Name: "f.retention.rules." + k.Key, Value: vals.Get("f.retention.rules." + k.Key)})
 		}
 		v.Ret = r
+	case pUW:
+		u := &PolUpdateWindow{ModeName: name + ".mode", Mode: vals.Get(name + ".mode"), StartName: name + ".start", Start: vals.Get(name + ".start"),
+			EndName: name + ".end", End: vals.Get(name + ".end")}
+		if u.Mode != "daily" {
+			u.Mode = "any"
+		}
+		v.UW = u
 	}
 	return v
+}
+
+// PolUpdateWindow is the update window control (ADR 0041 decision 4): Any time, or Daily from
+// Start to End in the device's local time.
+type PolUpdateWindow struct {
+	ModeName, Mode   string // mode "any" | "daily"
+	StartName, Start string
+	EndName, End     string
+	// Floor, on a template or customer policy whose default sets a window, says why Any
+	// time is not offered: a sparse policy cannot remove the default's window (a null
+	// there means "follow the default"), see updateWindowFloor.
+	Floor string
 }
 
 func presetTitle(n string) string {

@@ -194,8 +194,10 @@
 //	     raises nothing; a quota whose usage was never measured, is negative, or was not measured for
 //	     QuotaMeasureMaxAge (50 h: the daily provider-side listing twice over plus slack), or fewer quota
 //	     targets than QuotaFacts.WithQuota, is C15b warning.
-//	C16  a rejected manifest: warning. release-check never ran, or not for ReleaseCheckMaxAge (45 min: three
-//	     of its 15-min periods): C16b warning.
+//	C16  a rejected release file (any reason, ReleaseFacts.Rejected): warning, never mailed (only critical
+//	     banners are). release-check never ran, its newest run failed, or it has not run for
+//	     ReleaseCheckMaxAge (45 min: three of its 15-min periods): C16b warning. Not judged while updates are
+//	     off (NotInBuild: no releases_dir).
 //	C22  retired devices whose escrowed key fails its verification (EscrowKeyFailing: a recorded failure,
 //	     never proven after the grace, a proof older than the recheck interval, or a proof time that is
 //	     garbled or in the future; ADR 0030): alarm, with the count (the banner stands in for the retired
@@ -224,7 +226,12 @@
 // that no marker is set while a job of that name is registered:
 //
 //	QuotaFacts.NotInBuild       usage-sampler (provider-side listing)  M5
-//	ReleaseFacts.NotInBuild     release-check                          M11
+//	ReleaseFacts.NotInBuild     release-check                          ADR 0041
+//
+// ReleaseFacts.NotInBuild is set only while agent updates are off (no
+// releases_dir): release-check is then not scheduled. With updates on the
+// console supplies CheckedAt (the job's newest successful run), FailedClass and
+// Rejected (its newest scan of the releases directory), and C16/C16b are judged.
 //
 // SelfBackupFacts.NotInBuild (db-self-backup) is no longer set by the console's
 // loader since P22-F: the maintenance worker writes the self-backup's rows

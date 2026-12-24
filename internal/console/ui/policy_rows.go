@@ -115,6 +115,9 @@ func valueWords(f pfield, doc map[string]any) string {
 		return retentionWords(ret)
 	}
 	raw, found := getPath(doc, f.Path)
+	if f.Kind == pUW {
+		return updateWindowWords(raw) // no key: any time, the default
+	}
 	if f.Kind == pTri {
 		switch b := raw.(type) {
 		case nil:
@@ -425,7 +428,7 @@ func sameFolded(a, b map[string]string) bool {
 // longKind is a control that keeps its own labelled markup (pol_control) inside a row.
 func longKind(k pkind) bool {
 	switch k {
-	case pWindow, pLines, pTW, pPresets, pExcl, pRet:
+	case pWindow, pLines, pTW, pPresets, pExcl, pRet, pUW:
 		return true
 	}
 	return false

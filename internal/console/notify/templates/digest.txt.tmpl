@@ -13,7 +13,11 @@ Console
         last backup {{.LastBackup}}{{end}}{{if .Also}}
         also {{.Also}}{{end}}
 {{end}}{{end}}{{else}}  None. {{$.CheckedAs}} checked.
-{{end}}{{end}}
+{{end}}{{end}}{{if .Updates}}
+Agent updates
+{{range .Updates}}  {{.Customer}}{{if .Muted}} (suspended: notifications muted){{end}}
+{{range .Lines}}    [{{.Word}}] {{.Host}}: {{.Text}}
+{{end}}{{end}}{{end}}
 Totals: {{.Totals}}
 
 {{if .ConsoleURL}}Open the console: {{.ConsoleURL}}{{else}}Open the console to see the details.{{end}}

@@ -544,16 +544,21 @@ func (s *Store) SetDevicePinAudited(ctx context.Context, scope Scope, deviceID, 
 type RetryResult struct {
 	// Unblocked is true when a block of the version was cleared.
 	Unblocked bool
-	// Queue is the update_agent command (queued, replayed or coalesced, see QueueResult).
+	// Queue is the update_agent command (queued, replayed or coalesced, see QueueResult). A replay
+	// of an earlier retry's key is neither Created nor Coalesced, and Unblocked is false.
 	Queue QueueResult
 }
 
 // RetryDeviceUpdateAudited is the operator's retry of a device's update to a version (ADR 0041
-// decision 5), one action in one transaction: the block of that version is cleared (with one
-// "device.update.retry" audit row when there was one) and an update_agent command with the
-// version is queued (and audited) through the command queue, so the agent asks at once. The
-// version must be registered and not withdrawn (a *ValidationError otherwise). An empty
-// idempotencyKey gets a fresh one; an equal command in flight is returned, not queued twice.
+// decision 5), one action in one transaction: the block of that version is cleared and an
+// update_agent command with the version is queued (and audited) through the command queue, so the
+// agent asks at once. The version must be registered and not withdrawn (a *ValidationError
+// otherwise). An empty idempotencyKey gets a fresh one; an equal command in flight is returned,
+// not queued twice.
+//
+// Every retry carried out writes one "device.update.retry" audit row with the command it queued or
+// coalesced with. That row is the retry's own record: a key used again is judged by it
+// (retryByKey) before anything else and changes nothing, so a replay never clears a newer block.
 func (s *Store) RetryDeviceUpdateAudited(ctx context.Context, scope Scope, deviceID, version, idempotencyKey string, actor AuditActor) (RetryResult, error) {
 	if err := scope.check(); err != nil {
 		return RetryResult{}, err
@@ -569,6 +574,14 @@ func (s *Store) RetryDeviceUpdateAudited(ctx context.Context, scope Scope, devic
 		dev, err := getDevice(tx, scope, deviceID)
 		if err != nil {
 			return err
+		}
+		prev, err := retryByKey(tx, dev.ID, version, idempotencyKey)
+		if err != nil {
+			return err
+		}
+		if prev != nil {
+			out.Queue.Command = *prev
+			return nil
 		}
 		if dev.RetiredAt != nil {
 			return ErrDeviceRetired
@@ -593,18 +606,23 @@ func (s *Store) RetryDeviceUpdateAudited(ctx context.Context, scope Scope, devic
 			AND target_version = ?`, tx.nowMS(), dev.ID, version); err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			out.Unblocked = true
-			ev, err := actor.event("device.update.retry", "device", dev.ID, dev.CustomerID, map[string]any{"version": version})
-			if err != nil {
-				return err
-			}
-			if err := audited(tx, ev); err != nil {
-				return err
-			}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
 		}
-		out.Queue, err = queueUpdateAgent(tx, dev, version, idempotencyKey, actor)
-		return err
+		out.Unblocked = n > 0
+		if out.Queue, err = queueUpdateAgent(tx, dev, version, idempotencyKey, actor); err != nil {
+			return err
+		}
+		details := map[string]any{"version": version, "command_id": out.Queue.Command.ID, "unblocked": out.Unblocked}
+		if idempotencyKey != "" {
+			details["idempotency_sha256"] = retryKeyHash(idempotencyKey)
+		}
+		ev, err := actor.event("device.update.retry", "device", dev.ID, dev.CustomerID, details)
+		if err != nil {
+			return err
+		}
+		return audited(tx, ev)
 	})
 	if err != nil {
 		return RetryResult{}, err

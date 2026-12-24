@@ -437,6 +437,7 @@ func Classify(f DeviceFacts, now time.Time) DeviceState {
 	}
 	d.ConsecutiveFailures = f.ConsecutiveFailures
 	d.AgentVersion, d.ExpectedVersion = f.AgentVersion, f.ExpectedVersion
+	d.UpdateState, d.UpdateReason, d.UpdateTargetVersion = f.UpdateState, f.UpdateReason, f.UpdateTargetVersion
 	if deadlineKnown {
 		d.GraceDeadline = deadline
 	}

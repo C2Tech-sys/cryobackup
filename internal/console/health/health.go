@@ -75,6 +75,10 @@ type Evaluator struct {
 	DisplayLoc func() *time.Location
 	// SystemDrive is passed to the facts loader (default "C").
 	SystemDrive string
+	// Releases is the agent-update side (ADR 0041, releases_adr41.go): set, C16 and C16b are judged
+	// from release-check's job_state row and the newest scan of the releases directory; nil (agent
+	// updates off) keeps the release check's NotInBuild marker.
+	Releases *Releases
 	// PurgeBanner raises "Purge not finished" (ADR 0019, purge_adr19.go) from the store on every
 	// evaluation. serve and fixtures mode set it; false (unit tests of other banners) raises nothing.
 	PurgeBanner bool

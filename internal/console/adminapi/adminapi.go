@@ -58,6 +58,7 @@ func Patterns() []string {
 	p = append(p, purgePatterns()...)      // ADR 0019: step-up, device purge, customer delete (purge_adr19.go)
 	p = append(p, m4Patterns()...)         // P20-W3A: recipients, delivery log, SMTP, acks, digest (m4_*.go)
 	p = append(p, escrowPatterns()...)     // P22-H: escrow verification on demand (escrow_p22.go, ADR 0030)
+	p = append(p, releasePatterns()...)    // ADR 0041: releases, rollouts and device updates (releases_adr41.go)
 	return p
 }
 
@@ -178,6 +179,7 @@ func (s *Service) Register(r httpx.Registrar) {
 	s.registerPurge(r)    // ADR 0019 (purge_adr19.go)
 	s.registerM4(r)       // P20-W3A (m4_mail.go)
 	s.registerEscrow(r)   // P22-H (escrow_p22.go, ADR 0030)
+	s.registerReleases(r) // ADR 0041 (releases_adr41.go)
 }
 
 // display is one consistent reading of the display zone (the live preference,
