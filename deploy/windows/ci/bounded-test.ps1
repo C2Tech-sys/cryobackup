@@ -1,9 +1,10 @@
-# bounded-test.ps1 - unit check of Invoke-Bounded (bounded.ps1).
+# bounded-test.ps1 - unit check of Invoke-Bounded and Invoke-BoundedOutput
+# (bounded.ps1).
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\ci\bounded-test.ps1
 #
-# Starts only powershell.exe, needs no elevation and installs nothing. smoke.ps1
-# runs it first, so the CI MSI job runs it.
+# Starts only powershell.exe and a copy of cmd.exe, needs no elevation and installs
+# nothing. smoke.ps1 runs it first, so the CI MSI job runs it.
 #
 # Exit codes: 0 every case passed, 6 a case failed.
 
@@ -43,6 +44,27 @@ try {
 
     $r = Invoke-Bounded (Join-Path $tmp 'missing.exe') 'x' 5
     Check ($r.Error -and $null -eq $r.Code -and -not $r.TimedOut) 'a program that cannot be started is an error without an exit code'
+
+    # Invoke-BoundedOutput: the output comes back, however much it is.
+    $mine = Join-Path ([IO.Path]::GetTempPath()) 'cryo-tool-*'
+    $before = @(Get-ChildItem -Path $mine).Count
+    $r = Invoke-BoundedOutput $ps '-NoProfile -Command "foreach ($i in 1..20000) { [Console]::Out.WriteLine(''out '' + $i + '' '' + (''x'' * 80)); [Console]::Error.WriteLine(''err '' + $i + '' '' + (''x'' * 80)) }; exit 3"' 90
+    Check ($r.Code -eq 3 -and -not $r.TimedOut -and $r.Out.Count -eq 40000 -and $r.Out[0] -like 'out 1 *' -and $r.Out[19999] -like 'out 20000 *' -and $r.Out[39999] -like 'err 20000 *') "a long output does not block and comes back whole, errors last (exit $($r.Code), $($r.Out.Count) lines)"
+
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $r = Invoke-BoundedOutput $ps '-NoProfile -Command "Write-Output $PID; Start-Sleep -Seconds 120"' 8
+    $child = [int]($r.Out | Select-Object -First 1)
+    Check ($r.TimedOut -and $null -eq $r.Code -and $watch.Elapsed.TotalSeconds -lt 30 -and $child -gt 0 -and -not (Get-Process -Id $child -ErrorAction SilentlyContinue)) "with its output read, a hang ends at its limit, the process is stopped and what it wrote comes back ($([int]$watch.Elapsed.TotalSeconds) s)"
+
+    $spaced = Join-Path $tmp 'a folder'
+    New-Item -ItemType Directory -Path $spaced | Out-Null
+    Copy-Item -LiteralPath (Join-Path $env:windir 'System32\cmd.exe') -Destination $spaced
+    $r = Invoke-BoundedOutput (Join-Path $spaced 'cmd.exe') '/d /c echo spaced' 30
+    Check ($r.Code -eq 0 -and $r.Out.Count -eq 1 -and $r.Out[0].Trim() -eq 'spaced') 'a program in a folder with a blank in its name runs'
+
+    $r = Invoke-BoundedOutput (Join-Path $tmp 'missing.exe') 'x' 5
+    Check ($r.Error -and $null -eq $r.Code -and -not $r.TimedOut -and $r.Out.Count -eq 0) 'a program that cannot be started has no output and no exit code'
+    Check (@(Get-ChildItem -Path $mine).Count -eq $before) 'the temporary files are gone'
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

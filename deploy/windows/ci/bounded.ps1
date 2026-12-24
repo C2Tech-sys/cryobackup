@@ -8,6 +8,9 @@
 #
 # Time is measured with a Stopwatch, not with the clock: selfupdate.ps1 sets the
 # clock.
+#
+# COM calls (Windows Installer, Task Scheduler) cannot be bounded this way: the
+# CI step's timeout is their bound.
 
 # Invoke-Bounded starts $file with $argLine and waits at most $seconds for that
 # one process (not for what it started). With $outFile its output goes there and
@@ -31,6 +34,18 @@ function Invoke-Bounded($file, $argLine, $seconds, $outFile) {
             try { $p.Kill(); [void]$p.WaitForExit(10000) } catch { $r.Error = "it could not be stopped: $($_.Exception.Message)" }
         }
     } catch { $r.Error = $_.Exception.Message }
+    return $r
+}
+
+# Invoke-BoundedOutput is Invoke-Bounded for a console tool whose output is read:
+# it adds Out, the lines written and then the error lines. They go through two
+# temporary files that it deletes (files, not pipes: a long output cannot block
+# the program).
+function Invoke-BoundedOutput($file, $argLine, $seconds) {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('cryo-tool-' + [guid]::NewGuid().ToString('N'))
+    $r = Invoke-Bounded $file $argLine $seconds $tmp
+    $r.Out = @(Get-Content -LiteralPath $tmp, "$tmp.err" -ErrorAction SilentlyContinue)
+    Remove-Item -LiteralPath $tmp, "$tmp.err" -Force -ErrorAction SilentlyContinue
     return $r
 }
 

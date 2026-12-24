@@ -41,6 +41,7 @@ $MsiLimit     = 120
 $WrapperLimit = 180
 $ReportLimit  = 90     # the agent's answer to an update_agent command
 $InstallLimit = 150    # download, checks, hand-off and msiexec
+$ToolLimit    = 30     # sc.exe, schtasks.exe, cryo-agent status
 
 $ServiceName = 'CryoBackup'
 $UpgradeCode = '{04B03054-481B-47AA-A586-4F275F1D5A51}'
@@ -80,6 +81,19 @@ function Wait-Until($what, $seconds, $cond) {
     }
     Bad "TIMEOUT: $what - not within $([int]$limit) s"
     throw 'stop'
+}
+
+# One console tool with its limit; its output lines. One that hangs, or cannot be
+# run, ends the scenario and is named.
+function Get-ToolOutput($step, $file, $argLine, $seconds) {
+    $r = Invoke-BoundedOutput $file $argLine $seconds
+    if ($r.TimedOut -or $null -eq $r.Code) {
+        if ($r.TimedOut) { Bad "HUNG: $step did not end within $([int]$seconds) s; the process this script started was stopped" }
+        else { Bad "$step could not be run: $($r.Error)" }
+        Save-HangFacts (Join-Path $Logs 'hang-facts.txt')
+        throw 'stop'
+    }
+    return $r.Out
 }
 
 # ---- the fake console ----------------------------------------------------------
@@ -129,7 +143,9 @@ function Get-InstalledText { $p = Get-Products; return "have: $(@($p | ForEach-O
 # The settings the MSI and the agent put on the service, to compare before and after.
 function Get-ServiceConfig {
     $pre = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" -Name PreshutdownTimeout -ErrorAction SilentlyContinue).PreshutdownTimeout
-    return (@(& sc.exe qc $ServiceName) + @(& sc.exe qfailure $ServiceName) + "preshutdown $pre") -join "`n"
+    $qc = @(Get-ToolOutput 'sc.exe qc' 'sc.exe' "qc $ServiceName" (Get-Limit $ToolLimit))
+    $qf = @(Get-ToolOutput 'sc.exe qfailure' 'sc.exe' "qfailure $ServiceName" (Get-Limit $ToolLimit))
+    return ($qc + $qf + "preshutdown $pre") -join "`n"
 }
 function Get-Sha($path) { if (Test-Path -LiteralPath $path) { return Get-Sha256 $path } return '' }
 function Get-ReleaseMsi($version) { return (Join-Path $Dir "cryobackup-agent-$version.msi") }
@@ -147,13 +163,16 @@ function Test-HandoffFile { return (Test-Path -LiteralPath (Join-Path $UpdateDir
 function ConvertTo-Utc($text) { return [DateTimeOffset]::Parse($text, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime }
 function Test-LogHas($path, $text) { return [bool](Select-String -LiteralPath $path -SimpleMatch $text -Quiet -ErrorAction SilentlyContinue) }
 
-# A registered task of the root folder, or $null.
+# A registered task of the root folder, or $null when there is none. Any other
+# error is thrown: a Task Scheduler that does not answer must not pass as "no task".
 function Get-UpdateTask($name) {
-    try {
-        $s = New-Object -ComObject Schedule.Service
-        $s.Connect()
-        return $s.GetFolder('\').GetTask($name)
-    } catch { return $null }
+    $s = New-Object -ComObject Schedule.Service
+    $s.Connect()
+    $root = $s.GetFolder('\')
+    try { return $root.GetTask($name) } catch {
+        if ($_.Exception.GetBaseException().HResult -eq -2147024894) { return $null }    # 0x80070002, not found
+        throw
+    }
 }
 
 # Exactly one MSI is update\current's rollback copy, and it is $version's.
@@ -234,7 +253,7 @@ function Wait-HandoffGone($what) {
 
 function Test-DeviceKept($label, $config) {
     $st = ''
-    if (Test-Path -LiteralPath $AgentExe) { $st = @(& $AgentExe status 2>&1) -join "`n" }
+    if (Test-Path -LiteralPath $AgentExe) { $st = @(Get-ToolOutput 'cryo-agent status' $AgentExe 'status' (Get-Limit $ToolLimit)) -join "`n" }
     Check ($st -match 'enrolled:\s+yes' -and $st.Contains($DeviceId)) "$label - the device is still enrolled as itself"
     Check ((Get-Console).enrolls -eq 1) "$label - it did not enroll again"
     Check (Test-Path -LiteralPath $Sentinel) "$label - the state directory is kept"
@@ -356,7 +375,11 @@ function Invoke-RollbackScenario {
 # Puts the machine back for the other scenario (and copies the evidence first).
 function Clear-Machine {
     Copy-AgentLogs $StateDir (Join-Path $Logs 'agent')
-    foreach ($name in $InstallTask, $GuardTask) { if (Get-UpdateTask $name) { & schtasks.exe /Delete /TN $name /F | Out-Null } }
+    foreach ($name in $InstallTask, $GuardTask) {
+        # A failure here is reported and the clean-up goes on.
+        try { $there = [bool](Get-UpdateTask $name) } catch { $there = $true; Bad "clean-up: the task '$name' could not be looked up: $($_.Exception.Message)" }
+        if ($there) { try { [void](Get-ToolOutput "schtasks.exe /Delete '$name'" 'schtasks.exe' "/Delete /TN `"$name`" /F" $ToolLimit) } catch { if ($_.Exception.Message -ne 'stop') { Bad "clean-up: $($_.Exception.Message)" } } }
+    }
     foreach ($p in (Get-Products)) {
         $r = Invoke-Bounded 'msiexec.exe' "/x $($p.Code) /qn /norestart /l*v `"$(Join-Path $Logs "clean-$($p.Version).log")`"" $CleanLimit
         Say "clean-up: uninstall $($p.Version) -> msiexec exit $($r.Code)$(if ($r.TimedOut) { ' (HUNG, stopped)' })"

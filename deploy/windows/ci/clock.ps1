@@ -13,9 +13,9 @@ function Set-ScenarioClock($utc) {
     if ($null -eq $script:clockReal) {
         $svc = Get-Service -Name w32time -ErrorAction SilentlyContinue
         if ($svc -and $svc.Status -eq 'Running') {
+            $script:clockTimeService = $true      # before the stop: a wait that times out must not leave it stopped
             Stop-Service -Name w32time -Force -NoWait -ErrorAction Stop
             $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
-            $script:clockTimeService = $true
         }
         $script:clockReal  = [DateTime]::UtcNow
         $script:clockWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -23,10 +23,16 @@ function Set-ScenarioClock($utc) {
     Set-Date -Date $utc.ToLocalTime() -ErrorAction Stop | Out-Null
 }
 
-# Harmless when the clock was not set.
+# Harmless when neither the clock nor the time service was touched.
 function Restore-ScenarioClock {
-    if ($null -eq $script:clockReal) { return }
-    Set-Date -Date ($script:clockReal + $script:clockWatch.Elapsed).ToLocalTime() -ErrorAction Stop | Out-Null
-    $script:clockReal = $null
-    if ($script:clockTimeService) { $script:clockTimeService = $false; Start-Service -Name w32time -ErrorAction SilentlyContinue }
+    if ($null -ne $script:clockReal) {
+        Set-Date -Date ($script:clockReal + $script:clockWatch.Elapsed).ToLocalTime() -ErrorAction Stop | Out-Null
+        $script:clockReal = $null
+    }
+    if ($script:clockTimeService) {
+        $script:clockTimeService = $false
+        # A stop that is still pending would refuse the start; after a timeout the start is tried anyway.
+        try { (Get-Service -Name w32time).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20)) } catch { }
+        Start-Service -Name w32time -ErrorAction SilentlyContinue
+    }
 }

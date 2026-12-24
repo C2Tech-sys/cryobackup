@@ -10,10 +10,11 @@
 #   $env:CRYO_SMOKE_CONSOLE     fakeconsole.exe (deploy/windows/ci/fakeconsole)
 #   $env:CRYO_SMOKE_LOGS        folder for the MSI logs (uploaded by CI)
 #
-# Every msiexec and wrapper run has a time limit (bounded.ps1). One that runs out
-# of it ends the script: it names the step, writes hang-facts.txt and copies the
-# agent's logs into the logs folder. Only one step can hang per run, so the worst
-# case is a normal run (under 2 minutes) plus one limit, inside the CI job's 20.
+# Every msiexec, wrapper, sc.exe and "cryo-agent status" run has a time limit
+# (bounded.ps1). One that runs out of it ends the script: it names the step, writes
+# hang-facts.txt and copies the agent's logs into the logs folder. Only one step
+# can hang per run, so the worst case is a normal run (under 2 minutes) plus one
+# limit, inside the CI job's 20.
 #
 # Exit codes: 0 every check passed, 1 not elevated or the machine is not clean,
 # 2 bad input, 6 a check failed or a step ran out of its time.
@@ -37,6 +38,7 @@ $Started     = Get-Date
 # then waits up to 60 for the service.
 $MsiLimit     = 300
 $WrapperLimit = 360
+$ToolLimit    = 30     # sc.exe, cryo-agent status
 
 . (Join-Path $PSScriptRoot '..\pin.ps1')
 . (Join-Path $PSScriptRoot 'bounded.ps1')
@@ -75,6 +77,12 @@ function Stop-OnHang($step, $seconds, $r) {
     Copy-AgentLogs $StateDir (Join-Path $Logs 'agent')
     exit 6
 }
+# One console tool with its limit; its output lines.
+function Get-ToolOutput($step, $file, $argLine) {
+    $r = Invoke-BoundedOutput $file $argLine $ToolLimit
+    if ($r.TimedOut -or $null -eq $r.Code) { Stop-OnHang $step $ToolLimit $r }
+    return $r.Out
+}
 function LogHas($r, $text) { return [bool](Select-String -LiteralPath $r.Log -SimpleMatch $text -Quiet) }
 function Svc { return Get-Service -Name $ServiceName -ErrorAction SilentlyContinue }
 function Installed {
@@ -85,7 +93,7 @@ function Installed {
     }
     return , $out
 }
-function Status { if (Test-Path -LiteralPath $AgentExe) { return (& $AgentExe status 2>&1) -join "`n" } return '' }
+function Status { if (Test-Path -LiteralPath $AgentExe) { return @(Get-ToolOutput 'cryo-agent status' $AgentExe 'status') -join "`n" } return '' }
 function WaitRunning($seconds) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) {
@@ -96,11 +104,11 @@ function WaitRunning($seconds) {
     return $false
 }
 function CheckServiceConfig($label) {
-    $qc = (& sc.exe qc $ServiceName) -join "`n"
+    $qc = @(Get-ToolOutput 'sc.exe qc' 'sc.exe' "qc $ServiceName") -join "`n"
     Check ($qc -match 'AUTO_START\s+\(DELAYED\)') "$label - service is automatic (delayed start)"
     Check ($qc -match 'LocalSystem') "$label - service runs as LocalSystem"
     Check ($qc -match [regex]::Escape('"' + $AgentExe + '" run --state-dir')) "$label - service command line runs cryo-agent.exe run --state-dir"
-    $qf = (& sc.exe qfailure $ServiceName) -join "`n"
+    $qf = @(Get-ToolOutput 'sc.exe qfailure' 'sc.exe' "qfailure $ServiceName") -join "`n"
     Check ($qf -match 'RESET_PERIOD \(in seconds\)\s*:\s*86400') "$label - failure counter resets after a day"
     Check ($qf -match 'RESTART -- Delay = 60000' -and $qf -match 'RESTART -- Delay = 300000' -and $qf -match 'RESTART -- Delay = 900000') "$label - restart after 1, 5 and 15 minutes"
     $pre = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" -Name PreshutdownTimeout -ErrorAction SilentlyContinue).PreshutdownTimeout
@@ -229,11 +237,11 @@ Check (Test-Path -LiteralPath $AgentExe) 'cryo-agent.exe is back after the rolle
 Check (Test-Path -LiteralPath $sentinel) 'state that existed before the upgrade is kept by its rollback'
 # Windows Installer restores the service from its own record, which has no
 # delayed start, recovery actions or pre-shutdown budget: the drift is real...
-$qc = (& sc.exe qc $ServiceName) -join "`n"
+$qc = @(Get-ToolOutput 'sc.exe qc' 'sc.exe' "qc $ServiceName") -join "`n"
 Check (-not ($qc -match 'AUTO_START\s+\(DELAYED\)')) "the rolled-back service has lost delayed start (the drift the agent must repair is real)"
 # ...and the service's next start repairs it (EnsureConfig), loudly: Event Log 1009.
 $beforeStart = Get-Date
-& sc.exe start $ServiceName | Out-Null
+[void](Get-ToolOutput 'sc.exe start' 'sc.exe' "start $ServiceName")
 Start-Sleep -Seconds 8
 CheckServiceConfig 'after the rolled-back upgrade and one service start'
 $ev = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'CryoBackup'; Id = 1009; StartTime = $beforeStart } -ErrorAction SilentlyContinue

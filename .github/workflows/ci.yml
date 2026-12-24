@@ -141,8 +141,11 @@ jobs:
             dist/smoke-logs/
   # The agent updates itself for real (ADR 0041): signed releases through the real
   # tools with throwaway keys, a fake console, the installed service, Task
-  # Scheduler and msiexec. The keys and the trusted certificate exist only on this
-  # runner and are deleted before anything is installed; only logs are uploaded.
+  # Scheduler and msiexec. Before anything is installed, the folder with the
+  # release key and its passphrase and the signing certificate in CurrentUser\My
+  # (with its private key) are deleted. The public certificate stays in this
+  # runner's LocalMachine Root and TrustedPublisher: the agent needs it to accept
+  # the MSI. Only logs are uploaded.
   #
   # One job, not one per scenario: a scenario takes 2 to 4 minutes, so a job of its
   # own would spend as much again on setup at the double rate, and the run would
@@ -151,7 +154,9 @@ jobs:
   selfupdate:
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
-    timeout-minutes: 50
+    # Above the step limits below (5 + 12 + 15 + 15 = 47) with room for the
+    # checkout, setup-go and the upload.
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -171,7 +176,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File deploy/windows/ci/selfupdate-build.ps1
           exit $LASTEXITCODE
       - name: Refuse three bad offers, then update twice
-        timeout-minutes: 12
+        timeout-minutes: 15
         shell: powershell
         env:
           CRYO_SELFUPDATE_SCENARIO: update
@@ -182,7 +187,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Roll back a release that never checks in
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 12
+        timeout-minutes: 15
         shell: powershell
         env:
           CRYO_SELFUPDATE_SCENARIO: rollback

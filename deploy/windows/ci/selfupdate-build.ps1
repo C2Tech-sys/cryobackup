@@ -91,6 +91,7 @@ $KeyFile  = Join-Path $secrets 'release.key'
 $PassFile = Join-Path $secrets 'passphrase'
 $Tool     = Join-Path $secrets 'cryo-release.exe'
 $cert = $null
+$keyName = $null
 $code = 0
 try {
     if (Test-Path -LiteralPath $OutDir) { Remove-Item -LiteralPath $OutDir -Recurse -Force -ErrorAction Stop }
@@ -105,6 +106,12 @@ try {
 
     $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$Publisher" -CertStoreLocation Cert:\CurrentUser\My `
         -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(2) -ErrorAction Stop
+    # The private key's name, to see at the end that it is gone.
+    $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+    $keyName = $rsa.Key.KeyName
+    $keyProvider = $rsa.Key.Provider
+    $rsa.Dispose()
+    if (-not $keyName) { Stop-Build 'the name of the throwaway signing key cannot be read, so its deletion could not be checked' }
     $public = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $cert.RawData)     # without the private key
     foreach ($name in @('Root', 'TrustedPublisher')) {
         $store = New-Object Security.Cryptography.X509Certificates.X509Store $name, 'LocalMachine'
@@ -155,7 +162,12 @@ try {
     # ---- scrub -----------------------------------------------------------------
     Pop-Location -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $secrets -Recurse -Force -ErrorAction SilentlyContinue
-    if ($cert) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -Force -ErrorAction SilentlyContinue }
+    if ($cert) {
+        $entry = "Cert:\CurrentUser\My\$($cert.Thumbprint)"
+        Remove-Item -LiteralPath $entry -DeleteKey -Force -ErrorAction SilentlyContinue
+        try { $left = (Test-Path -LiteralPath $entry) -or ($keyName -and [Security.Cryptography.CngKey]::Exists($keyName, $keyProvider)) } catch { $left = $true; Say $_.Exception.Message }
+        if ($left) { Say 'FAILED: the throwaway signing certificate or its private key could not be deleted'; $code = 4 }
+    }
     if (Test-Path -LiteralPath $secrets) { Say 'FAILED: the folder with the throwaway keys could not be deleted'; $code = 4 }
 }
 
