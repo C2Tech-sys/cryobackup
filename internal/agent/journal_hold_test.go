@@ -268,16 +268,14 @@ func TestBackupNowIsTriedOncePerPressWhileTheJournalFails(t *testing.T) {
 			for press := 1; press <= 2; press++ {
 				h.fc.enqueue(command(press, api.CommandBackupNow, ""))
 				h.waitTries("the press", press)
+				waitFor(t, "the end of the press's run", 20*time.Second, updateHost{h.a}.Idle)
 				h.want("after the press", press)
 			}
 			if f.name != "reads" {
 				return
 			}
-			runs := h.fc.closedRuns()
-			if len(runs) != 3 {
-				t.Fatalf("%d runs at the console, want 3", len(runs))
-			}
-			if r := runs[2]; r.Trigger != api.TriggerManual || r.Initial || r.Attempt != 1 || r.Outcome != restic.OutcomeSuccess {
+			waitFor(t, "both runs at the console", 20*time.Second, func() bool { return len(h.fc.closedRuns()) == 3 })
+			if r := h.fc.closedRuns()[2]; r.Trigger != api.TriggerManual || r.Initial || r.Attempt != 1 || r.Outcome != restic.OutcomeSuccess {
 				t.Errorf("run = %+v; want manual, success, not called the first", r)
 			}
 		})
