@@ -59,7 +59,8 @@ changed, a restic binary that fails its verification, and a device without a rep
 - The console is upgraded before the agents, as always: it stores the value in a new column (migration 0012). An older agent never
   sends the field and nothing changes for it.
 - An episode that began with a failed write ends only with a good one. If nothing is due (the failures were two presses of Back up
-  now), the device stays FAILED until its next scheduled backup, or until Back up now is pressed again after the repair.
+  now), the device stays FAILED, and takes no update, until its next scheduled backup, or until Back up now is pressed again after
+  the repair.
 - `cryo-agent status` shows no planned start while the backups are held. It reads the plan from the journal: a plan that the agent
   could not delete there is ignored once its time has passed.
 - `cryo-agent check-in` is a process of its own and does not know the service's hold. Its one heartbeat goes out without `journal`;

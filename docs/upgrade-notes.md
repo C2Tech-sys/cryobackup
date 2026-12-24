@@ -12,7 +12,7 @@ create the -shm file next to it, and doctor says so when it cannot. On a databas
 schema version, the version the first start will migrate it to and the pending migrations, and
 reports the checks that need the new schema as NOT CHECKED.
 
-## Agent 0.5.0 and console schema 11: agents update themselves from the console (ADR 0041)
+## Agent 0.5.0 and console schemas 11 and 12: agents update themselves from the console (ADR 0041)
 
 Agent 0.5.0 is the first agent that can update itself from the console
 ([ADR 0041](decisions/0041-agents-are-updated-from-the-console.md)). **It reaches each PC by one run of the RMM wrapper**, like every
