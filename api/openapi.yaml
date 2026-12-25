@@ -3240,7 +3240,7 @@ components:
         last_success_at: {$ref: '#/components/schemas/Timestamp'}
         last_seen_at: {$ref: '#/components/schemas/Timestamp'}
         acknowledged: {type: boolean}
-        backups_blocked: {type: string, description: 'Why the agent starts no scheduled backup at all (ADR 0042): journal, state_dir, restic or repo_key, or a value a newer agent sent. Present only while it makes the device FAILED (`reason` agent_blocked on `state` FAILED or BLANK); absent for a paused or retired device.'}
+        backups_blocked: {type: string, description: 'Why the agent starts no scheduled backup at all (ADR 0042): journal, state_dir, restic or repo_key, or a stored value this console does not know (after a console downgrade, for example). Present only while it makes the device FAILED (`reason` agent_blocked on `state` FAILED or BLANK); absent for a paused or retired device.'}
         purge: {$ref: '#/components/schemas/DevicePurge'}
     DevicePurge:
       type: object

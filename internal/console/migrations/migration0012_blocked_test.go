@@ -7,8 +7,9 @@ import (
 	"testing"
 )
 
-// ADR 0042: 0012 adds device_presence.backups_blocked and backups_blocked_since. Applied to a
-// populated schema-11 database it keeps every existing row, and both new columns are NULL.
+// ADR 0042: 0012 adds device_presence.backups_blocked, backups_blocked_since and
+// backups_blocked_cleared_at. Applied to a populated schema-11 database it keeps every existing row,
+// and the new columns are NULL.
 func TestMigration0012OnAPopulatedDatabase(t *testing.T) {
 	ctx := context.Background()
 	_, conn := openConn(t, filepath.Join(t.TempDir(), "m.db"))
@@ -40,14 +41,17 @@ func TestMigration0012OnAPopulatedDatabase(t *testing.T) {
 	if after := snapshot(); len(after) != 1 || strings.Join(before, "\n") != strings.Join(after, "\n") {
 		t.Fatalf("rows changed by 0012:\nbefore %q\nafter  %q", before, after)
 	}
-	if n := count(t, conn, `SELECT count(*) FROM device_presence WHERE backups_blocked IS NULL AND backups_blocked_since IS NULL`); n != 1 {
+	if n := count(t, conn, `SELECT count(*) FROM device_presence WHERE backups_blocked IS NULL AND backups_blocked_since IS NULL AND backups_blocked_cleared_at IS NULL`); n != 1 {
 		t.Fatalf("new columns of the existing row: %d NULL rows, want 1", n)
 	}
-	// No CHECK on the value: one a newer agent sends is stored and judged FAILED, never refused here.
+	// No CHECK on the value: a stored one this console does not know (left by a newer console) stays.
 	if _, err := conn.ExecContext(ctx, `UPDATE device_presence SET backups_blocked = 'something_new', backups_blocked_since = 1750000000000`); err != nil {
 		t.Errorf("an unknown value was refused: %v", err)
 	}
 	if _, err := conn.ExecContext(ctx, `UPDATE device_presence SET backups_blocked_since = 1750000000`); err == nil {
 		t.Error("a seconds-epoch time was accepted")
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE device_presence SET backups_blocked_cleared_at = 1750000000`); err == nil {
+		t.Error("a seconds-epoch clear time was accepted")
 	}
 }

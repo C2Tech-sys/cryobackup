@@ -135,6 +135,8 @@ func Classify(f DeviceFacts, now time.Time) DeviceState {
 		blockedAt, _ = f.BackupsBlockedSince.Time()
 		note(f.BackupsBlockedSince, "backups_blocked_since")
 	}
+	clearedAt, _ := f.BackupsBlockedClearedAt.Time()
+	note(f.BackupsBlockedClearedAt, "backups_blocked_cleared_at")
 
 	// The newest backup run counts only if it belongs to this (re)enrollment: adoption
 	// by new hardware resets enrolled_at, and runs from the old hardware say nothing.
@@ -478,6 +480,7 @@ func Classify(f DeviceFacts, now time.Time) DeviceState {
 	if blocked && found[StateFailed.rank()] { // not for a parked device: the pause suppressed it
 		d.BackupsBlocked = f.BackupsBlocked
 	}
+	d.BackupsClearedAt = clearedAt
 	d.GarbledFields = garbled
 	return ds
 }

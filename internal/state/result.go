@@ -66,6 +66,10 @@ type Detail struct {
 	// BackupsBlocked is the reason every scheduled backup is held on the device (ADR 0042); set
 	// exactly when it raises FAILED (never for a parked device), whatever state is primary.
 	BackupsBlocked string
+	// BackupsClearedAt is when the agent stopped saying its backups are blocked (ADR 0042); zero while
+	// it says so and for a device that never did. It changes no state: the notifier holds the FAILED
+	// episode for a while after it.
+	BackupsClearedAt time.Time
 	// ClockOffset is the device clock offset, informational.
 	ClockOffset time.Duration
 	// LoadErrorClass is why the facts are incomplete, for UNKNOWN devices.

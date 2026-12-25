@@ -81,7 +81,11 @@
 // (BackupsBlockedWords has generic text). The reason is agent_blocked, on FAILED
 // and on BLANK, and Detail.BackupsBlocked carries the value whenever FAILED is
 // raised by it, whatever state is primary. A failed run beside it is the same one
-// FAILED. Acknowledgements
+// FAILED. The first heartbeat without the value ends the state at once.
+// DeviceFacts.BackupsBlockedClearedAt, the time of that heartbeat, changes no
+// state: Detail.BackupsClearedAt carries it to the notifier, which holds the
+// open FAILED alarm for a while so that one short gap mails nothing.
+// Acknowledgements
 // and snoozes never change a state: they set Ack and the acknowledged or
 // snoozed attribute, and an expired snooze simply stops muting at read time.
 // The customer-wide collapse of 4.3 is in "Customers and the fleet" below.

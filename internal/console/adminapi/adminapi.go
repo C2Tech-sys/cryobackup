@@ -245,7 +245,7 @@ type DeviceJSON struct {
 	LastSeenAt    *time.Time `json:"last_seen_at,omitempty"`
 	Acknowledged  bool       `json:"acknowledged"`
 	// BackupsBlocked is why the agent starts no scheduled backup (ADR 0042: journal, state_dir,
-	// restic, repo_key, or what a newer agent sent); absent when nothing blocks them.
+	// restic, repo_key, or a stored value this console does not know); absent when nothing blocks them.
 	BackupsBlocked string `json:"backups_blocked,omitempty"`
 	// Purge is the purge state of a purging device (ADR 0019); absent otherwise.
 	Purge *DevicePurgeJSON `json:"purge,omitempty"`

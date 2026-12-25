@@ -301,10 +301,10 @@ func (l *factLoader) deviceFacts(ctx context.Context, d Device, c Customer) stat
 	roots := l.rootDrives(pol)
 
 	// presence
-	var recv, off, blockedSince sql.NullInt64
+	var recv, off, blockedSince, clearedAt sql.NullInt64
 	var state_, av, progress, blocked sql.NullString
-	switch err := l.tx.QueryRow(`SELECT received_at, service_state, agent_version, clock_offset_ms, progress, backups_blocked, backups_blocked_since
-		FROM device_presence WHERE device_id = ?`, d.ID).Scan(&recv, &state_, &av, &off, &progress, &blocked, &blockedSince); {
+	switch err := l.tx.QueryRow(`SELECT received_at, service_state, agent_version, clock_offset_ms, progress, backups_blocked, backups_blocked_since, backups_blocked_cleared_at
+		FROM device_presence WHERE device_id = ?`, d.ID).Scan(&recv, &state_, &av, &off, &progress, &blocked, &blockedSince, &clearedAt); {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return fail("presence", err)
@@ -316,6 +316,7 @@ func (l *factLoader) deviceFacts(ctx context.Context, d Device, c Customer) stat
 		f.ClockOffset = time.Duration(off.Int64) * time.Millisecond
 		f.ProgressAdvancedAt = progressAdvancedAt(progress)
 		f.BackupsBlocked, f.BackupsBlockedSince = blocked.String, state.Millis(blockedSince.Int64)
+		f.BackupsBlockedClearedAt = state.Millis(clearedAt.Int64)
 	}
 
 	// runs: last success, last finished backup, open run, newest attempt, failure streak

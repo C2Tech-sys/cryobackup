@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -170,7 +172,8 @@ func batchIDUsed(ctx context.Context, st *store.Store, id int64) (bool, error) {
 //     every MISSING customer), and every critical banner (the console's own conditions). A device
 //     whose facts could not be read (UNKNOWN) keeps its other open episodes, and a console episode
 //     stays open while the view cannot be taken to have resolved it (keepOpen): not knowing is no
-//     recovery.
+//     recovery. An open FAILED episode is also held for blockedClearHold after the device stopped
+//     saying its backups are blocked (heldFailed, ADR 0042).
 //  2. With mail configured and a recipient with the alerts switch: the snoozes that ended are
 //     re-armed (not those of a suspended customer: rearmScope), and the open, unmailed, critical
 //     episodes that are neither acknowledged nor of a suspended customer go to each such recipient
@@ -190,7 +193,11 @@ func (n *Notifier) Pass(ctx context.Context, v state.FleetView) (PassResult, err
 	if err != nil {
 		return res, err
 	}
-	keys, err := episodeKeys(v, open)
+	// The clock is read after the view was: a heartbeat that landed while it was being evaluated
+	// carries a clear time later than v.ComputedAt, and only the store's clock tells that from a
+	// clock that was set back.
+	held := heldFailed(v, n.Store.Now())
+	keys, err := episodeKeys(v, open, held)
 	if err != nil {
 		return res, err
 	}
@@ -222,7 +229,7 @@ func (n *Notifier) Pass(ctx context.Context, v state.FleetView) (PassResult, err
 	}
 	var outs []outgoing
 	if len(alertTo) > 0 {
-		o, err := n.alertBatch(ctx, v, alertTo, &res)
+		o, err := n.alertBatch(ctx, v, alertTo, held, &res)
 		if err != nil {
 			return res, err
 		}
@@ -251,10 +258,13 @@ func (n *Notifier) Pass(ctx context.Context, v state.FleetView) (PassResult, err
 }
 
 // alertBatch writes the delivery rows of this pass's alert and marks its episodes.
-func (n *Notifier) alertBatch(ctx context.Context, v state.FleetView, to []store.Recipient, res *PassResult) ([]outgoing, error) {
+func (n *Notifier) alertBatch(ctx context.Context, v state.FleetView, to []store.Recipient, held map[string]bool, res *PassResult) ([]outgoing, error) {
 	all := store.ScopeAll()
 	var err error
-	if res.Rearmed, err = n.Store.RearmLapsedSnoozes(ctx, rearmScope(v)); err != nil {
+	// A held episode is neither re-armed nor mailed: the board no longer says FAILED. It waits for
+	// the reason to come back, or closes.
+	heldIDs := slices.Collect(maps.Keys(held))
+	if res.Rearmed, err = n.Store.RearmLapsedSnoozes(ctx, rearmScope(v), heldIDs...); err != nil {
 		return nil, err
 	}
 	unmailed, err := n.Store.ListUnnotifiedEpisodes(ctx, all)
@@ -281,6 +291,8 @@ func (n *Notifier) alertBatch(ctx context.Context, v state.FleetView, to []store
 				batch = append(batch, e)
 			}
 		case !IsCritical(e.AlarmType):
+		case e.SubjectType == store.EpisodeDevice && e.AlarmType == string(state.StateFailed) && held[e.SubjectID]:
+			res.Waiting++
 		case m.reason(e) != "":
 			res.Held++
 		default:
@@ -631,12 +643,36 @@ func classOf(s state.State) (stateClass, bool) {
 	return c, ok
 }
 
+// blockedClearHold is how long a device's open FAILED episode outlives the first heartbeat without
+// backups_blocked (ADR 0042): a short gap in that field is no recovery.
+const blockedClearHold = 10 * time.Minute
+
+// heldFailed lists the devices whose open FAILED episode is held at now: the agent stopped saying
+// its backups are blocked less than blockedClearHold ago and nothing else makes the device FAILED.
+// A retired or paused device is not held, and neither is a clear time later than now (the clock was
+// set back).
+func heldFailed(v state.FleetView, now time.Time) map[string]bool {
+	held := map[string]bool{}
+	for i := range v.Devices {
+		d := &v.Devices[i]
+		at := d.Detail.BackupsClearedAt
+		if at.IsZero() || d.Primary == state.StateRetired || d.Primary == state.StatePaused || slices.Contains(d.AlarmFlags, state.StateFailed) {
+			continue
+		}
+		if age := now.Sub(at); age >= 0 && age < blockedClearHold {
+			held[d.ID] = true
+		}
+	}
+	return held
+}
+
 // episodeKeys is the input of SyncEpisodes: every alarm of v that can be acknowledged (classMails
 // and classEpisodeOnly). A device whose facts could not be read (UNKNOWN among its alarm flags)
 // also keeps the episodes it has open: the evaluator cannot see them, and closing them would mail a
-// recovery nobody observed. A state of v that stateClasses does not list is an error naming the
+// recovery nobody observed. A held device (heldFailed) keeps its open FAILED episode and no other;
+// the hold never opens one. A state of v that stateClasses does not list is an error naming the
 // state word, and nothing is synced.
-func episodeKeys(v state.FleetView, open []store.Episode) ([]store.EpisodeKey, error) {
+func episodeKeys(v state.FleetView, open []store.Episode, held map[string]bool) ([]store.EpisodeKey, error) {
 	openOf := map[string][]store.Episode{}
 	for _, e := range open {
 		if e.SubjectType == store.EpisodeDevice {
@@ -666,8 +702,8 @@ func episodeKeys(v state.FleetView, open []store.Episode) ([]store.EpisodeKey, e
 			}
 			keys = append(keys, k)
 		}
-		if unknown {
-			for _, e := range openOf[d.ID] {
+		for _, e := range openOf[d.ID] {
+			if unknown || held[d.ID] && e.AlarmType == string(state.StateFailed) {
 				keys = append(keys, store.EpisodeKey{SubjectType: store.EpisodeDevice, SubjectID: d.ID, AlarmType: e.AlarmType})
 			}
 		}
