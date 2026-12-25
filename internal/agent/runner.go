@@ -43,7 +43,11 @@ func (a *Agent) Run(ctx context.Context) error {
 
 	a.sched = &scheduler.Loop{
 		Clock: a.clock, Tick: a.o.schedTick,
-		Input: a.plannerInput, Start: a.startBackup, Skip: a.skipBackup, Planned: a.recordPlan,
+		Input: func(ctx context.Context, now time.Time) (scheduler.Input, bool) {
+			a.retryLostResults(ctx, now)
+			return a.plannerInput(ctx, now)
+		},
+		Start: a.startBackup, Skip: a.skipBackup, Planned: a.recordPlan,
 	}
 	a.sched.Init()
 	// Hand the scheduler to the handlers that Notify it.
@@ -96,6 +100,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	cancelRuns(supervisor.ErrServiceStop)
 	a.runWG.Wait()
 	loops.Wait()
+	a.storeLostAtStop(context.Background())
 	// No scheduler plans any more: "status" must not show a planned start.
 	_ = a.jr.KVDelete(context.Background(), journal.KVPlannedStart)
 
@@ -284,12 +289,17 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 	a.mu.Lock()
 	pol := *a.pol
 	a.mu.Unlock()
-	f, hasSnap, factsErr := a.readFacts(jctx)
+	onError := faultRead | faultStart
+	if out.Trigger == api.TriggerManual {
+		onError = faultRead // Back up now starts all the same
+	}
+	f, hasSnap, factsErr := a.readFacts(jctx, onError)
 	if factsErr != nil && out.Trigger != api.TriggerManual && !stoppedWaiting {
 		if ctx.Err() == nil {
 			// The journal failed after the plan was made. Nothing starts and
 			// nothing is journaled: without the facts this would be recorded as
-			// the first attempt of a device that never backed up.
+			// the first attempt of a device that never backed up. faultStart
+			// holds the next one: the plan's own read works, so nothing else would.
 			a.log.Warn("the backup does not start: the journal cannot be read", "run", id)
 			return
 		}
@@ -432,9 +442,9 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 	case restic.OutcomeDeferred:
 		a.eventLog("warning", 1012, "backup deferred: "+string(rec.DeferredReason))
 	case restic.OutcomeInterrupted:
-		// The run is still open when the journal could not close it: the next
-		// start closes it and writes the 1013 (noteClosedAtStart), so one run
-		// never writes two. (A cancelled backup, the console's or the agent's
+		// The run is still open when the journal could not close it: whoever
+		// closes it, this process at its stop (storeLost) or the next start
+		// (noteClosedAtStart), writes the 1013, so one run never writes two. (A cancelled backup, the console's or the agent's
 		// own rule, writes none.)
 		if finishErr == nil {
 			a.eventLog("warning", eventBackupInterrupted, backupInterruptedMessage(rec.Outcome))

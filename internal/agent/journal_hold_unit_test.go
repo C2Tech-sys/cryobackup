@@ -10,6 +10,7 @@ import (
 
 	"github.com/c2tech-sys/cryobackup/internal/agent/internal/fakerestic"
 	"github.com/c2tech-sys/cryobackup/internal/api"
+	"github.com/c2tech-sys/cryobackup/internal/restic"
 )
 
 // holdAgent is an agent that does not run, on a clock the test sets.
@@ -43,7 +44,7 @@ func TestJournalHoldLadder(t *testing.T) {
 		if a.journalHeld(now.Add(want)) {
 			t.Fatalf("step %d: still held after %v", i, want)
 		}
-		if !a.journalBad() {
+		if a.jhold.bad == 0 {
 			t.Fatalf("step %d: the end of the wait ended the episode", i)
 		}
 		*now = now.Add(want)
@@ -72,24 +73,112 @@ func TestJournalHoldFaultsEndSeparately(t *testing.T) {
 		t.Error("a good read ended the hold of a write")
 	}
 	a.journalWorked(faultRow)
-	if a.journalHeld(*now) || a.journalBad() || a.backupsBlocked() != "" {
+	if a.journalHeld(*now) || a.jhold.bad != 0 || a.backupsBlocked() != "" {
 		t.Error("the episode outlived its last fault")
 	}
 
-	// A device that loses every result: a good start in between says nothing.
-	a.journalFailed(ctx, faultResult)
-	*now = now.Add(time.Minute)
-	a.journalWorked(faultRow)
-	a.journalFailed(ctx, faultResult)
-	if !a.journalHeld(now.Add(119*time.Second)) || a.journalHeld(now.Add(2*time.Minute)) {
-		t.Error("the second lost result does not hold for 2 minutes")
+	// A start given up because of a read ends with a row that is written, not
+	// with a good read.
+	a.journalFailed(ctx, faultRead|faultStart)
+	a.journalWorked(faultRead)
+	if !a.journalHeld(now.Add(59*time.Second)) || a.journalHeld(now.Add(time.Minute)) {
+		t.Error("a start given up does not hold for a minute")
 	}
-	if n := len(ev.with(1014)); n != 2 {
-		t.Errorf("%d events over two episodes, want 2", n)
+	if err := a.closedRow(ctx, lostResult(*now, restic.OutcomeSkipped)); err != nil || a.jhold.bad != 0 {
+		t.Errorf("a written row did not end it: %v, %+v", err, a.jhold)
 	}
-	a.journalWorked(faultWrites)
-	if a.journalBad() {
+
+	// A lost result holds without an end of its own: neither a good start nor
+	// another run's row says anything about it.
+	a.journalFailed(ctx, faultResult)
+	*now = now.Add(time.Hour)
+	if err := a.closedRow(ctx, lostResult(*now, restic.OutcomeSkipped)); err != nil {
+		t.Fatal(err)
+	}
+	a.journalWorked(faultStart | faultRow)
+	if !a.journalHeld(*now) {
+		t.Error("an unrelated row ended the hold of a lost result")
+	}
+	a.journalWorked(faultHolds)
+	if a.jhold.bad != 0 {
 		t.Error("a stored result did not end the episode")
+	}
+}
+
+// lostResult is a closed backup record.
+func lostResult(now time.Time, o restic.Outcome) api.RunRecord {
+	at := now.UTC()
+	return api.RunRecord{ID: newULID(), Kind: restic.KindBackup, Trigger: api.TriggerSchedule, StartedAt: at, FinishedAt: &at,
+		Outcome: o, Attempt: 1, AgentVersion: "0.5.0"}
+}
+
+func openOf(rec api.RunRecord) api.RunRecord {
+	rec.Outcome, rec.FinishedAt = "", nil
+	return rec
+}
+
+// Storing a kept result again: a run gets one result and one 1013, whatever
+// became of its row.
+func TestStoringALostResultAgain(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		seed func(*testing.T, *Agent, api.RunRecord)
+	}{
+		{"the row is open", func(t *testing.T, a *Agent, rec api.RunRecord) {
+			if err := a.jr.StartRun(ctx, openOf(rec)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"the first write was stored although it failed", func(t *testing.T, a *Agent, rec api.RunRecord) {
+			if err := a.jr.InsertFinished(ctx, rec); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"the row is gone", func(*testing.T, *Agent, api.RunRecord) {}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, now, ev := holdAgent(t)
+			rec := lostResult(*now, restic.OutcomeInterrupted)
+			c.seed(t, a, rec)
+			a.lost = []api.RunRecord{rec}
+			for range 2 {
+				a.storeLostAtStop(ctx)
+			}
+			if len(a.lost) != 0 {
+				t.Fatal("still kept")
+			}
+			rows, err := a.jr.RecentRuns(ctx, restic.KindBackup, 5)
+			if err != nil || len(rows) != 1 || rows[0].ID != rec.ID || rows[0].Outcome != rec.Outcome {
+				t.Errorf("rows = %+v, %v", rows, err)
+			}
+			if got := ev.with(1013); len(got) != 1 {
+				t.Errorf("1013 lines = %q, want one", got)
+			}
+		})
+	}
+}
+
+// The newer result ends the episode even when the older one still fails; the
+// older is then left to the next start.
+func TestANewerResultEndsTheEpisodeOfAnOlderThatStillFails(t *testing.T) {
+	ctx := context.Background()
+	a, now, _ := holdAgent(t)
+	older, newer := lostResult(*now, restic.OutcomeSuccess), lostResult(now.Add(time.Second), restic.OutcomeSuccess)
+	for _, rec := range []api.RunRecord{older, newer} {
+		if err := a.jr.StartRun(ctx, openOf(rec)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	journalSQL(t, a, "CREATE TRIGGER one BEFORE UPDATE OF finished_at ON runs WHEN OLD.id = '"+older.ID+"' BEGIN SELECT RAISE(ABORT, 'bad page'); END")
+	if err := a.finishRow(ctx, older); err == nil || !a.journalHeld(now.Add(time.Hour)) {
+		t.Fatal("the older result is not lost, or does not hold")
+	}
+	if err := a.finishRow(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	if a.jhold.bad != 0 || len(a.lost) != 0 {
+		t.Errorf("hold = %+v, %d results kept", a.jhold, len(a.lost))
 	}
 }
 
@@ -99,7 +188,7 @@ func TestJournalFailuresAfterTheStopCountAsNothing(t *testing.T) {
 	for range 3 {
 		a.journalFailed(context.Background(), faultRow)
 	}
-	if a.journalBad() || len(ev.with(1014)) != 0 {
+	if a.jhold.bad != 0 || len(ev.with(1014)) != 0 {
 		t.Error("a failure during the stop was counted")
 	}
 }

@@ -199,9 +199,10 @@
 //
 // Whether a backup is due comes from the journal's rows, so a journal that
 // cannot be read or written holds every scheduled start instead of making each
-// one look due: until a read works, or, after a lost row, for 1 to 30 minutes
-// until the next try. Back up now is tried once per press, and no self-update is
-// installed. The second failure in a row writes Event Log 1014 and puts
+// one look due: until a read works, or, after a start that came to nothing, for 1
+// to 30 minutes until the next try. A result that could not be stored is kept and
+// stored again on the same waits, without a second backup. Back up now is tried
+// once per press, and no self-update is installed meanwhile. The second failure in a row writes Event Log 1014 and puts
 // backups_blocked = journal into the heartbeat, which reports a changed state
 // directory, a missing repository key and a refused restic binary in the same
 // field.

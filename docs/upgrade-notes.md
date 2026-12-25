@@ -62,7 +62,7 @@ heartbeat; a console before this release does not know either.
   errors from source `CryoBackup` now also sees 1035 (an update failed), 1036 (rolled back), 1037 (a misbuilt agent), 1038 (no rollback
   copy) and 1039 (the guard could not roll back).
 - **New Event Log id 1014, error**: the agent's journal cannot be read or written and its scheduled backups are held (it used to
-  start one backup after the other). Add it to an RMM rule that lists ids
+  start one backup after the other). A backup result it could not store is stored as soon as the journal takes it. Add it to an RMM rule that lists ids
   ([ADR 0042](decisions/0042-a-device-that-cannot-back-up-says-so.md)).
 - **New tooling on the build PC:** `cryo-release` (`go build ./cmd/cryo-release`) makes the release key and signs releases; `keygen`
   now checks that `--out`'s directory exists and is writable before it asks for the passphrase. `build.ps1` has a new exit code 7

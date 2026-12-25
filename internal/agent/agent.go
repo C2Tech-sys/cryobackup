@@ -229,6 +229,11 @@ type Agent struct {
 	// jhold holds the scheduled backups while the journal cannot be used
 	// (journal_hold.go, ADR 0042).
 	jhold journalHold
+	// lost are the closing records of backups whose result the journal did not
+	// take, oldest first. lostMu guards them and serialises storing a result; it
+	// is taken before mu, never inside it.
+	lostMu sync.Mutex
+	lost   []api.RunRecord
 
 	baseCtx context.Context
 	runWG   sync.WaitGroup

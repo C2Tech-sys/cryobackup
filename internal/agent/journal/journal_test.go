@@ -480,3 +480,27 @@ func TestRecentRunsOrderAndKind(t *testing.T) {
 		t.Error("kind filter ignored")
 	}
 }
+
+// ProbeRun finds a journal that takes no run, and leaves nothing.
+func TestProbeRunLeavesNothing(t *testing.T) {
+	ctx := context.Background()
+	j := open(t, filepath.Join(t.TempDir(), "j.db"), newClock())
+	if err := j.ProbeRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := j.db.QueryRow(`SELECT (SELECT COUNT(*) FROM runs) + (SELECT COUNT(*) FROM outbox)`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d rows left, %v", n, err)
+	}
+	for _, when := range []string{"INSERT", "UPDATE OF finished_at"} {
+		if _, err := j.db.Exec(`CREATE TRIGGER full BEFORE ` + when + ` ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.ProbeRun(ctx); err == nil {
+			t.Errorf("%s fails and the probe does not say so", when)
+		}
+		if _, err := j.db.Exec(`DROP TRIGGER full`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

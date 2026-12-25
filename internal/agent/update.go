@@ -113,13 +113,12 @@ func (h updateHost) Idle() bool {
 // them is a backup due within d. No policy, or an agent that is refused
 // backups, has none due.
 //
-// While the journal fails the answer is yes (ADR 0042), so nothing is installed:
-// the restart would find a damaged journal and refuse to start. It is also true:
-// the backup that shows whether the journal works again comes first. On the wire
-// the update waits with reason before_backup.
+// While the journal holds the backups or its alarm is on the answer is yes (ADR
+// 0042), so nothing is installed: the restart would find a damaged journal and
+// refuse to start. On the wire the update waits with reason before_backup.
 func (h updateHost) BackupDueWithin(now time.Time, d time.Duration) bool {
 	in, ok := h.a.plannerInput(context.Background(), now) // reads the journal
-	if h.a.journalBad() {
+	if h.a.journalStopsUpdate(now) {
 		return true
 	}
 	if !ok {

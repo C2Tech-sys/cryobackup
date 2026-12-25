@@ -451,6 +451,13 @@ func TestALostRowHoldsTheNextStart(t *testing.T) {
 				}
 			}
 			now = now.Add(61 * time.Second)
+			if c.fin {
+				if _, ok := a.plannerInput(context.Background(), now); ok {
+					t.Error("a backup is planned although its last result is not stored")
+				}
+				journalSQL(t, a, c.fault.healSQL)
+				a.retryLostResults(context.Background(), now)
+			}
 			in, ok := a.plannerInput(context.Background(), now)
 			if !ok {
 				t.Fatal("still held after a minute")

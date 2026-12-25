@@ -155,6 +155,25 @@ func (j *Journal) InsertFinished(ctx context.Context, rec api.RunRecord) error {
 	})
 }
 
+// ProbeRun makes the writes of a backup run, a new row and its result, and takes
+// them back in the same transaction: it finds out whether the journal takes a run
+// and leaves nothing that anybody could see.
+func (j *Journal) ProbeRun(ctx context.Context) error {
+	return j.tx(ctx, func(tx *sql.Tx) error {
+		const id = "probe"
+		now := j.now()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, kind, trigger, state, started_at, updated_at) VALUES (?, ?, '', ?, ?, ?)`,
+			id, id, StateStarting, now, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE runs SET state = ?, finished_at = ? WHERE id = ?`, StateDone, now, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE id = ?`, id)
+		return err
+	})
+}
+
 // OpenRunsOnStart closes rows left open by a previous process: as interrupted
 // when the previous process recorded a stop (interrupted is true), otherwise as
 // abandoned (§6.2: "no record of why"). A restore run is always closed as

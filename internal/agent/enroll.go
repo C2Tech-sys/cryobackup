@@ -242,7 +242,8 @@ func Enroll(ctx context.Context, o EnrollOptions) (EnrollResult, error) {
 
 // CheckIn is the one-shot "cryo-agent check-in": one heartbeat, one policy
 // pull and one outbox delivery, run from a separate process. It shares the
-// journal with a running service (SQLite's lock) and does not touch its runs.
+// journal with a running service (SQLite's lock) and does not touch its runs. Its
+// heartbeat says when the journal cannot be read or written (checkJournal).
 // The running service picks the new policy up from its next heartbeat.
 func CheckIn(ctx context.Context, o Options) error {
 	o.OneShot = true
@@ -251,6 +252,7 @@ func CheckIn(ctx context.Context, o Options) error {
 		return err
 	}
 	defer a.Close()
+	a.checkJournal(ctx)
 	if err := a.sendHeartbeat(ctx); err != nil {
 		return err
 	}
