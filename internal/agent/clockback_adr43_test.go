@@ -157,6 +157,9 @@ func TestALeaseWaitKnowsWhenItBegan(t *testing.T) {
 		d.a.mu.Lock()
 		d.a.refuseLeaseLocked(time.Minute, capped)
 		since := d.a.leaseSince
+		if d.a.leaseCapped != capped {
+			t.Errorf("capped = %v, want %v", d.a.leaseCapped, capped)
+		}
 		d.a.mu.Unlock()
 		if since != since.Round(0) {
 			t.Error("the wait began at a time with a monotonic reading: a clock set back would not show")

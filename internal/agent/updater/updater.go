@@ -149,7 +149,7 @@ type Updater struct {
 	// error); Run looks again.
 	retryStartup bool
 	rebootLogged string // the hand-off whose wait for a restart was logged
-	// aheadKey is the record whose time recordAge does not believe, and aheadSince when it first
+	// aheadKey is the record and its time that recordAge does not believe, and aheadSince when it first
 	// saw it so (with its monotonic reading).
 	aheadKey   string
 	aheadSince time.Time
@@ -1244,7 +1244,7 @@ func (u *Updater) recordAge(r Handoff, at time.Time) time.Duration {
 	if !policy.Ahead(at, now.Round(0)) {
 		return now.Round(0).Sub(at)
 	}
-	key := r.ID + " " + string(r.Phase)
+	key := r.ID + " " + at.UTC().Format(time.RFC3339Nano)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.aheadKey != key {

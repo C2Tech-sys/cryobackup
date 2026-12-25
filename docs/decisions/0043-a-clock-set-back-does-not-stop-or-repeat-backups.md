@@ -45,7 +45,9 @@ backup was never reported.
 - An upload retry that was set less than 65 minutes ahead still waits that long. The result comes late; nothing is lost.
 - A self-update that was cut off (a power cut during the install, say) holds the backups until its hand-off is given up, 45 minutes
   after it began. A hand-off from a clock that was ahead gets those 45 minutes from when the agent first sees it so, and a rollback its
-  guard left unfinished its 2 hours and more in the same way.
-- The other waits of the self-update are not covered: the retry of a failed update, and the guard's rollback of a new version that
-  never checks in, come late by as much as the clock was ahead. The second one matters: if that new version cannot run at all, nothing
-  backs up until then. It takes a broken release and a wrong clock during its install.
+  guard left unfinished its 2 hours and 10 minutes. A restart starts that time again, and a clock that was only a little ahead adds
+  what it was ahead: at worst about twice the time.
+- The other waits of the self-update are not covered. The retry of a failed update comes late by as much as the clock was ahead; so does
+  the report of a rollback that waits for a restart, and new updates wait for it. So does the guard's rollback of a new version that
+  never checks in, and that one matters: if the new version cannot run at all, nothing backs up until then. It takes a broken release
+  and a wrong clock during its install.
