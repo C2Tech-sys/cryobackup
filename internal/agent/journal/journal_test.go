@@ -481,19 +481,40 @@ func TestRecentRunsOrderAndKind(t *testing.T) {
 	}
 }
 
-// ProbeRun finds a journal that takes no run, and leaves nothing.
+// ProbeRun finds a journal that takes no run, in either table a run writes, and
+// leaves nothing: no row, and no gap in the numbering of the next ones.
 func TestProbeRunLeavesNothing(t *testing.T) {
 	ctx := context.Background()
 	j := open(t, filepath.Join(t.TempDir(), "j.db"), newClock())
-	if err := j.ProbeRun(ctx); err != nil {
-		t.Fatal(err)
+	start := func(n int) (runRow, outRow, seq int64) {
+		t.Helper()
+		if err := j.StartRun(ctx, openRec(id(n), j.clock())); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.db.QueryRow(`SELECT r.rowid, o.rowid, o.seq FROM runs r JOIN outbox o ON o.run_id = r.id WHERE r.id = ?`, id(n)).
+			Scan(&runRow, &outRow, &seq); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	start(1)
+	for range 3 {
+		if err := j.ProbeRun(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var n int
-	if err := j.db.QueryRow(`SELECT (SELECT COUNT(*) FROM runs) + (SELECT COUNT(*) FROM outbox)`).Scan(&n); err != nil || n != 0 {
-		t.Errorf("%d rows left, %v", n, err)
+	if err := j.db.QueryRow(`SELECT (SELECT COUNT(*) FROM runs) * 10 + (SELECT COUNT(*) FROM outbox)`).Scan(&n); err != nil || n != 11 {
+		t.Errorf("rows in runs and outbox = %d, %v; want one each", n, err)
 	}
-	for _, when := range []string{"INSERT", "UPDATE OF finished_at"} {
-		if _, err := j.db.Exec(`CREATE TRIGGER full BEFORE ` + when + ` ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+	if err := j.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'sqlite_sequence'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("a table numbers its rows for good (%d, %v): the probe would leave a trace in it", n, err)
+	}
+	if r, o, seq := start(2); r != 2 || o != 2 || seq != 1 {
+		t.Errorf("the next run has rows %d and %d, sequence %d; want 2, 2 and 1", r, o, seq)
+	}
+	for _, when := range []string{"INSERT ON runs", "UPDATE OF finished_at ON runs", "INSERT ON outbox", "UPDATE ON outbox"} {
+		if _, err := j.db.Exec(`CREATE TRIGGER full BEFORE ` + when + ` BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
 			t.Fatal(err)
 		}
 		if err := j.ProbeRun(ctx); err == nil {
