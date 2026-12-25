@@ -138,7 +138,12 @@ func (g *Digester) render(ctx context.Context, date string) (Content, error) {
 	if err != nil {
 		return Content{}, err
 	}
-	return RenderDigest(v, acks, Options{Loc: g.loc(), ConsoleURL: g.ConsoleURL, DigestDate: date})
+	open, err := g.Store.ListOpenEpisodes(ctx, store.ScopeAll())
+	if err != nil {
+		return Content{}, err
+	}
+	return RenderDigest(v, acks, Options{Loc: g.loc(), ConsoleURL: g.ConsoleURL, DigestDate: date,
+		Held: heldByGap(v, open, g.Store.Now())})
 }
 
 // PreviewDigest renders the digest as it would go out now, for the console's preview. Nothing is

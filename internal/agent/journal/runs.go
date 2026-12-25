@@ -247,12 +247,14 @@ func (j *Journal) Run(ctx context.Context, id string) (RunRow, bool, error) {
 	return rows[0], true, nil
 }
 
-// RecentRuns returns up to limit runs of a kind, newest start first.
+// RecentRuns returns up to limit runs of a kind, the one written last first (the rowid's order).
+// Not by start time: a run journaled while the clock was ahead would stay the newest one until
+// the clock passed it, and hide every run made after the correction (ADR 0043).
 func (j *Journal) RecentRuns(ctx context.Context, kind restic.Kind, limit int) ([]RunRow, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	return j.queryRuns(ctx, `SELECT `+runColumns+` FROM runs WHERE kind = ? ORDER BY started_at DESC, id DESC LIMIT ?`,
+	return j.queryRuns(ctx, `SELECT `+runColumns+` FROM runs WHERE kind = ? ORDER BY rowid DESC LIMIT ?`,
 		string(kind), limit)
 }
 

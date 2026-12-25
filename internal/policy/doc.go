@@ -138,6 +138,9 @@
 //   - A LastSuccess in the future (the clock went backwards) is not waited for:
 //     due, reason "clock_skew".
 //
+// In both modes a LastAttemptStart in the future counts as none: it does not
+// mark the current slot as attempted (ADR 0043).
+//
 // Fixed mode. Candidates are every fixed_times entry, "HH:MM" local, each day.
 // SlotStart is the latest candidate not after Now. Due when LastAttemptStart <
 // SlotStart (reason "fixed"); otherwise "slot_attempted" with NotBefore = the

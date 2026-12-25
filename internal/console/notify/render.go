@@ -33,6 +33,9 @@ type Options struct {
 	// empty means the date of the view. A retried digest keeps the date of its key. The alert and
 	// recovery renderers do not read it.
 	DigestDate string
+	// Held are the open alarms a short gap keeps open (heldByGap, ADR 0042): the digest lists their
+	// devices as warnings, so that it never says "all clear" over an open alarm. Only it reads them.
+	Held []store.EpisodeKey
 }
 
 // Content is one rendered message: the same for every recipient of a batch. Inline is the images

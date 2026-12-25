@@ -60,6 +60,8 @@ func TestC06GatewayProbeOutcomes(t *testing.T) {
 			case <-r.Context().Done():
 			case <-time.After(5 * time.Second):
 			}
+			// Returning would answer 200, and the client takes an answer that races its deadline.
+			panic(http.ErrAbortHandler)
 		})
 		u := s
 		u.Timeout = 300 * time.Millisecond

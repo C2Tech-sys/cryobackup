@@ -645,6 +645,10 @@ func classOf(s state.State) (stateClass, bool) {
 // heartbeat without backups_blocked (ADR 0042): a short gap in that field is no recovery.
 const blockedClearHold = 10 * time.Minute
 
+// clearSkew is how far ahead of now a clear time may lie and still count as "just now": a time
+// sync that sets the console's clock back a little inside the gap does not end the alarm.
+const clearSkew = 2 * time.Minute
+
 // heldByGap lists the open episodes held at now: the agent stopped saying its backups are blocked
 // less than blockedClearHold ago, and the view no longer flags an alarm the block raised.
 //
@@ -653,8 +657,8 @@ const blockedClearHold = 10 * time.Minute
 //     grace, and the grace is back. A BLANK whose grace is over is flagged like any other.
 //
 // UNSEEN, which the grace suppresses too, is not held: it ends because the device was heard again.
-// Nothing is held for a retired or paused device, for a clear time later than now (the clock was set
-// back), or for one whose open BLANK ended in a first backup: that is a recovery.
+// Nothing is held for a retired or paused device, for a clear time more than clearSkew later than now
+// (the clock was set back), or for one whose open BLANK ended in a first backup: that is a recovery.
 func heldByGap(v state.FleetView, open []store.Episode, now time.Time) []store.EpisodeKey {
 	openOf := map[string][]state.State{}
 	for _, e := range open {
@@ -669,7 +673,7 @@ func heldByGap(v state.FleetView, open []store.Episode, now time.Time) []store.E
 		if at.IsZero() || d.Primary == state.StateRetired || d.Primary == state.StatePaused {
 			continue
 		}
-		if age := now.Sub(at); age < 0 || age >= blockedClearHold {
+		if age := now.Sub(at); age < -clearSkew || age >= blockedClearHold {
 			continue
 		}
 		pending := slices.Contains(d.Flags, state.StatePendingFirst)

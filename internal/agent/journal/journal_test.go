@@ -481,6 +481,25 @@ func TestRecentRunsOrderAndKind(t *testing.T) {
 	}
 }
 
+// A clock that was ahead and was set right (ADR 0043): the run written last is the newest one,
+// whatever its start time says.
+func TestRecentRunsAreInTheOrderTheyWereWritten(t *testing.T) {
+	ctx := context.Background()
+	c := newClock()
+	j := open(t, filepath.Join(t.TempDir(), "journal.db"), c)
+	base := c.now()
+	for i, at := range []time.Time{base.Add(25 * time.Hour), base, base.Add(time.Minute)} {
+		// The ids run the other way, so that they cannot decide it either.
+		if err := j.StartRun(ctx, openRec(id(30-i), at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := j.RecentRuns(ctx, restic.KindBackup, 2)
+	if err != nil || len(rows) != 2 || rows[0].ID != id(28) || rows[1].ID != id(29) {
+		t.Fatalf("rows = %+v %v", rows, err)
+	}
+}
+
 // ProbeRun finds a journal that takes no run, in either table a run writes, and
 // leaves nothing: no row, and no gap in the numbering of the next ones.
 func TestProbeRunLeavesNothing(t *testing.T) {

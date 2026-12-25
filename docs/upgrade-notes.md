@@ -39,6 +39,7 @@ heartbeat; a console before this release does not know either.
 - **Schema 12.** `0012` stores why a device holds its backups. An agent 0.5.0 whose journal, state directory, restic binary or
   repository key stops every scheduled backup is now FAILED, critical, reason `agent_blocked`, also right after a good backup
   ([ADR 0042](decisions/0042-a-device-that-cannot-back-up-says-so.md)). Older agents do not report it.
+  In the 10 minutes in which a cleared alarm of this kind is still open, the daily digest lists the device under Warnings.
 - **With updates on**, the `release-check` job registers each signed release it finds in `releases_dir` every 15 minutes, on the pilot
   ring; the Releases page shows them with **Promote to stable** and **Withdraw**, and the device page gains **Pin version** /
   **Follow ring**, **Update now** and **Retry update**; the policy gains the **Update window** ("any time" by default). With releases
@@ -64,6 +65,8 @@ heartbeat; a console before this release does not know either.
 - **New Event Log id 1014, error**: the agent's journal cannot be read or written and its scheduled backups are held (it used to
   start one backup after the other). A backup result it could not store is stored as soon as the journal takes it. Add it to an RMM rule that lists ids
   ([ADR 0042](decisions/0042-a-device-that-cannot-back-up-says-so.md)).
+- **A PC whose clock was ahead and is set right** makes one backup and goes on with its schedule. It used to make one after the other,
+  or none, until the clock had caught up ([ADR 0043](decisions/0043-a-clock-set-back-does-not-stop-or-repeat-backups.md)).
 - **New tooling on the build PC:** `cryo-release` (`go build ./cmd/cryo-release`) makes the release key and signs releases; `keygen`
   now checks that `--out`'s directory exists and is writable before it asks for the passphrase. `build.ps1` has a new exit code 7
   (the release manifest was not signed or did not verify). A signed release's MSI is named `cryobackup-agent-X.Y.Z.msi`; an unsigned

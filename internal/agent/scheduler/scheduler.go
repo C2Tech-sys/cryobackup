@@ -59,10 +59,19 @@ type RetryState struct {
 	Pending bool
 	// NotBefore: the earliest retry time (the backoff gate).
 	NotBefore time.Time
+	// Since is the finish of the run that owes the retry: the time NotBefore counts from.
+	Since time.Time
 	// AuthDeferredAt is the finish time of the newest run when it ended
 	// deferred with class auth (the gateway turned the device away); zero
 	// otherwise. Input.AuthDeferralsWait reads it.
 	AuthDeferredAt time.Time
+}
+
+// Waits reports whether the backoff gate is still closed at now. A gate counted from a time later
+// than now is open: the clock was ahead and has been set right, and waiting for it to catch up
+// could stop the backups for days (ADR 0043).
+func (r RetryState) Waits(now time.Time) bool {
+	return r.Pending && now.Before(r.NotBefore) && !r.Since.After(now)
 }
 
 // Input is everything Plan reads. There is no clock and no I/O here.
@@ -210,7 +219,7 @@ func Plan(in Input) Output {
 	}
 
 	if in.Retry.Pending {
-		if now.Before(in.Retry.NotBefore) {
+		if in.Retry.Waits(now) {
 			out = with(out, ActionNone, "", ReasonRetryWait)
 			out.NextCheck = in.Retry.NotBefore
 			return out

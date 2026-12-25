@@ -62,6 +62,10 @@ const (
 // never cancels a due run. Retry backoff, run-on-wake, startup delay and
 // start conditions are the agent's, not Due's.
 func Due(in DueInput) Decision {
+	if in.LastAttemptStart.After(in.Now) {
+		// Written by a clock that was ahead: it says nothing about the current slot.
+		in.LastAttemptStart = time.Time{}
+	}
 	var d Decision
 	if in.Schedule.Mode == ModeFixed {
 		if cands := fixedTimes(in.Schedule.FixedTimes); len(cands) > 0 {
