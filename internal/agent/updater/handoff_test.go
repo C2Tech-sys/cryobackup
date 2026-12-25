@@ -330,6 +330,27 @@ func TestAbandonedRollbackIsEnded(t *testing.T) {
 	}
 }
 
+// The same for a record written while the clock was days ahead.
+func TestAbandonedRollbackFromAClockAheadIsEnded(t *testing.T) {
+	f := newFixture(t)
+	f.toInstalling()
+	f.setPhase(PhaseRollingBack, func(h *Handoff) { h.GuardAttempts, h.Reason = 1, api.UpdateReasonNotConfirmed })
+	f.clock.Add(-400 * 24 * time.Hour)
+	f.u.PollInstall(context.Background())
+	f.clock.Add(staleRollback - time.Minute)
+	f.u.PollInstall(context.Background())
+	if f.record().Phase != PhaseRollingBack {
+		t.Fatal("ended before its time")
+	}
+	f.clock.Add(2 * time.Minute)
+	f.u.PollInstall(context.Background()) // ended as guard_failed
+	f.u.PollInstall(context.Background()) // reported
+	f.wantState(api.UpdateFailed, api.UpdateReasonNotConfirmed)
+	if fileExists(f.paths.Handoff()) || f.host.isHeld() {
+		t.Fatal("not cleared")
+	}
+}
+
 // Every phase, with each version running, ends where the diagram says.
 func TestEveryTerminalPhaseIsReportedAndCleared(t *testing.T) {
 	exit := 1603

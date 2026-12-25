@@ -149,16 +149,24 @@ func TestStartupDelayAndLeaseWaitEndWhenTheClockIsSetBack(t *testing.T) {
 	}
 }
 
-// Both refusals of a start note when their wait began.
+// A refusal of a start holds the next one, and no longer once the clock is set back.
 func TestALeaseWaitKnowsWhenItBegan(t *testing.T) {
-	d := newDayRig(t)
-	rec := api.RunRecord{ID: "01JA0000000000000000000008", Kind: restic.KindBackup, Trigger: api.TriggerSchedule, StartedAt: d.now.UTC(), Attempt: 1}
-	d.a.deferForCap(context.Background(), &rec, 60)
-	in, _ := d.a.plannerInput(context.Background(), *d.now)
-	if !in.LeaseNotBefore.After(*d.now) {
-		t.Fatal("the cap's refusal does not hold the next start")
-	}
-	if in, _ = d.a.plannerInput(context.Background(), d.now.Add(-25*time.Hour)); !in.LeaseNotBefore.IsZero() {
-		t.Errorf("still held until %v after the clock was set back", in.LeaseNotBefore)
+	for _, capped := range []bool{true, false} { // the fleet cap; a request the console refused (4xx)
+		d := newDayRig(t)
+		d.a.clock = time.Now // the real one, whose times carry a monotonic reading
+		d.a.mu.Lock()
+		d.a.refuseLeaseLocked(time.Minute, capped)
+		since := d.a.leaseSince
+		d.a.mu.Unlock()
+		if since != since.Round(0) {
+			t.Error("the wait began at a time with a monotonic reading: a clock set back would not show")
+		}
+		in, _ := d.a.plannerInput(context.Background(), since)
+		if !in.LeaseNotBefore.Equal(since.Add(time.Minute)) {
+			t.Errorf("held until %v, want a minute after %v", in.LeaseNotBefore, since)
+		}
+		if in, _ = d.a.plannerInput(context.Background(), since.Add(-25*time.Hour)); !in.LeaseNotBefore.IsZero() {
+			t.Errorf("still held until %v after the clock was set back", in.LeaseNotBefore)
+		}
 	}
 }
