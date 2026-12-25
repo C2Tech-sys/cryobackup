@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 )
@@ -57,7 +58,10 @@ const ackClearSnoozeEnded = "snooze_ended"
 // recipient with the alerts switch), with a scope that leaves out the suspended customers, so an
 // alarm is not re-armed into a queue nobody reads: re-arming resets notified_at, and an alarm that
 // then closed unmailed would lose the recovery notice of the alert that did go out.
-func (s *Store) RearmLapsedSnoozes(ctx context.Context, scope Scope) (int, error) {
+//
+// held are alarms that are only being held open (ADR 0042, notify): re-arming one now would mail an
+// alert for something the device is no longer said to be, so its snooze is left as it is.
+func (s *Store) RearmLapsedSnoozes(ctx context.Context, scope Scope, held ...EpisodeKey) (int, error) {
 	if err := scope.check(); err != nil {
 		return 0, err
 	}
@@ -79,6 +83,10 @@ func (s *Store) RearmLapsedSnoozes(ctx context.Context, scope Scope) (int, error
 			if active {
 				continue
 			}
+			alarm, _ := EpisodeAlarmOfAck(a.AlarmType) // ackHasOpenEpisode matched, so the type maps to a state
+			if slices.Contains(held, EpisodeKey{SubjectType: a.SubjectType, SubjectID: a.SubjectID, AlarmType: alarm}) {
+				continue
+			}
 			if _, err := tx.Exec(`UPDATE alarm_acks SET cleared_at = ?, updated_at = ? WHERE id = ? AND cleared_at IS NULL`, now, now, a.ID); err != nil {
 				return err
 			}
@@ -87,7 +95,6 @@ func (s *Store) RearmLapsedSnoozes(ctx context.Context, scope Scope) (int, error
 			if err := audited(tx, ev); err != nil {
 				return err
 			}
-			alarm, _ := EpisodeAlarmOfAck(a.AlarmType) // ackHasOpenEpisode matched, so the type maps to a state
 			col := "device_id"
 			if a.SubjectType == EpisodeCustomer {
 				col = "customer_id"

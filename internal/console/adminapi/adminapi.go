@@ -244,6 +244,9 @@ type DeviceJSON struct {
 	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 	LastSeenAt    *time.Time `json:"last_seen_at,omitempty"`
 	Acknowledged  bool       `json:"acknowledged"`
+	// BackupsBlocked is why the agent starts no scheduled backup (ADR 0042: journal, state_dir,
+	// restic, repo_key, or a stored value this console does not know); absent when nothing blocks them.
+	BackupsBlocked string `json:"backups_blocked,omitempty"`
 	// Purge is the purge state of a purging device (ADR 0019); absent otherwise.
 	Purge *DevicePurgeJSON `json:"purge,omitempty"`
 }
@@ -445,7 +448,7 @@ func deviceJSON(d state.DeviceState, custName string, meta store.Device) DeviceJ
 		ID: d.ID, CustomerID: d.CustomerID, Customer: custName, Hostname: d.Hostname, DeviceClass: meta.DeviceClass, OSVersion: meta.OSVersion,
 		AgentVersion: d.Detail.AgentVersion, State: string(d.Primary), Flags: strs(d.Flags), Severity: d.Alarm.String(), Reason: string(d.Reason),
 		Since: ptrTime(d.Since), Attributes: strs(d.Attrs), LastSuccessAt: ptrTime(d.Detail.LastSuccess), LastSeenAt: ptrTime(d.Detail.LastSeen),
-		Acknowledged: d.Ack != nil, Purge: purgeJSON(meta),
+		Acknowledged: d.Ack != nil, BackupsBlocked: d.Detail.BackupsBlocked, Purge: purgeJSON(meta),
 	}
 }
 

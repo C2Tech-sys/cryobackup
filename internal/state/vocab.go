@@ -112,6 +112,10 @@ const (
 	// ReasonSeedExtended: PENDING_FIRST past the deadline only because an initial run is still making progress.
 	ReasonSeedExtended Reason = "seed_extended"
 
+	// ReasonAgentBlocked: FAILED (or BLANK) because the agent says it starts no scheduled backup
+	// (ADR 0042); Detail.BackupsBlocked says why.
+	ReasonAgentBlocked Reason = "agent_blocked"
+
 	// ReasonFactsUnavailable: UNKNOWN, the loader could not produce complete facts.
 	ReasonFactsUnavailable Reason = "facts_unavailable"
 

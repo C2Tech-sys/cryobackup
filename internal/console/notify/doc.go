@@ -21,6 +21,15 @@
 // (DH10), is held back while that lasts; a snooze that ends while the alarm persists raises it
 // again (store.RearmLapsedSnoozes).
 //
+// # A short gap in blocked backups (ADR 0042)
+//
+// A device is FAILED while its agent says it starts no scheduled backup, and no longer with the
+// first heartbeat without that; one that never backed up is BLANK too, and reads PENDING_FIRST again
+// while its grace runs. The open episodes the block raised are held for blockedClearHold after that
+// heartbeat (heldByGap), so a field that comes and goes is one alarm, with one acknowledgement. A
+// held episode is neither mailed nor re-armed; it closes, with its one recovery, when the time is up.
+// A first backup releases the hold.
+//
 // # The console's own conditions (ADR 0037)
 //
 // A critical banner of the console (the gateway is unreachable, the worker is down) opens an

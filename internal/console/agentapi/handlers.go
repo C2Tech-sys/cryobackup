@@ -110,6 +110,7 @@ func (s *Service) handleHeartbeat(w http.ResponseWriter, r *http.Request, d devi
 		UptimeS: &req.UptimeS, OnAC: req.OnAC, BatteryPct: req.BatteryPct, Metered: req.Metered, VPN: req.VPN,
 		QueueDepth: &req.QueueDepth, JournalDepth: &req.JournalDepth, ClockOffsetMS: &offset,
 		ServiceState: string(req.ServiceState), LastErrorClass: string(req.LastErrorClass), SourceIP: httpx.ClientIP(r),
+		BackupsBlocked: string(req.BackupsBlocked), // ADR 0042: absent (an older agent too) clears it
 	}
 	if req.PolicyVersionApplied > 0 {
 		v := req.PolicyVersionApplied

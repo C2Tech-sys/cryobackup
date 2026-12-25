@@ -49,6 +49,9 @@ type digestLine struct {
 	Also   string // the other alarming flags, comma separated
 	Since  string
 	Ack    string // ACKNOWLEDGED or SNOOZED; empty when neither
+	// Why says why the agent starts no scheduled backup and what to do on the device (ADR 0042);
+	// empty on every other line.
+	Why string
 	// Indefinite flags a pause with no end date.
 	Indefinite bool
 	// LastBackup is when a MISSED device last backed up (ADR 0040), "an unknown time" when the
@@ -340,7 +343,8 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 			groups[s][key] = g
 			order[s] = append(order[s], g)
 		}
-		dl := digestLine{Host: l.Hostname, State: string(l.State), Since: when(l.Since, loc), Ack: ackOf(l, marks), Colour: p.Sections[s].Colour}
+		dl := digestLine{Host: l.Hostname, State: string(l.State), Since: when(l.Since, loc), Ack: ackOf(l, marks), Colour: p.Sections[s].Colour,
+			Why: state.BackupsBlockedWords(l.BackupsBlocked)}
 		if l.State == state.StatePaused && s == sectionOther { // accent only in the Parked section: see digestLine.Colour
 			dl.Colour = "accent"
 		}

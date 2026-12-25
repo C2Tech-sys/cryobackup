@@ -67,6 +67,9 @@ type DigestLine struct {
 	// LastSuccess is the device's effective last success (Detail.LastSuccess); zero when it has none.
 	// The digest says it on a MISSED line, whose Since is when the run was due, not the last backup.
 	LastSuccess time.Time
+	// BackupsBlocked is Detail.BackupsBlocked: why the agent starts no scheduled backup, "" when
+	// nothing blocks them. The digest says it in words (BackupsBlockedWords).
+	BackupsBlocked string
 	// Alarm and Alarms are the device's severity and every alarming flag, whichever state is primary:
 	// a parked device with an unverified escrow is listed as parked and names ESCROW_UNVERIFIED.
 	Alarm  Severity
@@ -212,7 +215,8 @@ func DigestOf(v FleetView, now time.Time) DigestView {
 		}
 		out.Lines = append(out.Lines, DigestLine{Kind: k, CustomerID: d.CustomerID, CustomerName: names[d.CustomerID],
 			DeviceID: d.ID, Hostname: d.Hostname, State: d.Primary, Since: d.Since, LastSuccess: d.Detail.LastSuccess,
-			Alarm: d.Alarm, Alarms: append([]State(nil), d.AlarmFlags...),
+			BackupsBlocked: d.Detail.BackupsBlocked,
+			Alarm:          d.Alarm, Alarms: append([]State(nil), d.AlarmFlags...),
 			Attrs: append([]Attr(nil), d.Attrs...), Muted: muted[d.CustomerID]})
 	}
 	for i := range v.Devices {

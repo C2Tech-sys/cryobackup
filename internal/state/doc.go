@@ -40,12 +40,14 @@
 //	 3 UNKNOWN            facts incomplete. Critical. No other row is evaluated.
 //	 4 IDENTITY_CONFLICT  identity_conflict_at set. Critical.
 //	 5 PENDING_FIRST      no success since (re)enrollment, inside the grace window,
-//	                      no hard failure. No alarm.
+//	                      no hard failure, backups not blocked. No alarm.
 //	 6 BLANK              no success since (re)enrollment and the grace is gone, or a
-//	                      hard failure, or a garbled success time. Critical.
+//	                      hard failure, blocked backups, or a garbled success time.
+//	                      Critical.
 //	 7 STUCK              open backup run older than its limit. Critical.
 //	 8 FAILED             newest finished backup run failed, enough in a row, nothing
-//	                      since. Critical.
+//	                      since; or the agent says it starts no scheduled backup
+//	                      (BackupsBlocked, ADR 0042), whatever the runs say. Critical.
 //	 9 PARTIAL            newest finished backup run is a partial over tolerance. Alarm.
 //	10 UNSEEN             no heartbeat for more than unseen_after (strict). Critical.
 //	11 STALE              last success older than stale_after (strict). Critical.
@@ -68,8 +70,22 @@
 // whose facts are incomplete stays PAUSED but also carries UNKNOWN and alarms,
 // because the identity, escrow and maintenance rows cannot be evaluated.
 // PENDING_FIRST suppresses UNSEEN, STALE, MISSED, DEFERRED and OUTDATED while
-// inside the grace, and also FAILED for transient failures (a hard failure class
-// ends PENDING_FIRST at once, so BLANK and FAILED both show). Acknowledgements
+// inside the grace, and also FAILED for transient failures (a hard failure class,
+// or blocked backups, ends PENDING_FIRST at once, so BLANK and FAILED both show).
+//
+// # Blocked backups (ADR 0042)
+//
+// DeviceFacts.BackupsBlocked is what the newest heartbeat said; a silent device
+// keeps it, so it stays FAILED (row 8 before UNSEEN) until a heartbeat without
+// it. A value the engine does not know alarms like any other
+// (BackupsBlockedWords has generic text). The reason is agent_blocked, on FAILED
+// and on BLANK, and Detail.BackupsBlocked carries the value whenever FAILED is
+// raised by it, whatever state is primary. A failed run beside it is the same one
+// FAILED. The first heartbeat without the value ends the state at once.
+// DeviceFacts.BackupsBlockedClearedAt, the time of that heartbeat, changes no
+// state: Detail.BackupsClearedAt carries it to the notifier, which holds the
+// open alarms the block raised for a while so that one short gap mails nothing.
+// Acknowledgements
 // and snoozes never change a state: they set Ack and the acknowledged or
 // snoozed attribute, and an expired snooze simply stops muting at read time.
 // The customer-wide collapse of 4.3 is in "Customers and the fleet" below.
@@ -79,9 +95,12 @@
 // RETIRED retired_at; PAUSED paused_at; UNKNOWN zero (the facts carry no first
 // failed load time); IDENTITY_CONFLICT identity_conflict_at; PENDING_FIRST
 // enrolled_at; BLANK the first-backup deadline (the failure time when a hard
-// failure broke out before it); STUCK run start plus its limit; FAILED the
+// failure broke out before it; with blocked backups, the earliest of the block,
+// that failure and a passed deadline); STUCK run start plus its limit; FAILED the
 // finish time of the newest failed run, which approximates the first failure of
-// the streak because the facts do not carry the streak start; PARTIAL that run's
+// the streak because the facts do not carry the streak start (with blocked
+// backups, the earlier of that and BackupsBlockedSince, which a repeated
+// heartbeat does not move); PARTIAL that run's
 // finish time; UNSEEN last heartbeat plus unseen_after; STALE last success plus
 // stale_after; ESCROW_UNVERIFIED key creation plus the verify grace (or, for a
 // verification older than the recheck interval, the last verification plus the
