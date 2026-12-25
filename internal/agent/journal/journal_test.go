@@ -500,6 +500,31 @@ func TestRecentRunsAreInTheOrderTheyWereWritten(t *testing.T) {
 	}
 }
 
+// The rows are read at least once a minute and never pruned: SQLite must walk them from the end, not
+// sort all of them.
+func TestRecentRunsDoesNotSortTheJournal(t *testing.T) {
+	j := open(t, filepath.Join(t.TempDir(), "journal.db"), newClock())
+	rows, err := j.db.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+recentRunsSQL, string(restic.KindBackup), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	steps := 0
+	for ; rows.Next(); steps++ {
+		var a, b, c int
+		var step string
+		if err := rows.Scan(&a, &b, &c, &step); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(step, "TEMP B-TREE") {
+			t.Errorf("the query sorts: %s", step)
+		}
+	}
+	if steps == 0 {
+		t.Error("no plan")
+	}
+}
+
 // ProbeRun finds a journal that takes no run, in either table a run writes, and
 // leaves nothing: no row, and no gap in the numbering of the next ones.
 func TestProbeRunLeavesNothing(t *testing.T) {

@@ -164,8 +164,8 @@ func (a *Agent) acquireLease(ctx, jctx context.Context, rec *api.RunRecord) (api
 // scheduled starts until the console's retry time plus jitter.
 func (a *Agent) deferForCap(jctx context.Context, rec *api.RunRecord, retryAfterS int) {
 	wait := a.leaseWait(retryAfterS)
-	now := a.clock().UTC()
-	rec.FinishedAt, rec.Outcome, rec.DeferredReason = &now, restic.OutcomeDeferred, restic.DeferredFleetCap
+	now, finished := a.clock().UTC(), a.finishTime(*rec)
+	rec.FinishedAt, rec.Outcome, rec.DeferredReason = &finished, restic.OutcomeDeferred, restic.DeferredFleetCap
 	a.mu.Lock()
 	a.leaseNotBefore, a.leaseCapped = now.Add(wait), true
 	a.mu.Unlock()
@@ -184,8 +184,8 @@ func (a *Agent) deferForCap(jctx context.Context, rec *api.RunRecord, retryAfter
 // service stop, cancelled on a cancel command, as for a
 // run stopped before restic started (supervisor.ErrCancelledBeforeStart).
 func (a *Agent) journalStoppedBeforeStart(ctx, jctx context.Context, rec *api.RunRecord) {
-	now := a.clock().UTC()
-	rec.FinishedAt, rec.Outcome = &now, restic.OutcomeCancelled
+	finished := a.finishTime(*rec)
+	rec.FinishedAt, rec.Outcome = &finished, restic.OutcomeCancelled
 	if errors.Is(context.Cause(ctx), supervisor.ErrServiceStop) {
 		rec.Outcome = restic.OutcomeInterrupted
 	}

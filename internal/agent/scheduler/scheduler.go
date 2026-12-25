@@ -67,11 +67,11 @@ type RetryState struct {
 	AuthDeferredAt time.Time
 }
 
-// Waits reports whether the backoff gate is still closed at now. A gate counted from a time later
-// than now is open: the clock was ahead and has been set right, and waiting for it to catch up
+// Waits reports whether the backoff gate is still closed at now. A gate counted from a time ahead of
+// the clock (policy.Ahead) is open: the clock was ahead and has been set right, and waiting for it to catch up
 // could stop the backups for days (ADR 0043).
 func (r RetryState) Waits(now time.Time) bool {
-	return r.Pending && now.Before(r.NotBefore) && !r.Since.After(now)
+	return r.Pending && now.Before(r.NotBefore) && !policy.Ahead(r.Since, now)
 }
 
 // Input is everything Plan reads. There is no clock and no I/O here.

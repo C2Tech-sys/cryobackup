@@ -62,6 +62,28 @@ func TestClockSetBackGivesOneRunThenTheSchedule(t *testing.T) {
 	}
 }
 
+// A time sync that sets the clock back a little (up to policy.ClockTolerance) right after a run is no
+// reason for another one: the run is believed, on every schedule, and its retry wait stands.
+func TestASmallStepBackMakesNoExtraRun(t *testing.T) {
+	fixed := func(s *policy.Schedule) {
+		s.Mode, s.FixedTimes = policy.ModeFixed, []string{t0.Format("15:04")}
+	}
+	for name, sch := range map[string]func(*policy.Schedule){"interval": nil, "fixed time": fixed} {
+		for _, back := range []time.Duration{time.Second, 30 * time.Second, policy.ClockTolerance - time.Minute} {
+			done := clockRow("a", t0.Add(time.Second), restic.OutcomeSuccess) // finishes a minute later
+			for at := t0.Add(time.Minute - back); at.Before(t0.Add(6 * time.Hour)); at = at.Add(20 * time.Second) {
+				if out := planRows(at, sch, done); out.Action != ActionNone {
+					t.Fatalf("%s, %v back: %s %q at %v", name, back, out.Action, out.Reason, at)
+				}
+			}
+			bad := clockRow("a", t0.Add(time.Second), restic.OutcomeFailed)
+			if out := planRows(t0.Add(time.Minute-back), sch, bad); out.Reason != ReasonRetryWait {
+				t.Fatalf("%s, %v back after a failure: %s %q", name, back, out.Action, out.Reason)
+			}
+		}
+	}
+}
+
 // Only the finish lies ahead: the clock jumped forward during the run and was set back after it.
 func TestRetryWaitIsNotCountedFromAFinishAhead(t *testing.T) {
 	r := clockRow("a", t0.Add(-time.Minute), restic.OutcomeFailed)

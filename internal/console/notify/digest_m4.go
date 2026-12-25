@@ -295,7 +295,14 @@ func sectionOf(l state.DigestLine) int {
 }
 
 // heldWords is the line of a device whose alarm is open only because the gap has not lasted.
-const heldWords = "The agent stopped reporting blocked backups a few minutes ago. The alarm is still open; it closes by itself if they stay unblocked."
+// It names the alarms, because the line may be there for another one that does not close by itself.
+func heldWords(alarms []string) string {
+	what := "alarm is still open; it closes by itself if they stay unblocked."
+	if len(alarms) > 1 {
+		what = "alarms are still open; they close by themselves if the backups stay unblocked."
+	}
+	return "The agent stopped reporting blocked backups a few minutes ago. The " + strings.Join(alarms, " and ") + " " + what
+}
 
 // addHeld puts the held alarms (Options.Held) on the digest's lines, as warnings: a device already
 // listed gets them beside its own, any other one a line of its own. A device the policy leaves out
@@ -346,9 +353,9 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 	}
 	d := state.DigestOf(v, v.ComputedAt)
 	d.Lines = addHeld(d.Lines, v, o.Held)
-	held := map[string]bool{}
+	held := map[string][]string{}
 	for _, k := range o.Held {
-		held[k.SubjectID] = true
+		held[k.SubjectID] = append(held[k.SubjectID], k.AlarmType)
 	}
 	marks := ackMarks(acks)
 	date := v.ComputedAt.In(loc)
@@ -391,10 +398,10 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 		}
 		dl := digestLine{Host: l.Hostname, State: string(l.State), Since: when(l.Since, loc), Ack: ackOf(l, marks), Colour: p.Sections[s].Colour,
 			Why: state.BackupsBlockedWords(l.BackupsBlocked)}
-		if held[l.DeviceID] && dl.Why == "" {
-			dl.Why = heldWords
+		if as := held[l.DeviceID]; len(as) > 0 && dl.Why == "" {
+			dl.Why = heldWords(as)
 			if l.Since.IsZero() {
-				dl.Since = "" // a line addHeld made: heldWords says the time
+				dl.Since = "" // a line addHeld made: heldWords says when
 			}
 		}
 		if l.State == state.StatePaused && s == sectionOther { // accent only in the Parked section: see digestLine.Colour

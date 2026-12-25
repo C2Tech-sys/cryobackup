@@ -254,9 +254,11 @@ func (j *Journal) RecentRuns(ctx context.Context, kind restic.Kind, limit int) (
 	if limit <= 0 {
 		limit = 50
 	}
-	return j.queryRuns(ctx, `SELECT `+runColumns+` FROM runs WHERE kind = ? ORDER BY rowid DESC LIMIT ?`,
-		string(kind), limit)
+	return j.queryRuns(ctx, recentRunsSQL, string(kind), limit)
 }
+
+// The + keeps SQLite off the index on kind, with which it would sort every row of the journal.
+const recentRunsSQL = `SELECT ` + runColumns + ` FROM runs WHERE +kind = ? ORDER BY rowid DESC LIMIT ?`
 
 // HasSnapshot reports whether any backup run ever produced a snapshot: false
 // means the next backup is the device's first (RunRecord.Initial).

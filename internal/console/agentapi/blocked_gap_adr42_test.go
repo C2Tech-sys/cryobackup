@@ -411,7 +411,7 @@ func TestTheDigestInTheGapNamesTheOpenAlarm(t *testing.T) {
 	}
 	_, warnings, _ := strings.Cut(c.Text, "\nWarnings\n")
 	warnings, _, _ = strings.Cut(warnings, "\nParked")
-	if !strings.Contains(warnings, "[FAILED] "+l.host) || !strings.Contains(warnings, "The alarm is still open") {
+	if !strings.Contains(warnings, "[FAILED] "+l.host) || !strings.Contains(warnings, "The FAILED alarm is still open") {
 		t.Fatalf("in the gap: %s\n%s", c.Subject, c.Text)
 	}
 	l.clk.Advance(11 * time.Minute)

@@ -37,22 +37,39 @@ func TestDigestListsHeldAlarms(t *testing.T) {
 	if !strings.HasSuffix(c.Subject, ": 0 critical, 1 warning") {
 		t.Errorf("subject %q", c.Subject)
 	}
-	if s := line(c, "SUMMIT-PC-02"); !strings.Contains(s, "[FAILED] SUMMIT-PC-02 [ACKNOWLEDGED]\n        "+heldWords) {
+	if s := line(c, "SUMMIT-PC-02"); !strings.Contains(s, "[FAILED] SUMMIT-PC-02 [ACKNOWLEDGED]\n        "+heldWords([]string{"FAILED"})) {
 		t.Errorf("line:\n%s", s)
 	}
-	if !strings.Contains(c.HTML, "SUMMIT-PC-02") || !strings.Contains(c.HTML, "The alarm is still open") {
+	if !strings.Contains(c.HTML, "SUMMIT-PC-02") || !strings.Contains(c.HTML, "The FAILED alarm is still open") {
 		t.Error("the HTML part does not list it")
 	}
 
 	// Two held alarms are one line; a device listed already keeps its line and gets the alarm beside it.
 	c = render(v, nil, key(id, state.StateBlank), key(id, state.StateFailed))
-	if s := line(c, "SUMMIT-PC-02"); !strings.Contains(s, "[BLANK]") || !strings.Contains(s, "also FAILED") {
+	if s := line(c, "SUMMIT-PC-02"); !strings.Contains(s, "[BLANK]") || !strings.Contains(s, "also FAILED") || !strings.Contains(s, "The BLANK and FAILED alarms are still open") {
 		t.Errorf("two alarms:\n%s", s)
 	}
 	v.Devices[1] = dev(id, custSummit, "SUMMIT-PC-02", state.StateStale, state.SeverityAlarm, time.Hour)
 	c = render(v, nil, key(id, state.StateFailed))
-	if s := line(c, "SUMMIT-PC-02"); !strings.Contains(s, "[STALE] SUMMIT-PC-02 since") || !strings.Contains(s, "also FAILED") || !strings.Contains(s, heldWords) {
+	if s := line(c, "SUMMIT-PC-02"); !strings.Contains(s, "[STALE] SUMMIT-PC-02 since") || !strings.Contains(s, "also FAILED") || !strings.Contains(s, "The FAILED alarm is still open") {
 		t.Errorf("listed already:\n%s", s)
+	}
+
+	// The severity of a line already there never goes down, and one that raises no alarm goes up.
+	v.Devices[1] = dev(id, custSummit, "SUMMIT-PC-02", state.StateUnseen, state.SeverityCritical, time.Hour)
+	if c = render(v, nil, key(id, state.StateFailed)); !strings.HasSuffix(c.Subject, ": 1 critical, 0 warnings") {
+		t.Errorf("critical already: subject %q", c.Subject)
+	}
+	v.Devices[1] = dev(id, custSummit, "SUMMIT-PC-02", state.StateMissed, state.SeverityNone, time.Hour)
+	if c = render(v, nil, key(id, state.StateFailed)); !strings.HasSuffix(c.Subject, ": 0 critical, 1 warning") {
+		t.Errorf("a missed run: subject %q", c.Subject)
+	}
+
+	// The line names the customer, and a suspended one as such.
+	v = greenView(1)
+	v.Customers[0].Muted = true
+	if s := line(render(v, nil, key(v.Devices[0].ID, state.StateFailed)), "SUMMIT-PC-01"); !strings.Contains(s, "Summit Eye Care (suspended") {
+		t.Errorf("suspended customer:\n%s", s)
 	}
 
 	// A device the policy leaves out of the digest stays out.

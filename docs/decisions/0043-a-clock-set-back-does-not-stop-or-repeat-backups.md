@@ -14,19 +14,27 @@ run stays "the newest" until the clock passes it:
 | failed | any | no scheduled backup: its retry wait counted from the future |
 | succeeded | fixed time | no scheduled backup: the slot counted as attempted |
 
+A clock set back while a backup ran gave a record that ends before it starts. The console refuses such a record for good, so a good
+backup was never reported.
+
 ## Decision
 
 1. **The newest run is the one written last**, not the one with the latest start time (`journal.RecentRuns`).
-2. **A time later than now is not believed.** A last success in the future makes a backup due at once, as before; an attempt that
-   started in the future does not mark a slot as attempted; a retry wait counted from a finish in the future is over.
+2. **A time more than 5 minutes ahead of the clock is not believed**; less is a time sync, and the run counts as it is. A last success
+   ahead makes a backup due at once, as before; an attempt that
+   started ahead does not mark a slot as attempted; a retry wait counted from a finish ahead is over.
 3. Together: after the correction the device makes one backup if the schedule allows one, and that run, written last, is what the
    schedule and the retry wait count from.
+4. **A backup never ends before it starts**: when the clock was set back meanwhile, its end is its start.
 
 `cryo-agent status` uses the same rules.
 
 ## Consequences
 
-- A clock that steps back a second right after a backup can still cause one extra backup. It costs one small incremental run.
+- With a fixed time, a clock set back by more than 5 minutes shortly after the slot gives up to two extra backups: one at once, for
+  the slot of the day before, and one when the clock reaches the slot again. They are small incremental runs.
+- A lost result whose open row is damaged too is written again as a new row, after newer runs (ADR 0042). It then counts as the
+  newest: a needless retry, or a retry that waits for the next slot. It needs a damaged journal, which has its own alarm.
 - The run list shows each run with the time its clock had. The console corrects the times it stores by the device's clock offset
   and never keeps one later than their arrival, as before, so nothing changes there.
 - Waits kept in memory (the start lease, the journal hold, the jitter) are measured with the monotonic clock and were not affected.

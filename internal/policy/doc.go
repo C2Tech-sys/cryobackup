@@ -135,10 +135,11 @@
 //     (LastAttemptStart < SlotStart). Past slots are skipped, never run late; a
 //     slot already attempted gives "slot_attempted" with NotBefore = the next
 //     slot's start plus the offset.
-//   - A LastSuccess in the future (the clock went backwards) is not waited for:
+//   - A LastSuccess ahead of the clock (Ahead: more than ClockTolerance, the clock
+//     was wrong and has been set back) is not waited for:
 //     due, reason "clock_skew".
 //
-// In both modes a LastAttemptStart in the future counts as none: it does not
+// In both modes a LastAttemptStart ahead of the clock counts as none: it does not
 // mark the current slot as attempted (ADR 0043).
 //
 // Fixed mode. Candidates are every fixed_times entry, "HH:MM" local, each day.
