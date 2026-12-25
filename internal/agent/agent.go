@@ -143,6 +143,9 @@ type Options struct {
 	// restoreFinishRun replaces the journal's FinishRun of a restore (tests:
 	// a close that fails). nil = a.jr.FinishRun.
 	restoreFinishRun func(ctx context.Context, rec api.RunRecord) error
+	// journalReadFault, when it returns an error, is the result of a read of the
+	// scheduling facts (tests: a journal that fails now and then). nil = never.
+	journalReadFault func() error
 	// updateDeps replaces the self-update's platform pieces and build stamp
 	// (update.go). nil = production.
 	updateDeps *updateDeps

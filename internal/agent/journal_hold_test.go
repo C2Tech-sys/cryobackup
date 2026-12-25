@@ -37,6 +37,11 @@ var (
 		"DROP TRIGGER upi_kvi; DROP TRIGGER upi_kvu; DROP TRIGGER upi_kvd"}
 )
 
+// holdWait is how long these tests wait for something that must happen. It is
+// long because it only runs out on a hang (then waitFor prints every
+// goroutine): a loaded PC took more than 20 s for a step that takes 1.
+const holdWait = 2 * time.Minute
+
 // holdRig is a running agent whose first backup has succeeded, with a clock
 // the test moves, a planner that looks about once a second, and a journal the
 // test can break.
@@ -48,13 +53,16 @@ type holdRig struct {
 	dir string
 }
 
-func newHoldRig(t *testing.T) *holdRig {
+func newHoldRig(t *testing.T, mutate ...func(*Options)) *holdRig {
 	t.Helper()
 	h := &holdRig{t: t, ev: &plbEventSink{}}
 	h.powerRig = newPowerRig(t, true, func(o *Options) {
 		o.schedTick = 50 * time.Millisecond // the loop's floor is 1 s
 		o.eventHook = h.ev.hook
 		h.dir = o.StateDir
+		for _, m := range mutate {
+			m(o)
+		}
 	})
 	h.a = h.r.a
 	return h
@@ -99,7 +107,7 @@ func (h *holdRig) settle() {
 // by then, so the test may move the clock.
 func (h *holdRig) ended() {
 	h.t.Helper()
-	waitFor(h.t, "the end of the run", 20*time.Second, updateHost{h.a}.Idle)
+	waitFor(h.t, "the end of the run", holdWait, updateHost{h.a}.Idle)
 }
 
 // want lets the active run end, settles and checks the number of tries.
@@ -114,7 +122,7 @@ func (h *holdRig) want(what string, n int) {
 
 func (h *holdRig) waitTries(what string, n int) {
 	h.t.Helper()
-	waitFor(h.t, what, 20*time.Second, func() bool { return h.tries() >= n })
+	waitFor(h.t, what, holdWait, func() bool { return h.tries() >= n })
 }
 
 func (h *holdRig) lastBlocked() api.BackupsBlocked {
@@ -171,7 +179,7 @@ func TestARefusedStartWhoseRowIsLostIsHeld(t *testing.T) {
 	refused := func() int { return strings.Count(h.log.String(), "backup refused before start") }
 	h.breakIt(breakInserts)
 	h.forward(25 * time.Hour)
-	waitFor(t, "the refused start", 20*time.Second, func() bool { return refused() >= 1 })
+	waitFor(t, "the refused start", holdWait, func() bool { return refused() >= 1 })
 	h.ended()
 	h.settle()
 	if n := refused(); n != 1 {
@@ -180,8 +188,8 @@ func TestARefusedStartWhoseRowIsLostIsHeld(t *testing.T) {
 	// Written again, the row's own backoff takes over and the hold is over.
 	h.heal(breakInserts)
 	h.forward(61 * time.Second)
-	waitFor(t, "the second refused start", 20*time.Second, func() bool { return refused() >= 2 })
-	waitFor(t, "the end of the hold", 10*time.Second, func() bool { return strings.Contains(h.log.String(), "the journal works again") })
+	waitFor(t, "the second refused start", holdWait, func() bool { return refused() >= 2 })
+	waitFor(t, "the end of the hold", holdWait, func() bool { return strings.Contains(h.log.String(), "the journal works again") })
 }
 
 // A read failure ends with the first good read, and the backup that was due
@@ -190,15 +198,15 @@ func TestAReadFailureEndsWithAGoodRead(t *testing.T) {
 	h := newHoldRig(t)
 	h.breakIt(breakReads)
 	h.forward(25 * time.Hour)
-	waitFor(t, "a heartbeat that says journal", 20*time.Second, func() bool { return h.lastBlocked() == api.BlockedJournal })
+	waitFor(t, "a heartbeat that says journal", holdWait, func() bool { return h.lastBlocked() == api.BlockedJournal })
 	h.want("held", 0)
 	h.heal(breakReads)
-	waitFor(t, "the backup after the recovery", 20*time.Second, func() bool { return len(h.fc.closedRuns()) == 2 })
+	waitFor(t, "the backup after the recovery", holdWait, func() bool { return len(h.fc.closedRuns()) == 2 })
 	run := h.fc.closedRuns()[1]
 	if run.Initial || run.Attempt != 1 || run.Trigger == api.TriggerManual || run.Outcome != restic.OutcomeSuccess {
 		t.Errorf("run after the recovery = %+v", run)
 	}
-	waitFor(t, "a heartbeat without the reason", 20*time.Second, func() bool { return h.lastBlocked() == "" })
+	waitFor(t, "a heartbeat without the reason", holdWait, func() bool { return h.lastBlocked() == "" })
 	h.want("after the recovery", 1)
 }
 
@@ -217,8 +225,8 @@ func TestAWriteFailureIsTriedAgainOnTheLadderAndEndsWithAGoodStart(t *testing.T)
 	h.heal(breakInserts) // healed, but nothing tries before the wait is over
 	h.want("healed, still waiting", 2)
 	h.forward(61 * time.Second)
-	waitFor(t, "the backup after the recovery", 20*time.Second, func() bool { return len(h.fc.closedRuns()) == 2 })
-	waitFor(t, "a heartbeat without the reason", 20*time.Second, func() bool { return h.lastBlocked() == "" })
+	waitFor(t, "the backup after the recovery", holdWait, func() bool { return len(h.fc.closedRuns()) == 2 })
+	waitFor(t, "a heartbeat without the reason", holdWait, func() bool { return h.lastBlocked() == "" })
 	h.want("after the recovery", 3)
 }
 
@@ -244,8 +252,8 @@ func TestTheJournalAlarmIsWrittenOncePerEpisode(t *testing.T) {
 					}
 					h.forward(61 * time.Second)
 				}
-				waitFor(t, "the event", 20*time.Second, func() bool { return len(h.ev.with(1014)) == episode })
-				waitFor(t, "a heartbeat that says journal", 20*time.Second, func() bool { return h.lastBlocked() == api.BlockedJournal })
+				waitFor(t, "the event", holdWait, func() bool { return len(h.ev.with(1014)) == episode })
+				waitFor(t, "a heartbeat that says journal", holdWait, func() bool { return h.lastBlocked() == api.BlockedJournal })
 				h.forward(5 * time.Minute) // more failures, no more events
 				h.settle()
 				if got := h.ev.with(1014); len(got) != episode {
@@ -253,8 +261,8 @@ func TestTheJournalAlarmIsWrittenOncePerEpisode(t *testing.T) {
 				}
 				h.heal(f)
 				h.forward(31 * time.Minute)
-				waitFor(t, "the end of the episode in the log", 20*time.Second, func() bool { return ended() == episode })
-				waitFor(t, "a heartbeat without the reason", 20*time.Second, func() bool { return h.lastBlocked() == "" })
+				waitFor(t, "the end of the episode in the log", holdWait, func() bool { return ended() == episode })
+				waitFor(t, "a heartbeat without the reason", holdWait, func() bool { return h.lastBlocked() == "" })
 				h.ended()
 			}
 			for _, l := range h.ev.with(1014) {
@@ -282,7 +290,7 @@ func TestBackupNowIsTriedOncePerPressWhileTheJournalFails(t *testing.T) {
 			if f.name != "reads" {
 				return
 			}
-			waitFor(t, "both runs at the console", 20*time.Second, func() bool { return len(h.fc.closedRuns()) == 3 })
+			waitFor(t, "both runs at the console", holdWait, func() bool { return len(h.fc.closedRuns()) == 3 })
 			if r := h.fc.closedRuns()[2]; r.Trigger != api.TriggerManual || r.Initial || r.Attempt != 1 || r.Outcome != restic.OutcomeSuccess {
 				t.Errorf("run = %+v; want manual, success, not called the first", r)
 			}
@@ -305,20 +313,31 @@ func TestNoUpdateIsInstalledWhileTheJournalFails(t *testing.T) {
 			if f.name == "inserts" {
 				h.fc.enqueue(command(1, api.CommandBackupNow, "")) // the failing try
 				h.waitTries("the press", 1)
-				waitFor(t, "idle", 10*time.Second, host.Idle)
+				waitFor(t, "idle", holdWait, host.Idle)
 			}
 			if !due() {
 				t.Error("the updater may install while the journal fails")
 			}
-			h.forward(40 * time.Minute) // past any wait: still not proven good
+			h.forward(40 * time.Minute) // past any wait
+			if f.name == "inserts" {
+				// One failure whose wait is over does not stop updates for good
+				// (nothing may be due, or the device paused); the alarm does.
+				if due() {
+					t.Error("a single failure still stops the updater after its wait")
+				}
+				h.fc.enqueue(command(2, api.CommandBackupNow, ""))
+				h.waitTries("the second press", 2)
+				h.ended()
+				h.forward(40 * time.Minute)
+			}
 			if !due() {
-				t.Error("the updater may install once the wait is over, before a good try")
+				t.Error("the updater may install while the alarm is on")
 			}
 			h.heal(f)
 			if f.name == "inserts" {
-				h.fc.enqueue(command(2, api.CommandBackupNow, ""))
-				waitFor(t, "the good try", 20*time.Second, func() bool { return len(h.fc.closedRuns()) == 2 })
-				waitFor(t, "idle", 10*time.Second, host.Idle)
+				h.fc.enqueue(command(3, api.CommandBackupNow, ""))
+				waitFor(t, "the good try", holdWait, func() bool { return len(h.fc.closedRuns()) == 2 })
+				waitFor(t, "idle", holdWait, host.Idle)
 			}
 			if due() {
 				t.Error("the updater still waits after the recovery")
@@ -338,7 +357,7 @@ func TestStatusClaimsNoPlannedStartWhileHeld(t *testing.T) {
 		}
 		return rep.PlannedAt
 	}
-	waitFor(t, "the plan of the next backup", 20*time.Second, func() bool { return !planned().IsZero() })
+	waitFor(t, "the plan of the next backup", holdWait, func() bool { return !planned().IsZero() })
 	h.breakIt(breakKV)
 	h.breakIt(breakInserts)
 	h.forward(25 * time.Hour)

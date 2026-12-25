@@ -175,6 +175,9 @@ func (a *Agent) readFacts(ctx context.Context) (f scheduler.Facts, hasSnapshot b
 	if err == nil {
 		hasSnapshot, err = a.jr.HasSnapshot(ctx)
 	}
+	if err == nil && a.o.journalReadFault != nil {
+		err = a.o.journalReadFault()
+	}
 	if err != nil {
 		a.log.Error("journal read failed", "err", err.Error())
 		a.journalFailed(ctx, faultRead)
