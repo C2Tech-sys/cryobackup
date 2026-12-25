@@ -251,3 +251,43 @@ func TestTheSelfUpdateWaitsOutAFailingJournal(t *testing.T) {
 	waitFor(t, "the hand-off", holdWait, func() bool { return tasks.count() == 2 })
 	waitFor(t, "the backup that came first", holdWait, func() bool { return len(fc.closedRuns()) == 1 })
 }
+
+// One result that cannot be stored does not keep back those behind it, and a
+// journal that takes no run at all loses none of them.
+func TestSeveralLostResults(t *testing.T) {
+	ctx := context.Background()
+	a, now, _ := holdAgent(t)
+	var recs []api.RunRecord
+	for i := range 3 {
+		rec := lostResult(now.Add(time.Duration(i)*time.Second), restic.OutcomeSuccess)
+		if err := a.jr.StartRun(ctx, openOf(rec)); err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, rec)
+	}
+	kept := func() string {
+		var ids []string
+		for _, rec := range a.lost {
+			ids = append(ids, rec.ID)
+		}
+		return strings.Join(ids, " ")
+	}
+	a.lost = append([]api.RunRecord(nil), recs...)
+
+	journalSQL(t, a, "CREATE TRIGGER every BEFORE UPDATE OF finished_at ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+	if a.storeLost(ctx) {
+		t.Error("a journal that takes no result is said to take runs")
+	}
+	if want := recs[0].ID + " " + recs[1].ID + " " + recs[2].ID; kept() != want {
+		t.Fatalf("kept %q, want all three", kept())
+	}
+
+	journalSQL(t, a, "DROP TRIGGER every")
+	journalSQL(t, a, "CREATE TRIGGER one BEFORE UPDATE OF finished_at ON runs WHEN OLD.id = '"+recs[0].ID+"' BEGIN SELECT RAISE(ABORT, 'bad page'); END")
+	if !a.storeLost(ctx) {
+		t.Error("one bad row is said to be a journal that takes no run")
+	}
+	if kept() != recs[0].ID {
+		t.Errorf("kept %q, want only the first", kept())
+	}
+}

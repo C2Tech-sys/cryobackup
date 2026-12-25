@@ -37,7 +37,7 @@ changed, a restic binary that fails its verification, and a device without a rep
    - After a backup whose **result** could not be stored, the agent keeps the result in memory and tries to store it again after the
      same waits, without making a backup. Until then the journal shows that run without an end, so most schedules would make it again
      (a fixed time or a schedule without catch-up would wait for its next slot, and nobody would hear of the loss until then).
-     Only storing it, or the result of a newer backup, ends this hold and its alarm.
+     Only storing it, or the result of a newer backup when that backup ends, ends this hold and its alarm.
    - **One result that can never be stored must not stop the backups for good** (one damaged row, for example). After a try that
      fails, the agent makes the writes of a whole run, the row, its result and the upload entry of each, in one transaction that
      leaves nothing. If the journal takes them, one start is allowed until the next try, if the schedule has a backup due. With one
