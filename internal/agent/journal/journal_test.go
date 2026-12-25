@@ -525,6 +525,26 @@ func TestRecentRunsDoesNotSortTheJournal(t *testing.T) {
 	}
 }
 
+// An upload that failed while the clock was ahead does not wait until the clock catches up; one that
+// waits as the console asked (an hour at most) does wait.
+func TestOutboxRetryTimeFromAClockAheadIsDue(t *testing.T) {
+	ctx := context.Background()
+	c := newClock()
+	j := open(t, filepath.Join(t.TempDir(), "journal.db"), c)
+	for i, wait := range []time.Duration{time.Hour, 25 * time.Hour} {
+		if err := j.StartRun(ctx, openRec(id(i), c.now())); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.OutboxFailed(ctx, id(i), 1, c.now().Add(wait)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	due, err := j.OutboxDue(ctx, c.now(), 10)
+	if err != nil || len(due) != 1 || due[0].RunID != id(1) || due[0].Attempts != 1 {
+		t.Fatalf("due = %+v %v, want only the one 25 hours ahead", due, err)
+	}
+}
+
 // ProbeRun finds a journal that takes no run, in either table a run writes, and
 // leaves nothing: no row, and no gap in the numbering of the next ones.
 func TestProbeRunLeavesNothing(t *testing.T) {

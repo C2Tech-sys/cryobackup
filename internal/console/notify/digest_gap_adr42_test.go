@@ -40,6 +40,9 @@ func TestDigestListsHeldAlarms(t *testing.T) {
 	if s := line(c, "SUMMIT-PC-02"); !strings.Contains(s, "[FAILED] SUMMIT-PC-02 [ACKNOWLEDGED]\n        "+heldWords([]string{"FAILED"})) {
 		t.Errorf("line:\n%s", s)
 	}
+	if strings.Contains(c.Text, "last backup") {
+		t.Errorf("the held line reads like a missed run:\n%s", c.Text)
+	}
 	if !strings.Contains(c.HTML, "SUMMIT-PC-02") || !strings.Contains(c.HTML, "The FAILED alarm is still open") {
 		t.Error("the HTML part does not list it")
 	}

@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,36 +56,109 @@ func TestAFailedBackupAheadDoesNotStopTheBackups(t *testing.T) {
 	}
 }
 
-// The clock is set back while the backup runs. Its record must still be one the console takes: a
-// finish before the start is refused for good, and the good backup would never be reported.
-func TestAClockSetBackDuringABackupKeepsItsRecordValid(t *testing.T) {
-	d := newDayRig(t)
-	inner, looks := d.a.clock, 0
-	d.a.clock = func() time.Time { // back by an hour from the second look on, the start being the first
-		if looks++; looks > 1 {
-			return inner().Add(-time.Hour)
-		}
-		return inner()
+// The clock is set back between a run's start and its end. Its record must still be one the console
+// takes: a finish before the start is refused for good, and a good backup would never be reported.
+func TestAClockSetBackDuringARunKeepsItsRecordValid(t *testing.T) {
+	ctx := context.Background()
+	stop, cancel := context.WithCancelCause(ctx)
+	cancel(errors.New("cancelled"))
+	early := func(d *dayRig) *api.RunRecord { // a run that started before the clock was set back
+		return &api.RunRecord{ID: "01JA0000000000000000000009", Kind: restic.KindBackup, Trigger: api.TriggerSchedule,
+			StartedAt: d.now.Add(time.Hour).UTC(), Attempt: 1, AgentVersion: "test"}
 	}
+	for _, tc := range []struct {
+		name string
+		run  func(d *dayRig)
+		want restic.Outcome
+	}{
+		{"finished", func(d *dayRig) { d.backupWithStep(t) }, restic.OutcomeSuccess},
+		{"refused before the start", func(d *dayRig) { d.a.cfg.CustomerID = ""; d.backupWithStep(t) }, restic.OutcomeFailed},
+		{"deferred by the fleet cap", func(d *dayRig) { d.a.deferForCap(ctx, early(d), 60) }, restic.OutcomeDeferred},
+		{"stopped while it waited", func(d *dayRig) { d.a.journalStoppedBeforeStart(stop, ctx, early(d)) }, restic.OutcomeCancelled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDayRig(t)
+			want := d.now.UTC().Truncate(time.Millisecond)
+			if tc.want == restic.OutcomeDeferred || tc.want == restic.OutcomeCancelled {
+				want = want.Add(time.Hour)
+			}
+			tc.run(d)
+			rows, err := d.a.jr.RecentRuns(ctx, restic.KindBackup, 1)
+			if err != nil || len(rows) != 1 || rows[0].Outcome != tc.want {
+				t.Fatalf("rows %+v %v", rows, err)
+			}
+			if !rows[0].StartedAt.Equal(want) {
+				t.Fatalf("started %v, want %v: the clock was not set back after the start", rows[0].StartedAt, want)
+			}
+			rec := rows[0].RunRecord
+			if err := rec.Validate(); err != nil {
+				t.Errorf("the console would refuse it (%v to %v): %v", rec.StartedAt, rec.FinishedAt, err)
+			}
+		})
+	}
+}
+
+// backupWithStep makes the due backup with a clock that goes back an hour right after the run's
+// record took its start: the third look, after the plan's own and the running mark's.
+func (d *dayRig) backupWithStep(t *testing.T) {
+	t.Helper()
 	in, ok := d.a.plannerInput(context.Background(), *d.now)
 	if !ok {
 		t.Fatal("no plan")
 	}
-	looks = 0
+	inner := d.a.clock
+	var looks atomic.Int32
+	d.a.clock = func() time.Time {
+		if looks.Add(1) > 2 {
+			return inner().Add(-time.Hour)
+		}
+		return inner()
+	}
+	defer func() { d.a.clock = inner }()
 	d.a.startBackup(context.Background(), scheduler.Plan(in))
 	d.a.runWG.Wait()
-	rows, err := d.a.jr.RecentRuns(context.Background(), restic.KindBackup, 1)
-	if err != nil || len(rows) != 1 || rows[0].Outcome != restic.OutcomeSuccess {
-		t.Fatalf("rows %+v %v", rows, err)
+}
+
+// The waits an agent keeps in memory follow the wall clock. It started, and was turned away by the
+// fleet cap, 25 hours ahead; after the correction neither may hold the backups until then.
+func TestStartupDelayAndLeaseWaitEndWhenTheClockIsSetBack(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wait func(d *dayRig)
+	}{
+		{"startup delay", func(d *dayRig) {
+			d.a.pol.Policy.Schedule.StartupDelayS = 120
+			d.a.boot = d.now.Add(25 * time.Hour)
+		}},
+		{"fleet cap", func(d *dayRig) {
+			d.a.leaseSince = d.now.Add(25 * time.Hour)
+			d.a.leaseNotBefore, d.a.leaseCapped = d.a.leaseSince.Add(time.Minute), true
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDayRig(t)
+			tc.wait(d)
+			if st, _ := d.a.serviceState(scheduler.Facts{}); st == api.ServiceDeferred {
+				t.Error("the heartbeat says deferred")
+			}
+			d.pass(3*time.Minute, nil)
+			if len(d.starts) != 1 {
+				t.Fatalf("%d backups after the correction, want 1", len(d.starts))
+			}
+		})
 	}
-	if r := rows[0]; r.FinishedAt.Before(r.StartedAt) {
-		t.Errorf("finished %v before its start %v", r.FinishedAt, r.StartedAt)
+}
+
+// Both refusals of a start note when their wait began.
+func TestALeaseWaitKnowsWhenItBegan(t *testing.T) {
+	d := newDayRig(t)
+	rec := api.RunRecord{ID: "01JA0000000000000000000008", Kind: restic.KindBackup, Trigger: api.TriggerSchedule, StartedAt: d.now.UTC(), Attempt: 1}
+	d.a.deferForCap(context.Background(), &rec, 60)
+	in, _ := d.a.plannerInput(context.Background(), *d.now)
+	if !in.LeaseNotBefore.After(*d.now) {
+		t.Fatal("the cap's refusal does not hold the next start")
 	}
-	var rec api.RunRecord = rows[0].RunRecord
-	if err := rec.Validate(); err != nil {
-		t.Errorf("the console would refuse it: %v", err)
-	}
-	if looks < 2 {
-		t.Fatalf("the clock was looked at %d times: the test proves nothing", looks)
+	if in, _ = d.a.plannerInput(context.Background(), d.now.Add(-25*time.Hour)); !in.LeaseNotBefore.IsZero() {
+		t.Errorf("still held until %v after the clock was set back", in.LeaseNotBefore)
 	}
 }

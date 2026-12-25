@@ -192,7 +192,7 @@ func Plan(in Input) Output {
 		out.NextCheck = in.HoldUntil
 		return out
 	}
-	if delay := time.Duration(sch.StartupDelayS) * time.Second; delay > 0 {
+	if delay := time.Duration(sch.StartupDelayS) * time.Second; delay > 0 && !policy.Ahead(in.BootAt, now) { // ahead: ADR 0043
 		if until := in.BootAt.Add(delay); now.Before(until) {
 			out = with(out, ActionNone, "", ReasonStartupDelay)
 			out.NextCheck = until
@@ -260,7 +260,7 @@ func Plan(in Input) Output {
 
 	if dec.Reason != policy.ReasonNever && dec.Reason != policy.ReasonClockSkew && sch.JitterMinutes > 0 {
 		memo := in.Jitter
-		if !memo.Slot.Equal(dec.SlotStart) || memo.FirstSeen.IsZero() {
+		if !memo.Slot.Equal(dec.SlotStart) || memo.FirstSeen.IsZero() || policy.Ahead(memo.FirstSeen, now) {
 			memo = JitterMemo{Slot: dec.SlotStart, FirstSeen: now}
 		}
 		out.Jitter = memo

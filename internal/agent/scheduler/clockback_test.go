@@ -84,6 +84,28 @@ func TestASmallStepBackMakesNoExtraRun(t *testing.T) {
 	}
 }
 
+// The waits kept in memory began on the wrong clock too: the startup delay and the jitter must not
+// last until the clock catches up. A small step back only makes them that much longer.
+func TestWaitsThatBeganAheadAreOver(t *testing.T) {
+	in := input()
+	in.BootAt = t0.Add(ahead)
+	if out := Plan(in); out.Action != ActionStart {
+		t.Errorf("booted ahead: %s %q until %v, want a start", out.Action, out.Reason, out.NextCheck)
+	}
+	in.BootAt = t0.Add(4 * time.Minute)
+	if out := Plan(in); out.Reason != ReasonStartupDelay || !out.NextCheck.Equal(t0.Add(6*time.Minute)) {
+		t.Errorf("a small step back: %s %q until %v, want the startup delay", out.Action, out.Reason, out.NextCheck)
+	}
+
+	in = input()
+	in.Policy.Schedule.JitterMinutes = 60
+	slot := Plan(in).Decision.SlotStart
+	in.Jitter = JitterMemo{Slot: slot, FirstSeen: t0.Add(10 * time.Hour)}
+	if out := Plan(in); out.Action != ActionStart && out.NextCheck.After(t0.Add(time.Hour)) {
+		t.Errorf("slot first seen ahead: %q until %v, want an hour at most", out.Reason, out.NextCheck)
+	}
+}
+
 // Only the finish lies ahead: the clock jumped forward during the run and was set back after it.
 func TestRetryWaitIsNotCountedFromAFinishAhead(t *testing.T) {
 	r := clockRow("a", t0.Add(-time.Minute), restic.OutcomeFailed)

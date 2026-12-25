@@ -197,7 +197,7 @@ func (a *Agent) serviceState(f scheduler.Facts) (api.ServiceState, restic.Deferr
 	a.mu.Lock()
 	now := a.clock()
 	running, paused := a.running != nil, pausedNow(a.pol, now)
-	capped := a.leaseCapped && now.Before(a.leaseNotBefore)
+	capped := a.leaseCapped && now.Before(a.leaseUntilLocked(now))
 	a.mu.Unlock()
 	switch {
 	case running:

@@ -14,6 +14,9 @@ run stays "the newest" until the clock passes it:
 | failed | any | no scheduled backup: its retry wait counted from the future |
 | succeeded | fixed time | no scheduled backup: the slot counted as attempted |
 
+The waits kept in memory did the same: an agent that started, was turned away by the fleet cap or was waiting out its jitter while the
+clock was ahead started nothing until the clock got there again. The upload of a result that had failed once waited as long.
+
 A clock set back while a backup ran gave a record that ends before it starts. The console refuses such a record for good, so a good
 backup was never reported.
 
@@ -22,7 +25,8 @@ backup was never reported.
 1. **The newest run is the one written last**, not the one with the latest start time (`journal.RecentRuns`).
 2. **A time more than 5 minutes ahead of the clock is not believed**; less is a time sync, and the run counts as it is. A last success
    ahead makes a backup due at once, as before; an attempt that
-   started ahead does not mark a slot as attempted; a retry wait counted from a finish ahead is over.
+   started ahead does not mark a slot as attempted; a wait (retry, startup delay, start lease, jitter) that began ahead is over, and so is an upload
+   retry more than 65 minutes away.
 3. Together: after the correction the device makes one backup if the schedule allows one, and that run, written last, is what the
    schedule and the retry wait count from.
 4. **A backup never ends before it starts**: when the clock was set back meanwhile, its end is its start.
@@ -37,4 +41,6 @@ backup was never reported.
   newest: a needless retry, or a retry that waits for the next slot. It needs a damaged journal, which has its own alarm.
 - The run list shows each run with the time its clock had. The console corrects the times it stores by the device's clock offset
   and never keeps one later than their arrival, as before, so nothing changes there.
-- Waits kept in memory (the start lease, the journal hold, the jitter) are measured with the monotonic clock and were not affected.
+- The journal hold and the gateway watchdog measure with the monotonic clock and were not affected.
+- The waits of the self-update are not covered: a retry of a failed update, or the guard's rollback, set while the clock was ahead
+  comes that much later. Backups do not depend on them.

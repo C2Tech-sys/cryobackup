@@ -187,7 +187,7 @@ func (a *Agent) plannerInput(ctx context.Context, now time.Time) (scheduler.Inpu
 		AuthDeferralsWait: a.isRefused(),
 	}
 	a.mu.Lock()
-	in.LeaseNotBefore = a.leaseNotBefore
+	in.LeaseNotBefore = a.leaseUntilLocked(now)
 	a.mu.Unlock()
 	if pol.HoldUntil != nil {
 		in.HoldUntil = *pol.HoldUntil

@@ -10,6 +10,7 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/agent/supervisor"
 	"github.com/c2tech-sys/cryobackup/internal/agent/uplink"
 	"github.com/c2tech-sys/cryobackup/internal/api"
+	"github.com/c2tech-sys/cryobackup/internal/policy"
 	"github.com/c2tech-sys/cryobackup/internal/restic"
 )
 
@@ -101,6 +102,17 @@ func (a *Agent) setLeaseWait(t time.Time, capped bool) {
 	a.mu.Unlock()
 }
 
+// leaseUntilLocked is the time before which no scheduled start may ask for a lease again (zero:
+// none). A wait that began ahead of now is over: the clock was wrong and has been set back, and the
+// wait would last until it caught up (ADR 0043). a.mu is held.
+func (a *Agent) leaseUntilLocked(now time.Time) time.Time {
+	// Round(0): by the wall clock, as Plan compares the wait, not by the monotonic one.
+	if policy.Ahead(a.leaseSince, now.Round(0)) {
+		return time.Time{}
+	}
+	return a.leaseNotBefore
+}
+
 // acquireLease runs the start-lease step for rec (ADR 0005) on the run
 // context ctx; journal writes use jctx. It returns the lease outcome for
 // RunStats.Lease and what to do.
@@ -153,7 +165,8 @@ func (a *Agent) acquireLease(ctx, jctx context.Context, rec *api.RunRecord) (api
 	}
 	a.mu.Lock()
 	wait := a.leaseBO.Delay(err)
-	a.leaseNotBefore, a.leaseCapped = a.clock().Add(wait), false
+	a.leaseSince = a.clock()
+	a.leaseNotBefore, a.leaseCapped = a.leaseSince.Add(wait), false
 	a.mu.Unlock()
 	a.log.Error("the console refused the start lease; the backup does not start", "run", rec.ID, "err", err.Error(),
 		"retry_in_s", int(wait/time.Second))
@@ -167,7 +180,7 @@ func (a *Agent) deferForCap(jctx context.Context, rec *api.RunRecord, retryAfter
 	now, finished := a.clock().UTC(), a.finishTime(*rec)
 	rec.FinishedAt, rec.Outcome, rec.DeferredReason = &finished, restic.OutcomeDeferred, restic.DeferredFleetCap
 	a.mu.Lock()
-	a.leaseNotBefore, a.leaseCapped = now.Add(wait), true
+	a.leaseSince, a.leaseNotBefore, a.leaseCapped = now, now.Add(wait), true
 	a.mu.Unlock()
 	// The boot label goes back to the next start in runBackup, as on every path
 	// on which restic did not start.

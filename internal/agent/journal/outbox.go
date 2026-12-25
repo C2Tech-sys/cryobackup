@@ -30,14 +30,18 @@ func enqueue(ctx context.Context, tx *sql.Tx, runID, body string, closed bool, n
 	return err
 }
 
-// OutboxDue returns up to limit entries whose retry time has passed, oldest
-// first. Open records come before closed ones of later runs only by age.
+// outboxMaxWait is longer than any wait between two tries of an upload: a console may ask for up to
+// an hour. A retry time further away was written by a clock that was ahead (ADR 0043).
+const outboxMaxWait = 65 * time.Minute
+
+// OutboxDue returns up to limit entries whose retry time has passed, or lies more than
+// outboxMaxWait ahead, oldest first. Open records come before closed ones of later runs only by age.
 func (j *Journal) OutboxDue(ctx context.Context, now time.Time, limit int) ([]OutboxItem, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	rows, err := j.db.QueryContext(ctx, `SELECT run_id, seq, body, closed, attempts, next_at FROM outbox
-		WHERE next_at <= ? ORDER BY created_at, run_id LIMIT ?`, ms(now), limit)
+		WHERE next_at <= ? OR next_at > ? ORDER BY created_at, run_id LIMIT ?`, ms(now), ms(now.Add(outboxMaxWait)), limit)
 	if err != nil {
 		return nil, err
 	}
