@@ -71,6 +71,7 @@ changed, a restic binary that fails its verification, and a device without a rep
    it does not know. It holds also when the newest run succeeded. The state clears with the first heartbeat without the
    field. The alarm episode, with its mail and its acknowledgement, stays open until the field has been absent for 10 minutes, so a
    short gap mails no "resolved" and no second alarm.
+   Meanwhile the board can look clear although the alarm is still open. A pause, a retirement or a first backup ends it at once.
 8. **It is suppressed as FAILED is** (a retired or paused device), with one difference: like a hard failure it also ends
    PENDING_FIRST, because a new device that cannot back up will not get past its first backup by waiting.
 9. **The device page and the digest name the reason** and what to do on the device.
