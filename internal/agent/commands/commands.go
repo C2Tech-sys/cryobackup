@@ -80,13 +80,19 @@ type Executor struct {
 	// Offset returns device minus server clock, used to judge expires_at
 	// (server time); nil means zero.
 	Offset func() time.Duration
+
+	// unsaved holds the results the journal could not take, by command id: the
+	// console delivers such a command again, and it must not run again (ADR
+	// 0042: one try per Back up now). Only Execute uses it, on one goroutine.
+	unsaved map[string]api.CommandResultRequest
 }
 
 // Execute runs one command and returns the result to post. A command id seen
 // before is not run again: its stored result is returned (a command that was
 // interrupted mid-run by a restart is run again, and the commands that can
-// reach that state are idempotent). The returned error is only a journal
-// failure.
+// reach that state are idempotent). Nor is one whose result this process could
+// not journal: storing the result is tried again instead. The returned error is
+// only a journal failure.
 func (e *Executor) Execute(ctx context.Context, cmd api.Command) (api.CommandResultRequest, error) {
 	row, created, err := e.Journal.RecordCommand(ctx, cmd.ID, string(cmd.Type), cmd.Params)
 	if err != nil {
@@ -96,10 +102,18 @@ func (e *Executor) Execute(ctx context.Context, cmd api.Command) (api.CommandRes
 		return ResultFromRow(row), nil
 	}
 
-	res := e.run(ctx, cmd)
+	res, ran := e.unsaved[cmd.ID]
+	if !ran {
+		res = e.run(ctx, cmd)
+	}
 	if err := e.Journal.FinishCommand(ctx, cmd.ID, string(res.Status), string(res.ErrorClass), res.Result); err != nil {
+		if e.unsaved == nil {
+			e.unsaved = map[string]api.CommandResultRequest{}
+		}
+		e.unsaved[cmd.ID] = res
 		return res, err
 	}
+	delete(e.unsaved, cmd.ID)
 	return res, nil
 }
 

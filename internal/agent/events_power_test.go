@@ -254,7 +254,7 @@ func TestSchedulerUpNeverClosesBeforeTheSchedulerExists(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	_ = a.facts(context.Background())
+	_, _ = a.facts(context.Background())
 	select {
 	case <-a.schedUp:
 		t.Fatal("schedUp closed before a.sched was set")

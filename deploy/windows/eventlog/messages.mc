@@ -9,6 +9,7 @@
 ;   1004 state directory refused  1011 backup failed
 ;   1005 lab flag in use          1012 backup deferred
 ;   1006 state directory tampered 1013 backup interrupted
+;                                1014 journal unusable, backups held
 ;                                1020 restore finished
 ;                                1021 restore failed
 ;   self-update (ADR 0041, internal/agent/updater):
@@ -107,6 +108,12 @@ Language=English
 
 MessageId=1013
 SymbolicName=CRYO_EVENT_1013
+Language=English
+%1%0
+.
+
+MessageId=1014
+SymbolicName=CRYO_EVENT_1014
 Language=English
 %1%0
 .

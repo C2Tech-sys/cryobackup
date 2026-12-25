@@ -155,6 +155,35 @@ func (j *Journal) InsertFinished(ctx context.Context, rec api.RunRecord) error {
 	})
 }
 
+// ProbeRun makes the writes of a backup run, its open row and its result with the
+// outbox entry of each, and takes them back in the same transaction: it finds out
+// whether the journal takes a run, and leaves nothing that anybody could see (no
+// table has AUTOINCREMENT, so the next run gets the row numbers it would have had).
+func (j *Journal) ProbeRun(ctx context.Context) error {
+	return j.tx(ctx, func(tx *sql.Tx) error {
+		const id = "probe"
+		now := j.now()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, kind, trigger, state, started_at, updated_at) VALUES (?, ?, '', ?, ?, ?)`,
+			id, id, StateStarting, now, now); err != nil {
+			return err
+		}
+		if err := enqueue(ctx, tx, id, "{}", false, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE runs SET state = ?, finished_at = ? WHERE id = ?`, StateDone, now, id); err != nil {
+			return err
+		}
+		if err := enqueue(ctx, tx, id, "{}", true, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM outbox WHERE run_id = ?`, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE id = ?`, id)
+		return err
+	})
+}
+
 // OpenRunsOnStart closes rows left open by a previous process: as interrupted
 // when the previous process recorded a stop (interrupted is true), otherwise as
 // abandoned (§6.2: "no record of why"). A restore run is always closed as

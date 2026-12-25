@@ -243,6 +243,7 @@ Wrapper exit codes:
 | 1011 | error | a backup failed, with its error class |
 | 1012 | warning | a backup was deferred, with the reason |
 | 1013 | warning | a backup was interrupted: the agent stopped or the machine shut down or lost power while it ran (ADR 0038); it is tried again by the normal schedule. One per run, written by the process that closes the run. A cancelled backup writes none |
+| 1014 | error | the agent's journal could not be read or written twice in a row, so scheduled backups are held; check the disk and its free space. One per episode; they resume by themselves when the journal works again, and **Back up now** is still tried (ADR 0042). The console shows the device as FAILED |
 | 1020 | information | a restore to this device finished (restored, or restored with errors; ADR 0027) |
 | 1021 | error | a restore to this device failed, was cancelled or interrupted, with its class (or a restore record or side folder that could not be secured) |
 | 1030 to 1039 | | the self-update; see **Self-update** |

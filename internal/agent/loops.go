@@ -192,26 +192,6 @@ func (a *Agent) policyLoop(ctx context.Context) {
 
 // ---- heartbeat ------------------------------------------------------------
 
-// facts derives the scheduling facts from the journal.
-func (a *Agent) facts(ctx context.Context) scheduler.Facts {
-	// The heartbeat, the planner input and a backup's start all call this on
-	// goroutines Run started after it set a.sched; markSchedulerUp checks that
-	// a.sched is set before it publishes it, so a call before Run cannot.
-	a.markSchedulerUp()
-	rows, err := a.jr.RecentRuns(ctx, restic.KindBackup, 100)
-	if err != nil {
-		a.log.Error("journal read failed", "err", err.Error())
-		return scheduler.Facts{}
-	}
-	var pol policy.Policy
-	a.mu.Lock()
-	if a.pol != nil {
-		pol = a.pol.Policy
-	}
-	a.mu.Unlock()
-	return scheduler.FactsFromRuns(rows, pol)
-}
-
 // serviceState maps the agent's state to the heartbeat vocabulary (§6.2).
 func (a *Agent) serviceState(f scheduler.Facts) (api.ServiceState, restic.DeferredReason) {
 	a.mu.Lock()
@@ -258,7 +238,9 @@ func (a *Agent) lastErrorClass(f scheduler.Facts) restic.ErrorClass {
 }
 
 func (a *Agent) buildHeartbeat(ctx context.Context) api.HeartbeatRequest {
-	f := a.facts(ctx)
+	// The heartbeat goes out whatever the journal does. Without facts it says
+	// nothing about the last run; what is wrong is in BackupsBlocked.
+	f, _ := a.facts(ctx)
 	state, reason := a.serviceState(f)
 	pw := readPower()
 	queue, _ := a.jr.OutboxDepth(ctx)
@@ -283,6 +265,7 @@ func (a *Agent) buildHeartbeat(ctx context.Context) api.HeartbeatRequest {
 		req.UptimeS = 0
 	}
 	req.LastErrorClass = a.lastErrorClass(f)
+	req.BackupsBlocked = a.backupsBlocked()
 	req.Update = a.upd.Status()
 	if run.isRestore() {
 		// A restore holds the restic slot: the device is busy (running), but

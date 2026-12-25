@@ -332,13 +332,10 @@ func (r *recordingTasks) count() int {
 	return len(r.created)
 }
 
-// The whole self-update through the agent: found after the first check-in,
-// downloaded, verified, the rollback copy, the hand-off with the hold, the
-// heartbeat reporting each step; then msiexec fails while the old service
-// runs, and the agent reports install_failed and runs backups again.
-func TestSelfUpdateThroughTheAgent(t *testing.T) {
-	fc := newFakeConsole(t)
-	fakerestic.Use(t, "backup_ok")
+// updatableOptions are the options of an enrolled agent 0.4.2 that the fake
+// console offers release 0.5.0, with everything the hand-off needs in place.
+func updatableOptions(t *testing.T, fc *fakeConsole) (Options, *recordingTasks) {
+	t.Helper()
 	rf := newReleaseFixture(t, fc)
 	dir := enroll(t, fc)
 	l := config.Layout{Root: dir}
@@ -373,6 +370,18 @@ func TestSelfUpdateThroughTheAgent(t *testing.T) {
 		tasks: tasks, osBuild: func() int { return 26100 }, executable: func() (string, error) { return exe, nil },
 		advance: 50 * time.Millisecond, poll: 50 * time.Millisecond, unprotectedOK: true,
 	}
+	return o, tasks
+}
+
+// The whole self-update through the agent: found after the first check-in,
+// downloaded, verified, the rollback copy, the hand-off with the hold, the
+// heartbeat reporting each step; then msiexec fails while the old service
+// runs, and the agent reports install_failed and runs backups again.
+func TestSelfUpdateThroughTheAgent(t *testing.T) {
+	fc := newFakeConsole(t)
+	fakerestic.Use(t, "backup_ok")
+	o, tasks := updatableOptions(t, fc)
+	l := config.Layout{Root: o.StateDir}
 	r := start(t, o)
 	waitFor(t, "the hand-off", 30*time.Second, func() bool { return tasks.count() == 2 })
 	waitFor(t, "a heartbeat saying installing", 20*time.Second, func() bool {

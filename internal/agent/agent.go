@@ -143,6 +143,9 @@ type Options struct {
 	// restoreFinishRun replaces the journal's FinishRun of a restore (tests:
 	// a close that fails). nil = a.jr.FinishRun.
 	restoreFinishRun func(ctx context.Context, rec api.RunRecord) error
+	// journalReadFault, when it returns an error, is the result of a read of the
+	// scheduling facts (tests: a journal that fails now and then). nil = never.
+	journalReadFault func() error
 	// updateDeps replaces the self-update's platform pieces and build stamp
 	// (update.go). nil = production.
 	updateDeps *updateDeps
@@ -223,6 +226,14 @@ type Agent struct {
 	// (re-checked before every heartbeat). stateErr: it no longer does.
 	stateVerified bool
 	stateErr      error
+	// jhold holds the scheduled backups while the journal cannot be used
+	// (journal_hold.go, ADR 0042).
+	jhold journalHold
+	// lost are the closing records of backups whose result the journal did not
+	// take, oldest first. lostMu guards them and serialises storing a result; it
+	// is taken before mu, never inside it.
+	lostMu sync.Mutex
+	lost   []api.RunRecord
 
 	baseCtx context.Context
 	runWG   sync.WaitGroup

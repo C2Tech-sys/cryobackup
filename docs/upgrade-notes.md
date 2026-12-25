@@ -12,7 +12,7 @@ create the -shm file next to it, and doctor says so when it cannot. On a databas
 schema version, the version the first start will migrate it to and the pending migrations, and
 reports the checks that need the new schema as NOT CHECKED.
 
-## Agent 0.5.0 and console schema 11: agents update themselves from the console (ADR 0041)
+## Agent 0.5.0 and console schemas 11 and 12: agents update themselves from the console (ADR 0041)
 
 Agent 0.5.0 is the first agent that can update itself from the console
 ([ADR 0041](decisions/0041-agents-are-updated-from-the-console.md)). **It reaches each PC by one run of the RMM wrapper**, like every
@@ -36,6 +36,9 @@ heartbeat; a console before this release does not know either.
   (`ProtectHome=yes`): use `/var/lib/cryobackup/releases`. In compose, `RELEASES_DIR` is mounted read-only at `/releases`. See
   [`deploy/systemd/README.md`](../deploy/systemd/README.md) and [`deploy/compose/README.md`](../deploy/compose/README.md). The private
   key never goes on the console.
+- **Schema 12.** `0012` stores why a device holds its backups. An agent 0.5.0 whose journal, state directory, restic binary or
+  repository key stops every scheduled backup is now FAILED, critical, reason `agent_blocked`, also right after a good backup
+  ([ADR 0042](decisions/0042-a-device-that-cannot-back-up-says-so.md)). Older agents do not report it.
 - **With updates on**, the `release-check` job registers each signed release it finds in `releases_dir` every 15 minutes, on the pilot
   ring; the Releases page shows them with **Promote to stable** and **Withdraw**, and the device page gains **Pin version** /
   **Follow ring**, **Update now** and **Retry update**; the policy gains the **Update window** ("any time" by default). With releases
@@ -58,6 +61,9 @@ heartbeat; a console before this release does not know either.
 - **New Event Log ids 1030 to 1039** (the self-update; one line each in the README). An RMM rule that alerts on warnings and
   errors from source `CryoBackup` now also sees 1035 (an update failed), 1036 (rolled back), 1037 (a misbuilt agent), 1038 (no rollback
   copy) and 1039 (the guard could not roll back).
+- **New Event Log id 1014, error**: the agent's journal cannot be read or written and its scheduled backups are held (it used to
+  start one backup after the other). A backup result it could not store is stored as soon as the journal takes it. Add it to an RMM rule that lists ids
+  ([ADR 0042](decisions/0042-a-device-that-cannot-back-up-says-so.md)).
 - **New tooling on the build PC:** `cryo-release` (`go build ./cmd/cryo-release`) makes the release key and signs releases; `keygen`
   now checks that `--out`'s directory exists and is writable before it asks for the passphrase. `build.ps1` has a new exit code 7
   (the release manifest was not signed or did not verify). A signed release's MSI is named `cryobackup-agent-X.Y.Z.msi`; an unsigned

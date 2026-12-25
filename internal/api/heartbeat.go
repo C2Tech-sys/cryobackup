@@ -61,6 +61,9 @@ func (p Progress) Validate() error {
 //
 // Update is the agent's self-update state (ADR 0041 decision 6): absent when
 // the agent has no update in hand or never updates itself.
+//
+// BackupsBlocked says why the agent starts no scheduled backup at all (ADR
+// 0042); empty (absent) when nothing blocks them. An older agent never sends it.
 type HeartbeatRequest struct {
 	AgentVersion         string                `json:"agent_version"`
 	ResticVersion        string                `json:"restic_version"`
@@ -82,6 +85,32 @@ type HeartbeatRequest struct {
 	GatewaySecretAcked   bool                  `json:"gateway_secret_acked"`
 	ActiveRunID          string                `json:"active_run_id,omitempty"`
 	Update               *UpdateStatus         `json:"update,omitempty"`
+	BackupsBlocked       BackupsBlocked        `json:"backups_blocked,omitempty"`
+}
+
+// BackupsBlocked is the reason an agent holds every scheduled backup: a fault
+// on the device itself that an operator has to see, never a normal wait (those
+// are ServiceState and DeferredReason).
+type BackupsBlocked string
+
+const (
+	// BlockedJournal: the agent's journal cannot be read or written.
+	BlockedJournal BackupsBlocked = "journal"
+	// BlockedStateDir: a state directory's owner or DACL changed.
+	BlockedStateDir BackupsBlocked = "state_dir"
+	// BlockedRestic: the restic binary failed verification.
+	BlockedRestic BackupsBlocked = "restic"
+	// BlockedRepoKey: the device has no repository key.
+	BlockedRepoKey BackupsBlocked = "repo_key"
+)
+
+// Valid reports whether b is a known reason (the empty value is not).
+func (b BackupsBlocked) Valid() bool {
+	switch b {
+	case BlockedJournal, BlockedStateDir, BlockedRestic, BlockedRepoKey:
+		return true
+	}
+	return false
 }
 
 // Validate checks the heartbeat. A deferred service must say why, and only a
@@ -126,6 +155,9 @@ func (r HeartbeatRequest) Validate() error {
 	}
 	if r.Update != nil {
 		c.sub("update", r.Update.Validate())
+	}
+	if r.BackupsBlocked != "" && !r.BackupsBlocked.Valid() {
+		c.add("backups_blocked", msgUnknown)
 	}
 	return c.err()
 }

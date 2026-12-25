@@ -4055,6 +4055,7 @@ components:
         gateway_secret_acked: {type: boolean}
         active_run_id: {type: string}
         update: {$ref: '#/components/schemas/UpdateStatus'}
+        backups_blocked: {type: string, enum: [journal, state_dir, restic, repo_key], description: 'Why the agent starts no scheduled backup at all, a fault on the device itself (ADR 0042); absent when nothing blocks them.'}
     ReleaseResponse:
       type: object
       description: The signed manifest of a release (ADR 0041). `manifest` is the exact bytes that were signed, base64; `signature` is "ed25519:<key id>:<base64>" over them. `version`, `channel` and `restic_version` are conveniences; the agent trusts the manifest's own values once the signature verifies.
