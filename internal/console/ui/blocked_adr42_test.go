@@ -64,3 +64,22 @@ func TestChipsOfABlockedDevice(t *testing.T) {
 		t.Errorf("stuck and blocked: %q", ch.Reason)
 	}
 }
+
+// The Overdue page says why a blocked device that never backed up has not.
+func TestOverduePageSaysWhyABlockedDeviceNeverBackedUp(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.login()
+	id := e.dev["SCAN-STATION-1"]
+	if id == "" {
+		t.Fatal("fixture SCAN-STATION-1")
+	}
+	why := html.EscapeString("No successful backup since enrollment. " + state.BackupsBlockedWords("repo_key"))
+	if strings.Contains(e.page("/fleet/overdue", 200), why) {
+		t.Fatal("not blocked yet")
+	}
+	if err := e.st.AgentUpsertPresence(context.Background(), id, store.Presence{ReceivedAt: e.now, ServiceState: "idle", BackupsBlocked: "repo_key"}); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, "overdue", e.page("/fleet/overdue", 200), "SCAN-STATION-1", why, html.EscapeString(state.BackupsBlockedShort("repo_key")))
+}

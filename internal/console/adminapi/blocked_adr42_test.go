@@ -104,3 +104,35 @@ func TestAdminAPIShowsBlockedBackups(t *testing.T) {
 		t.Errorf("cleared: %+v", after)
 	}
 }
+
+// The state answer of a blocked device that never backed up does not say the grace is over: it may
+// still be running.
+func TestAdminAPIExplainsABlockedDeviceThatNeverBackedUp(t *testing.T) {
+	e := newEnv(t)
+	s := e.login("admin", "pw-for-tests-1")
+	l, err := e.st.ListDevices(context.Background(), store.ScopeAll(), store.ListDevicesOptions{Search: "SCAN-STATION-1"})
+	if err != nil || len(l.Items) != 1 {
+		t.Fatal("fixture SCAN-STATION-1", err)
+	}
+	id := l.Items[0].ID
+	if err := e.st.AgentUpsertPresence(context.Background(), id, store.Presence{ReceivedAt: e.clk.Now(), ServiceState: "idle", BackupsBlocked: "repo_key"}); err != nil {
+		t.Fatal(err)
+	}
+	res, b := e.req("GET", "/api/v1/devices/"+id+"/state", s, nil)
+	var st struct {
+		State   string        `json:"state"`
+		Reason  string        `json:"reason"`
+		Explain []ExplainJSON `json:"explain"`
+	}
+	if res.StatusCode != 200 || json.Unmarshal(b, &st) != nil || st.State != "BLANK" || st.Reason != "agent_blocked" {
+		t.Fatalf("%d %s", res.StatusCode, b)
+	}
+	const want = "No successful backup since enrollment, and every scheduled backup is held on the device."
+	found := false
+	for _, x := range st.Explain {
+		found = found || x.State == "BLANK" && x.Text == want
+	}
+	if !found {
+		t.Errorf("the BLANK line: %+v", st.Explain)
+	}
+}
