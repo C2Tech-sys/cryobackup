@@ -242,12 +242,12 @@ func TestTheSelfUpdateWaitsOutAFailingJournal(t *testing.T) {
 		}
 		return n
 	}
-	waitFor(t, "heartbeats that say waiting, before_backup", 30*time.Second, func() bool { return waiting() >= 5 })
+	waitFor(t, "heartbeats that say waiting, before_backup", holdWait, func() bool { return waiting() >= 5 })
 	if n := tasks.count(); n != 0 || len(fc.closedRuns()) != 0 {
 		t.Fatalf("%d tasks, %d runs: the update was handed over while the journal fails", n, len(fc.closedRuns()))
 	}
 	journalSQL(t, r.a, breakInserts.healSQL)
 	offset.Add(int64(61 * time.Second))
-	waitFor(t, "the hand-off", 30*time.Second, func() bool { return tasks.count() == 2 })
-	waitFor(t, "the backup that came first", 10*time.Second, func() bool { return len(fc.closedRuns()) == 1 })
+	waitFor(t, "the hand-off", holdWait, func() bool { return tasks.count() == 2 })
+	waitFor(t, "the backup that came first", holdWait, func() bool { return len(fc.closedRuns()) == 1 })
 }

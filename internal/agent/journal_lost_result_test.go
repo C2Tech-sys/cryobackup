@@ -237,9 +237,9 @@ func TestCheckInSaysThatTheJournalFails(t *testing.T) {
 func TestTheAlarmAndItsEndSendAHeartbeat(t *testing.T) {
 	h := newHoldRig(t, slowHeartbeat)
 	h.breakIt(breakReads)
-	waitFor(t, "the heartbeat of the alarm", 30*time.Second, func() bool { return h.lastBlocked() == api.BlockedJournal })
+	waitFor(t, "the heartbeat of the alarm", holdWait, func() bool { return h.lastBlocked() == api.BlockedJournal })
 	h.heal(breakReads)
-	waitFor(t, "the heartbeat of its end", 30*time.Second, func() bool { return h.lastBlocked() == "" })
+	waitFor(t, "the heartbeat of its end", holdWait, func() bool { return h.lastBlocked() == "" })
 	h.want("nothing was due", 0)
 }
 
