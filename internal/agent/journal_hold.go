@@ -29,10 +29,13 @@ import (
 //   - a result that could not be stored leaves its backup open in the journal, as
 //     if it had never ended, and most schedules make it again. The agent keeps the
 //     closing record and tries to store it on the same ladder, before it plans
-//     anything, and starts no scheduled backup until that works. The result of a
-//     newer backup (a Back up now) that is stored ends it too. The service stop
-//     tries once more; after that the next start closes the run as interrupted or
-//     abandoned.
+//     anything. After a try that fails, a journal that still takes a whole run
+//     (journal.ProbeRun) gives one start until the next try, if anything is due:
+//     one bad row must not stop the backups for good. Nothing else changes: the
+//     alarm and the ladder go on until the result is stored, or that of a newer
+//     backup is, so a journal that loses every result gets one backup per step and
+//     no loop. The service stop tries once more; after that the next start closes
+//     the run as interrupted or abandoned.
 //
 // Back up now is not held: it is tried once per press. A self-update is, while a
 // hold runs or the alarm is on (updateHost.BackupDueWithin): an agent restarted on
@@ -78,7 +81,10 @@ type journalHold struct {
 	failures  int // in a row, of any kind
 	wait      time.Duration
 	notBefore time.Time // the next try while one of faultHolds is bad
-	alarmed   bool
+	// startUntil: one start is allowed before it although a result is lost. It is
+	// the notBefore of the step that gave it, and zero once used.
+	startUntil time.Time
+	alarmed    bool
 }
 
 // verb words what fails, for the event.
@@ -93,15 +99,18 @@ func (h journalHold) verb() string {
 }
 
 // holds reports whether no scheduled backup may start at now. A lost result has
-// no "after the wait": storing it again comes first.
+// no "after the wait": storing it again comes first, and gives the one start.
 func (h journalHold) holds(now time.Time) bool {
+	if h.bad&faultRead == 0 && now.Before(h.startUntil) {
+		return false
+	}
 	return h.bad&(faultRead|faultResult) != 0 || h.bad&faultHolds != 0 && now.Before(h.notBefore)
 }
 
 // journalFailed notes that one use of the journal failed, with every fault that
-// makes: it is one failure. A failure that the
-// service stop caused, or that comes after it, says nothing: nothing more is
-// planned, and the next start checks the journal itself.
+// makes: it is one failure. A failure that the service stop caused, or that comes
+// after it, says nothing: nothing more is planned, and the next start checks the
+// journal itself.
 func (a *Agent) journalFailed(ctx context.Context, what journalFault) {
 	now := a.clock()
 	a.mu.Lock()
@@ -119,6 +128,9 @@ func (a *Agent) journalFailed(ctx context.Context, what journalFault) {
 	if what&faultHolds != 0 && !now.Before(h.notBefore) {
 		h.wait = min(max(2*h.wait, journalHoldMin), journalHoldMax)
 		h.notBefore = now.Add(h.wait)
+	}
+	if what&faultResult != 0 {
+		h.startUntil = time.Time{} // a run that ran past its step does not use the next one's start
 	}
 	// A check-in next to the service leaves the event to the service.
 	alarm := !h.alarmed && h.failures >= journalAlarmAfter && !a.o.OneShot
@@ -150,7 +162,7 @@ func (a *Agent) journalWorked(what journalFault) {
 	}
 	h.bad &^= what
 	if h.bad&faultHolds == 0 {
-		h.wait, h.notBefore = 0, time.Time{}
+		h.wait, h.notBefore, h.startUntil = 0, time.Time{}, time.Time{}
 	}
 	s := *h
 	if s.bad == 0 {
@@ -174,11 +186,12 @@ func (a *Agent) journalHeld(now time.Time) bool {
 }
 
 // journalStopsUpdate reports whether a self-update has to wait at now: a hold
-// runs, or the alarm is on.
+// runs, or the alarm is on. The one start a lost result leaves is for a backup, not
+// for an update.
 func (a *Agent) journalStopsUpdate(now time.Time) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.jhold.alarmed || a.jhold.holds(now)
+	return a.jhold.alarmed || a.jhold.bad&faultResult != 0 || a.jhold.holds(now)
 }
 
 // readFacts derives the scheduling facts from the journal, and whether any
@@ -270,11 +283,17 @@ func (a *Agent) retryLostResults(ctx context.Context, now time.Time) {
 	}
 	a.lostMu.Lock()
 	defer a.lostMu.Unlock()
-	if a.storeLost(ctx); len(a.lost) > 0 {
-		a.journalFailed(ctx, faultResult)
+	takesRuns := a.storeLost(ctx)
+	if len(a.lost) == 0 {
+		a.journalWorked(faultHolds)
 		return
 	}
-	a.journalWorked(faultHolds)
+	a.journalFailed(ctx, faultResult)
+	if takesRuns {
+		a.mu.Lock()
+		a.jhold.startUntil = a.jhold.notBefore
+		a.mu.Unlock()
+	}
 }
 
 // storeLostAtStop is the last try, when no run and no loop is active any more.
@@ -286,14 +305,25 @@ func (a *Agent) storeLostAtStop(ctx context.Context) {
 
 // storeLost tries to store every kept result once and keeps those that fail. The
 // events of a run were written when it ended, except the 1013 of an interrupted
-// one, which belongs to the process that closes the run (ADR 0038). The caller
-// holds lostMu.
-func (a *Agent) storeLost(ctx context.Context) {
+// one, which belongs to the process that closes the run (ADR 0038).
+//
+// After the first that fails it asks whether the journal takes a run at all, and
+// returns that (true when nothing failed). If not, the rest is not tried: each try
+// on a locked journal takes 5 seconds, and there can be many. The caller holds
+// lostMu.
+func (a *Agent) storeLost(ctx context.Context) (takesRuns bool) {
 	var left []api.RunRecord
-	for _, rec := range a.lost {
+	for i, rec := range a.lost {
 		if err := a.storeResult(ctx, rec); err != nil {
-			a.log.Error("the result of a backup still cannot be stored", "run", rec.ID, "err", err.Error())
-			left = append(left, rec)
+			if left = append(left, rec); len(left) > 1 {
+				continue
+			}
+			a.log.Error("the result of a backup still cannot be stored", "run", rec.ID, "kept", len(a.lost), "err", err.Error())
+			if perr := a.jr.ProbeRun(ctx); perr != nil {
+				a.log.Error("the journal takes no run at all", "err", perr.Error())
+				a.lost = append(left, a.lost[i+1:]...)
+				return false
+			}
 			continue
 		}
 		a.log.Info("the result of a backup is stored now", "run", rec.ID, "outcome", string(rec.Outcome))
@@ -303,6 +333,7 @@ func (a *Agent) storeLost(ctx context.Context) {
 		kick(a.kickOutbox)
 	}
 	a.lost = left
+	return true
 }
 
 // storeResult closes a run whose first try failed. A write that reported an error
@@ -324,16 +355,30 @@ func (a *Agent) storeResult(ctx context.Context, rec api.RunRecord) error {
 	return err
 }
 
+// checkInRetry is the wait between the two tries of a check-in's checkJournal.
+const checkInRetry = 2 * time.Second
+
 // checkJournal is what "cryo-agent check-in" does before its one heartbeat: a
 // process of its own, it cannot see the service's hold, and a heartbeat without
-// the reason would end the console's alarm. It reads the facts and makes the
-// writes of a run (journal.ProbeRun); if either fails the heartbeat says journal.
+// the reason would tell the console that the device is well. A try reads the facts
+// and makes the writes of a run (journal.ProbeRun). Two failed tries make the
+// heartbeat say journal; one may be a moment in which the service holds the lock.
+// A journal that works costs nothing, one that fails at once 2 seconds, and one
+// that stays locked 12 to 22: SQLite waits 5 seconds for each lock.
 func (a *Agent) checkJournal(ctx context.Context) {
-	_, err := a.facts(ctx)
-	if err == nil {
-		if err = a.jr.ProbeRun(ctx); err != nil {
+	try := func() error {
+		if _, err := a.facts(ctx); err != nil {
+			return err
+		}
+		err := a.jr.ProbeRun(ctx)
+		if err != nil {
 			a.log.Error("the journal cannot be written", "err", err.Error())
 		}
+		return err
+	}
+	err := try()
+	if err != nil && sleepOrKick(ctx, checkInRetry, nil) {
+		err = try()
 	}
 	if err != nil && ctx.Err() == nil {
 		a.mu.Lock()

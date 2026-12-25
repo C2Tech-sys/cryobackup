@@ -155,9 +155,10 @@ func (j *Journal) InsertFinished(ctx context.Context, rec api.RunRecord) error {
 	})
 }
 
-// ProbeRun makes the writes of a backup run, a new row and its result, and takes
-// them back in the same transaction: it finds out whether the journal takes a run
-// and leaves nothing that anybody could see.
+// ProbeRun makes the writes of a backup run, its open row and its result with the
+// outbox entry of each, and takes them back in the same transaction: it finds out
+// whether the journal takes a run, and leaves nothing that anybody could see (no
+// table has AUTOINCREMENT, so the next run gets the row numbers it would have had).
 func (j *Journal) ProbeRun(ctx context.Context) error {
 	return j.tx(ctx, func(tx *sql.Tx) error {
 		const id = "probe"
@@ -166,7 +167,16 @@ func (j *Journal) ProbeRun(ctx context.Context) error {
 			id, id, StateStarting, now, now); err != nil {
 			return err
 		}
+		if err := enqueue(ctx, tx, id, "{}", false, now); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE runs SET state = ?, finished_at = ? WHERE id = ?`, StateDone, now, id); err != nil {
+			return err
+		}
+		if err := enqueue(ctx, tx, id, "{}", true, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM outbox WHERE run_id = ?`, id); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE id = ?`, id)

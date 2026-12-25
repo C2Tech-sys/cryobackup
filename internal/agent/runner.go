@@ -244,6 +244,7 @@ func (a *Agent) startBackup(ctx context.Context, out scheduler.Output) {
 	a.running = &activeRun{id: id, cancel: cancel, start: a.clock()}
 	a.forceNow = false
 	a.bootPending = false
+	a.jhold.startUntil = time.Time{} // the one start of this step, also when it is a Back up now
 	a.runWG.Add(1)
 	a.mu.Unlock()
 	go func() {

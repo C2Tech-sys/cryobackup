@@ -260,3 +260,46 @@ func TestCheckInTriesTheJournalTwice(t *testing.T) {
 		}
 	}
 }
+
+// What the one start is not: a second one, one for the step after, one for a
+// self-update, or one for a run that lost its own result meanwhile.
+func TestTheOneStartOfALostResult(t *testing.T) {
+	ctx := context.Background()
+	given := func() (*Agent, *time.Time) {
+		a, now, _ := holdAgent(t)
+		a.baseCtx = ctx
+		journalSQL(t, a, breakAllResults.breakSQL)
+		rec := lostResult(*now, restic.OutcomeSuccess)
+		if err := a.jr.StartRun(ctx, openOf(rec)); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.finishRow(ctx, rec); err == nil || !a.journalHeld(*now) {
+			t.Fatal("no lost result, or no hold")
+		}
+		*now = now.Add(time.Minute)
+		a.retryLostResults(ctx, *now)
+		if a.journalHeld(*now) || a.journalHeld(now.Add(2*time.Minute-time.Second)) {
+			t.Fatal("no start in the step after a failed try")
+		}
+		return a, now
+	}
+	a, now := given()
+	if !a.journalHeld(now.Add(2 * time.Minute)) {
+		t.Error("the start outlives its step")
+	}
+	a.jhold.alarmed = false
+	if !a.journalStopsUpdate(*now) {
+		t.Error("the start lets an update in")
+	}
+	a.startBackup(ctx, scheduler.Output{Action: scheduler.ActionStart, Trigger: api.TriggerManual})
+	if !a.journalHeld(*now) {
+		t.Error("a second start in the same step")
+	}
+	a.runWG.Wait()
+
+	a, now = given()
+	a.journalFailed(ctx, faultResult)
+	if !a.journalHeld(*now) {
+		t.Error("a run that ended in this step without its result leaves the step's start open")
+	}
+}
