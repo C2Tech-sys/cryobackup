@@ -67,8 +67,8 @@ type Detail struct {
 	// exactly when it raises FAILED (never for a parked device), whatever state is primary.
 	BackupsBlocked string
 	// BackupsClearedAt is when the agent stopped saying its backups are blocked (ADR 0042); zero while
-	// it says so and for a device that never did. It changes no state: the notifier holds the FAILED
-	// episode for a while after it.
+	// it says so and for a device that never did. It changes no state: the notifier holds the
+	// episodes the block raised for a while after it.
 	BackupsClearedAt time.Time
 	// ClockOffset is the device clock offset, informational.
 	ClockOffset time.Duration

@@ -24,9 +24,11 @@
 // # A short gap in blocked backups (ADR 0042)
 //
 // A device is FAILED while its agent says it starts no scheduled backup, and no longer with the
-// first heartbeat without that. Its open FAILED episode is held for blockedClearHold after that
-// heartbeat (heldFailed), so a field that comes and goes is one alarm, with one acknowledgement. A
+// first heartbeat without that; one that never backed up is BLANK too, and reads PENDING_FIRST again
+// while its grace runs. The open episodes the block raised are held for blockedClearHold after that
+// heartbeat (heldByGap), so a field that comes and goes is one alarm, with one acknowledgement. A
 // held episode is neither mailed nor re-armed; it closes, with its one recovery, when the time is up.
+// A first backup releases the hold.
 //
 // # The console's own conditions (ADR 0037)
 //

@@ -9,7 +9,7 @@
 --   device_presence.backups_blocked_cleared_at  server time of the first heartbeat without the field
 --                                          after one with it; later ones without it do not move it, one
 --                                          with a value sets it NULL, and a device that never had a value
---                                          has NULL. The notifier holds the FAILED episode on it.
+--                                          has NULL. The notifier holds the episodes the block raised on it.
 --
 -- No CHECK on the value: the API refuses a value this console does not know, so only a stored one can
 -- be unknown (after a console downgrade, for example), and the console judges any non-empty one FAILED.

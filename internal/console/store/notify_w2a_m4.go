@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/c2tech-sys/cryobackup/internal/state"
 )
 
 // What the notifier (internal/console/notify, P20-W2A) needs from the store beyond the episode
@@ -60,7 +58,10 @@ const ackClearSnoozeEnded = "snooze_ended"
 // recipient with the alerts switch), with a scope that leaves out the suspended customers, so an
 // alarm is not re-armed into a queue nobody reads: re-arming resets notified_at, and an alarm that
 // then closed unmailed would lose the recovery notice of the alert that did go out.
-func (s *Store) RearmLapsedSnoozes(ctx context.Context, scope Scope, heldFailed ...string) (int, error) {
+//
+// held are alarms that are only being held open (ADR 0042, notify): re-arming one now would mail an
+// alert for something the device is no longer said to be, so its snooze is left as it is.
+func (s *Store) RearmLapsedSnoozes(ctx context.Context, scope Scope, held ...EpisodeKey) (int, error) {
 	if err := scope.check(); err != nil {
 		return 0, err
 	}
@@ -82,9 +83,8 @@ func (s *Store) RearmLapsedSnoozes(ctx context.Context, scope Scope, heldFailed 
 			if active {
 				continue
 			}
-			// The FAILED alarm of these devices is only being held open (ADR 0042, notify): re-arming
-			// now would mail an alert for a device that is no longer said to be FAILED.
-			if alarm, _ := EpisodeAlarmOfAck(a.AlarmType); alarm == string(state.StateFailed) && slices.Contains(heldFailed, a.SubjectID) {
+			alarm, _ := EpisodeAlarmOfAck(a.AlarmType) // ackHasOpenEpisode matched, so the type maps to a state
+			if slices.Contains(held, EpisodeKey{SubjectType: a.SubjectType, SubjectID: a.SubjectID, AlarmType: alarm}) {
 				continue
 			}
 			if _, err := tx.Exec(`UPDATE alarm_acks SET cleared_at = ?, updated_at = ? WHERE id = ? AND cleared_at IS NULL`, now, now, a.ID); err != nil {
@@ -95,7 +95,6 @@ func (s *Store) RearmLapsedSnoozes(ctx context.Context, scope Scope, heldFailed 
 			if err := audited(tx, ev); err != nil {
 				return err
 			}
-			alarm, _ := EpisodeAlarmOfAck(a.AlarmType) // ackHasOpenEpisode matched, so the type maps to a state
 			col := "device_id"
 			if a.SubjectType == EpisodeCustomer {
 				col = "customer_id"

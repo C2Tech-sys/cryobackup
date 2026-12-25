@@ -35,6 +35,17 @@ type gapLab struct {
 
 func newGapLab(t *testing.T) *gapLab {
 	t.Helper()
+	return newLab(t, true)
+}
+
+// newBlankLab is the same lab with a device that never backed up, inside its first-backup grace.
+func newBlankLab(t *testing.T) *gapLab {
+	t.Helper()
+	return newLab(t, false)
+}
+
+func newLab(t *testing.T, backedUp bool) *gapLab {
+	t.Helper()
 	h := newHarness(t)
 	e := h.enrolled()
 	ctx := context.Background()
@@ -58,7 +69,9 @@ func newGapLab(t *testing.T) *gapLab {
 	ev := &health.Evaluator{Store: h.st, Clock: h.clk.Now}
 	l.evaluator = &jobs.AlarmEvaluator{Store: h.st, Notify: jobs.NotifyStep(n),
 		View: func(ctx context.Context) (state.FleetView, error) { f, err := ev.Alarms(ctx); return f.View, err }}
-	l.run(restic.OutcomeSuccess)
+	if backedUp {
+		l.run(restic.OutcomeSuccess)
+	}
 	l.beat("")
 	l.pass()
 	l.mails(0, 0, "a healthy device")
@@ -100,11 +113,11 @@ func (l *gapLab) pass() {
 	}
 }
 
-// sent counts the FAILED alerts and the recoveries that name the device.
+// sent counts the alerts and the recoveries that name the device.
 func (l *gapLab) sent() (alerts, recoveries int) {
 	for _, m := range l.fake.Sent() {
 		switch {
-		case m.Kind == mail.KindAlert && strings.Contains(m.Text, "[FAILED] "+l.host):
+		case m.Kind == mail.KindAlert && strings.Contains(m.Text, l.host):
 			alerts++
 		case m.Kind == mail.KindRecovery && strings.Contains(m.Text, l.host):
 			recoveries++
@@ -123,22 +136,31 @@ func (l *gapLab) mails(alerts, recoveries int, when string) {
 // openFailed is the id of the device's open FAILED episode, "" when there is none.
 func (l *gapLab) openFailed() string {
 	l.t.Helper()
+	return l.open(state.StateFailed)
+}
+
+// open is the id of the device's open episode of alarm, "" when there is none.
+func (l *gapLab) open(alarm state.State) string {
+	l.t.Helper()
 	eps, err := l.st.ListOpenEpisodes(l.ctx, store.ScopeAll())
 	if err != nil {
 		l.t.Fatal(err)
 	}
 	for _, e := range eps {
-		if e.SubjectID == l.dev && e.AlarmType == string(state.StateFailed) {
+		if e.SubjectID == l.dev && e.AlarmType == string(alarm) {
 			return e.ID
 		}
 	}
 	return ""
 }
 
-// ack acknowledges or snoozes the device's FAILED alarm.
+// ack acknowledges or snoozes one of the device's alarms, FAILED when in names none.
 func (l *gapLab) ack(in store.AckInput) {
 	l.t.Helper()
-	in.SubjectType, in.SubjectID, in.AlarmType = store.EpisodeDevice, l.dev, "failed"
+	in.SubjectType, in.SubjectID = store.EpisodeDevice, l.dev
+	if in.AlarmType == "" {
+		in.AlarmType = "failed"
+	}
 	if _, err := l.st.CreateAck(l.ctx, store.ScopeAll(), in, l.actor); err != nil {
 		l.t.Fatal(err)
 	}
@@ -146,12 +168,17 @@ func (l *gapLab) ack(in store.AckInput) {
 
 func (l *gapLab) acked() bool {
 	l.t.Helper()
+	return l.ackedAs("failed")
+}
+
+func (l *gapLab) ackedAs(alarm string) bool {
+	l.t.Helper()
 	acks, err := l.st.ListActiveAcks(l.ctx, store.ScopeAll())
 	if err != nil {
 		l.t.Fatal(err)
 	}
 	for _, a := range acks {
-		if a.SubjectID == l.dev && a.AlarmType == "failed" {
+		if a.SubjectID == l.dev && a.AlarmType == alarm {
 			return true
 		}
 	}
@@ -317,20 +344,22 @@ func TestPausedAndRetiredDevicesAreNotHeld(t *testing.T) {
 			return err
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			l := newGapLab(t)
-			l.blockedAndAlerted()
-			l.ack(store.AckInput{})
-			l.quietFor(1, true, "")
-			if err := park(l); err != nil {
-				t.Fatal(err)
-			}
-			l.pass()
-			if l.openFailed() != "" || l.acked() {
-				t.Fatal("a parked device was held")
-			}
-			l.mails(1, 1, "parked")
-		})
+		for kind, lab := range map[string]func(*testing.T) *gapLab{"backed up": newGapLab, "never backed up": newBlankLab} {
+			t.Run(name+", "+kind, func(t *testing.T) {
+				l := lab(t)
+				l.blockedAndAlerted()
+				l.ack(store.AckInput{})
+				l.quietFor(1, true, "")
+				if err := park(l); err != nil {
+					t.Fatal(err)
+				}
+				l.pass()
+				if l.openFailed() != "" || l.open(state.StateBlank) != "" || l.acked() {
+					t.Fatal("a parked device was held")
+				}
+				l.mails(1, 1, "parked")
+			})
+		}
 	}
 }
 
@@ -395,6 +424,123 @@ func TestASnoozeThatLapsesInTheGapMailsNothing(t *testing.T) {
 		l.blockedAndAlerted()
 		until := l.clk.Now().Add(150 * time.Second)
 		l.ack(store.AckInput{SnoozeUntil: &until})
+		l.quietFor(5, true, "")
+		l.mails(1, 0, "lapsed in the gap")
+		l.quietFor(1, true, api.BlockedJournal)
+		l.mails(2, 0, "the snooze is over and the block is back")
+	})
+}
+
+// A device that never backed up: the block alone ended its grace, so BLANK flaps with the field
+// unless it is held like FAILED.
+func TestBlockedAlternatingOnANeverBackedUpDeviceMailsOnce(t *testing.T) {
+	l := newBlankLab(t)
+	l.blockedAndAlerted()
+	blank, failed := l.open(state.StateBlank), l.openFailed()
+	if blank == "" {
+		t.Fatal("no open BLANK episode")
+	}
+	for i := range 60 {
+		b := api.BlockedJournal
+		if i%2 == 0 {
+			b = ""
+		}
+		l.beat(b)
+		l.pass()
+		l.mails(1, 0, "alternating inside the grace")
+		if l.open(state.StateBlank) != blank || l.openFailed() != failed {
+			t.Fatalf("minute %d: another episode", i)
+		}
+	}
+	l.quietFor(11, true, "")
+	l.mails(1, 1, "gone after the hour")
+	if v := l.verdict(); v.Primary != state.StatePendingFirst || l.open(state.StateBlank) != "" {
+		t.Fatalf("after the hold: %s, BLANK %q", v.Primary, l.open(state.StateBlank))
+	}
+}
+
+func TestOneGapKeepsTheAcknowledgedBlank(t *testing.T) {
+	l := newBlankLab(t)
+	l.blockedAndAlerted()
+	blank := l.open(state.StateBlank)
+	l.ack(store.AckInput{AlarmType: "blank"})
+	l.quietFor(9, true, "")
+	if v := l.verdict(); v.Primary != state.StatePendingFirst {
+		t.Fatalf("in the gap the board says %s, want PENDING_FIRST", v.Primary)
+	}
+	if !l.ackedAs("blank") || l.open(state.StateBlank) != blank {
+		t.Fatal("in the gap: the acknowledgement or the episode is gone")
+	}
+	l.quietFor(1, true, api.BlockedJournal)
+	if !l.ackedAs("blank") || l.open(state.StateBlank) != blank {
+		t.Fatal("the field is back: the acknowledgement or the episode is gone")
+	}
+	l.mails(1, 0, "one gap")
+}
+
+// A first backup is a real recovery: nothing is held.
+func TestTheFirstBackupInTheGapResolvesAtOnce(t *testing.T) {
+	l := newBlankLab(t)
+	l.blockedAndAlerted()
+	l.quietFor(2, true, "")
+	l.mails(1, 0, "held")
+	l.run(restic.OutcomeSuccess)
+	l.pass()
+	if l.open(state.StateBlank) != "" || l.openFailed() != "" {
+		t.Fatal("held although the first backup came in")
+	}
+	l.mails(1, 1, "the first backup")
+	l.quietFor(12, true, "")
+	l.mails(1, 1, "after")
+}
+
+func TestTheGraceThatEndsInTheGapKeepsOneEpisode(t *testing.T) {
+	l := newBlankLab(t)
+	deadline := l.verdict().Detail.GraceDeadline
+	if deadline.IsZero() {
+		t.Fatal("no first-backup deadline")
+	}
+	l.clk.Advance(deadline.Sub(l.clk.Now()) - 4*time.Minute)
+	l.blockedAndAlerted()
+	blank, failed := l.open(state.StateBlank), l.openFailed()
+	l.ack(store.AckInput{AlarmType: "blank"})
+	l.quietFor(6, true, "") // across the deadline
+	if v := l.verdict(); v.Primary != state.StateBlank {
+		t.Fatalf("past the grace the board says %s, want BLANK", v.Primary)
+	}
+	if l.open(state.StateBlank) != blank || !l.ackedAs("blank") {
+		t.Fatal("past the grace: another BLANK episode, or the acknowledgement is gone")
+	}
+	l.quietFor(1, true, api.BlockedJournal)
+	if l.open(state.StateBlank) != blank || l.openFailed() != failed || !l.ackedAs("blank") {
+		t.Fatal("the field is back: another episode, or the acknowledgement is gone")
+	}
+	l.mails(1, 0, "the grace ended in the gap")
+}
+
+// A held BLANK is neither mailed for the first time nor re-armed.
+func TestAHeldBlankMailsNothing(t *testing.T) {
+	t.Run("never mailed", func(t *testing.T) {
+		l := newBlankLab(t)
+		l.notifier.Configured = false
+		l.beat(api.BlockedJournal)
+		l.pass()
+		blank := l.open(state.StateBlank)
+		l.notifier.Configured = true
+		l.quietFor(3, true, "")
+		l.mails(0, 0, "in the gap")
+		if blank == "" || l.open(state.StateBlank) != blank {
+			t.Fatal("in the gap: the BLANK episode is gone")
+		}
+		l.quietFor(1, true, api.BlockedJournal)
+		l.mails(1, 0, "the block is back")
+	})
+	t.Run("a snooze that lapses", func(t *testing.T) {
+		l := newBlankLab(t)
+		l.blockedAndAlerted()
+		until := l.clk.Now().Add(150 * time.Second)
+		l.ack(store.AckInput{SnoozeUntil: &until}) // FAILED
+		l.ack(store.AckInput{AlarmType: "blank", SnoozeUntil: &until})
 		l.quietFor(5, true, "")
 		l.mails(1, 0, "lapsed in the gap")
 		l.quietFor(1, true, api.BlockedJournal)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,8 +171,8 @@ func batchIDUsed(ctx context.Context, st *store.Store, id int64) (bool, error) {
 //     every MISSING customer), and every critical banner (the console's own conditions). A device
 //     whose facts could not be read (UNKNOWN) keeps its other open episodes, and a console episode
 //     stays open while the view cannot be taken to have resolved it (keepOpen): not knowing is no
-//     recovery. An open FAILED episode is also held for blockedClearHold after the device stopped
-//     saying its backups are blocked (heldFailed, ADR 0042).
+//     recovery. The open episodes a device's blocked backups raised are also held for
+//     blockedClearHold after it stopped saying so (heldByGap, ADR 0042).
 //  2. With mail configured and a recipient with the alerts switch: the snoozes that ended are
 //     re-armed (not those of a suspended customer: rearmScope), and the open, unmailed, critical
 //     episodes that are neither acknowledged nor of a suspended customer go to each such recipient
@@ -196,7 +195,7 @@ func (n *Notifier) Pass(ctx context.Context, v state.FleetView) (PassResult, err
 	// The clock is read after the view was: a heartbeat that landed while it was being evaluated
 	// carries a clear time later than v.ComputedAt, and only the store's clock tells that from a
 	// clock that was set back.
-	held := heldFailed(v, n.Store.Now())
+	held := heldByGap(v, open, n.Store.Now())
 	keys, err := episodeKeys(v, open, held)
 	if err != nil {
 		return res, err
@@ -258,13 +257,12 @@ func (n *Notifier) Pass(ctx context.Context, v state.FleetView) (PassResult, err
 }
 
 // alertBatch writes the delivery rows of this pass's alert and marks its episodes.
-func (n *Notifier) alertBatch(ctx context.Context, v state.FleetView, to []store.Recipient, held map[string]bool, res *PassResult) ([]outgoing, error) {
+func (n *Notifier) alertBatch(ctx context.Context, v state.FleetView, to []store.Recipient, held []store.EpisodeKey, res *PassResult) ([]outgoing, error) {
 	all := store.ScopeAll()
 	var err error
-	// A held episode is neither re-armed nor mailed: the board no longer says FAILED. It waits for
-	// the reason to come back, or closes.
-	heldIDs := slices.Collect(maps.Keys(held))
-	if res.Rearmed, err = n.Store.RearmLapsedSnoozes(ctx, rearmScope(v), heldIDs...); err != nil {
+	// A held episode is neither re-armed nor mailed: the board no longer says what it says. It waits
+	// for the reason to come back, or closes.
+	if res.Rearmed, err = n.Store.RearmLapsedSnoozes(ctx, rearmScope(v), held...); err != nil {
 		return nil, err
 	}
 	unmailed, err := n.Store.ListUnnotifiedEpisodes(ctx, all)
@@ -291,7 +289,7 @@ func (n *Notifier) alertBatch(ctx context.Context, v state.FleetView, to []store
 				batch = append(batch, e)
 			}
 		case !IsCritical(e.AlarmType):
-		case e.SubjectType == store.EpisodeDevice && e.AlarmType == string(state.StateFailed) && held[e.SubjectID]:
+		case slices.Contains(held, store.EpisodeKey{SubjectType: e.SubjectType, SubjectID: e.SubjectID, AlarmType: e.AlarmType}):
 			res.Waiting++
 		case m.reason(e) != "":
 			res.Held++
@@ -643,24 +641,46 @@ func classOf(s state.State) (stateClass, bool) {
 	return c, ok
 }
 
-// blockedClearHold is how long a device's open FAILED episode outlives the first heartbeat without
-// backups_blocked (ADR 0042): a short gap in that field is no recovery.
+// blockedClearHold is how long the open episodes a device's blocked backups raised outlive the first
+// heartbeat without backups_blocked (ADR 0042): a short gap in that field is no recovery.
 const blockedClearHold = 10 * time.Minute
 
-// heldFailed lists the devices whose open FAILED episode is held at now: the agent stopped saying
-// its backups are blocked less than blockedClearHold ago and nothing else makes the device FAILED.
-// A retired or paused device is not held, and neither is a clear time later than now (the clock was
-// set back).
-func heldFailed(v state.FleetView, now time.Time) map[string]bool {
-	held := map[string]bool{}
+// heldByGap lists the open episodes held at now: the agent stopped saying its backups are blocked
+// less than blockedClearHold ago, and the view no longer flags an alarm the block raised.
+//
+//   - FAILED, unless something else still makes the device FAILED (it is then flagged).
+//   - BLANK and OUTDATED while the device reads PENDING_FIRST: the block had ended its first-backup
+//     grace, and the grace is back. A BLANK whose grace is over is flagged like any other.
+//
+// UNSEEN, which the grace suppresses too, is not held: it ends because the device was heard again.
+// Nothing is held for a retired or paused device, for a clear time later than now (the clock was set
+// back), or for one whose open BLANK ended in a first backup: that is a recovery.
+func heldByGap(v state.FleetView, open []store.Episode, now time.Time) []store.EpisodeKey {
+	openOf := map[string][]state.State{}
+	for _, e := range open {
+		if e.SubjectType == store.EpisodeDevice {
+			openOf[e.SubjectID] = append(openOf[e.SubjectID], state.State(e.AlarmType))
+		}
+	}
+	var held []store.EpisodeKey
 	for i := range v.Devices {
 		d := &v.Devices[i]
 		at := d.Detail.BackupsClearedAt
-		if at.IsZero() || d.Primary == state.StateRetired || d.Primary == state.StatePaused || slices.Contains(d.AlarmFlags, state.StateFailed) {
+		if at.IsZero() || d.Primary == state.StateRetired || d.Primary == state.StatePaused {
 			continue
 		}
-		if age := now.Sub(at); age >= 0 && age < blockedClearHold {
-			held[d.ID] = true
+		if age := now.Sub(at); age < 0 || age >= blockedClearHold {
+			continue
+		}
+		pending := slices.Contains(d.Flags, state.StatePendingFirst)
+		if !pending && !slices.Contains(d.Flags, state.StateBlank) && slices.Contains(openOf[d.ID], state.StateBlank) {
+			continue // the first backup came in
+		}
+		for _, s := range openOf[d.ID] {
+			raised := s == state.StateFailed || pending && (s == state.StateBlank || s == state.StateOutdated)
+			if raised && !slices.Contains(d.AlarmFlags, s) {
+				held = append(held, store.EpisodeKey{SubjectType: store.EpisodeDevice, SubjectID: d.ID, AlarmType: string(s)})
+			}
 		}
 	}
 	return held
@@ -669,10 +689,9 @@ func heldFailed(v state.FleetView, now time.Time) map[string]bool {
 // episodeKeys is the input of SyncEpisodes: every alarm of v that can be acknowledged (classMails
 // and classEpisodeOnly). A device whose facts could not be read (UNKNOWN among its alarm flags)
 // also keeps the episodes it has open: the evaluator cannot see them, and closing them would mail a
-// recovery nobody observed. A held device (heldFailed) keeps its open FAILED episode and no other;
-// the hold never opens one. A state of v that stateClasses does not list is an error naming the
+// recovery nobody observed. The held episodes (heldByGap) are open ones and stay so. A state of v that stateClasses does not list is an error naming the
 // state word, and nothing is synced.
-func episodeKeys(v state.FleetView, open []store.Episode, held map[string]bool) ([]store.EpisodeKey, error) {
+func episodeKeys(v state.FleetView, open []store.Episode, held []store.EpisodeKey) ([]store.EpisodeKey, error) {
 	openOf := map[string][]store.Episode{}
 	for _, e := range open {
 		if e.SubjectType == store.EpisodeDevice {
@@ -702,8 +721,8 @@ func episodeKeys(v state.FleetView, open []store.Episode, held map[string]bool) 
 			}
 			keys = append(keys, k)
 		}
-		for _, e := range openOf[d.ID] {
-			if unknown || held[d.ID] && e.AlarmType == string(state.StateFailed) {
+		if unknown {
+			for _, e := range openOf[d.ID] {
 				keys = append(keys, store.EpisodeKey{SubjectType: store.EpisodeDevice, SubjectID: d.ID, AlarmType: e.AlarmType})
 			}
 		}
@@ -713,7 +732,7 @@ func episodeKeys(v state.FleetView, open []store.Episode, held map[string]bool) 
 			keys = append(keys, store.EpisodeKey{SubjectType: store.EpisodeCustomer, SubjectID: c.ID, AlarmType: store.AlarmMissing})
 		}
 	}
-	return keys, nil
+	return append(keys, held...), nil
 }
 
 // mutes says why an episode is held back from mail now: acknowledged or snoozed (an active

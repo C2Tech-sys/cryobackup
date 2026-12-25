@@ -84,7 +84,7 @@
 // FAILED. The first heartbeat without the value ends the state at once.
 // DeviceFacts.BackupsBlockedClearedAt, the time of that heartbeat, changes no
 // state: Detail.BackupsClearedAt carries it to the notifier, which holds the
-// open FAILED alarm for a while so that one short gap mails nothing.
+// open alarms the block raised for a while so that one short gap mails nothing.
 // Acknowledgements
 // and snoozes never change a state: they set Ack and the acknowledged or
 // snoozed attribute, and an expired snooze simply stops muting at read time.

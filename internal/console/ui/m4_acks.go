@@ -253,7 +253,7 @@ func (s *Service) alarmsView(r *http.Request, p *auth.Principal, subjectType, su
 }
 
 // deviceAlarms are the device's alarms that an episode records: its alarm flags (the flags the
-// evaluator syncs into episodes, notify.episodeKeys) of an episode alarm type. A FAILED episode the
+// evaluator syncs into episodes, notify.episodeKeys) of an episode alarm type. An episode the
 // notifier only holds open (ADR 0042, a gap in backups_blocked) is no flag and is not listed here;
 // an acknowledgement of it still is, so it can be changed or cleared.
 func deviceAlarms(ds state.DeviceState) []string {
