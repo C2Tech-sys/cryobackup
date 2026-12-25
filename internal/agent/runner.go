@@ -444,8 +444,8 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 	case restic.OutcomeInterrupted:
 		// The run is still open when the journal could not close it: whoever
 		// closes it, this process at its stop (storeLost) or the next start
-		// (noteClosedAtStart), writes the 1013, so one run never writes two. (A cancelled backup, the console's or the agent's
-		// own rule, writes none.)
+		// (noteClosedAtStart), writes the 1013, so one run never writes two. (A
+		// cancelled backup, the console's or the agent's own rule, writes none.)
 		if finishErr == nil {
 			a.eventLog("warning", eventBackupInterrupted, backupInterruptedMessage(rec.Outcome))
 		}
