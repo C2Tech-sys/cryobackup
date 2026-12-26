@@ -59,10 +59,19 @@ type RetryState struct {
 	Pending bool
 	// NotBefore: the earliest retry time (the backoff gate).
 	NotBefore time.Time
+	// Since is the finish of the run that owes the retry: the time NotBefore counts from.
+	Since time.Time
 	// AuthDeferredAt is the finish time of the newest run when it ended
 	// deferred with class auth (the gateway turned the device away); zero
 	// otherwise. Input.AuthDeferralsWait reads it.
 	AuthDeferredAt time.Time
+}
+
+// Waits reports whether the backoff gate is still closed at now. A gate counted from a time ahead of
+// the clock (policy.Ahead) is open: the clock was ahead and has been set right, and waiting for it to catch up
+// could stop the backups for days (ADR 0043).
+func (r RetryState) Waits(now time.Time) bool {
+	return r.Pending && now.Before(r.NotBefore) && !policy.Ahead(r.Since, now)
 }
 
 // Input is everything Plan reads. There is no clock and no I/O here.
@@ -183,7 +192,7 @@ func Plan(in Input) Output {
 		out.NextCheck = in.HoldUntil
 		return out
 	}
-	if delay := time.Duration(sch.StartupDelayS) * time.Second; delay > 0 {
+	if delay := time.Duration(sch.StartupDelayS) * time.Second; delay > 0 && !policy.Ahead(in.BootAt, now) { // ahead: ADR 0043
 		if until := in.BootAt.Add(delay); now.Before(until) {
 			out = with(out, ActionNone, "", ReasonStartupDelay)
 			out.NextCheck = until
@@ -210,7 +219,7 @@ func Plan(in Input) Output {
 	}
 
 	if in.Retry.Pending {
-		if now.Before(in.Retry.NotBefore) {
+		if in.Retry.Waits(now) {
 			out = with(out, ActionNone, "", ReasonRetryWait)
 			out.NextCheck = in.Retry.NotBefore
 			return out
@@ -251,7 +260,7 @@ func Plan(in Input) Output {
 
 	if dec.Reason != policy.ReasonNever && dec.Reason != policy.ReasonClockSkew && sch.JitterMinutes > 0 {
 		memo := in.Jitter
-		if !memo.Slot.Equal(dec.SlotStart) || memo.FirstSeen.IsZero() {
+		if !memo.Slot.Equal(dec.SlotStart) || memo.FirstSeen.IsZero() || policy.Ahead(memo.FirstSeen, now) {
 			memo = JitterMemo{Slot: dec.SlotStart, FirstSeen: now}
 		}
 		out.Jitter = memo

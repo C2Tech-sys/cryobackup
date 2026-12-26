@@ -376,6 +376,55 @@ func TestAClockSetBackDoesNotHold(t *testing.T) {
 	l.mails(1, 1, "clock set back")
 }
 
+// A time sync that sets the clock back by a second, or by two minutes, inside the gap is no reason
+// to mail a recovery: the alarm is held as before and closes when the gap has lasted.
+func TestASmallClockStepBackStillHolds(t *testing.T) {
+	for _, back := range []time.Duration{time.Second, 2 * time.Minute} {
+		l := newGapLab(t)
+		episode := l.blockedAndAlerted()
+		l.beat("")
+		l.clk.Advance(-back)
+		l.pass()
+		if l.openFailed() != episode {
+			t.Fatalf("%v back: not held", back)
+		}
+		l.mails(1, 0, "a small step back")
+		l.clk.Advance(back + 11*time.Minute)
+		l.pass()
+		if l.openFailed() != "" {
+			t.Fatalf("%v back: still open after the gap", back)
+		}
+		l.mails(1, 1, "gone for good")
+	}
+}
+
+// The digest made in the gap lists the open alarm as a warning; once the alarm has closed it does not.
+// (The lab's other devices have alarms of their own, so the headline is tested in the notify package.)
+func TestTheDigestInTheGapNamesTheOpenAlarm(t *testing.T) {
+	l := newGapLab(t)
+	l.blockedAndAlerted()
+	l.beat("")
+	g := &notify.Digester{Store: l.st, Dispatch: l.notifier.Dispatch, Configured: true, View: l.evaluator.View}
+	c, err := g.PreviewDigest(l.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, warnings, _ := strings.Cut(c.Text, "\nWarnings\n")
+	warnings, _, _ = strings.Cut(warnings, "\nParked")
+	if !strings.Contains(warnings, "[FAILED] "+l.host) || !strings.Contains(warnings, "The FAILED alarm is still open") {
+		t.Fatalf("in the gap: %s\n%s", c.Subject, c.Text)
+	}
+	l.clk.Advance(11 * time.Minute)
+	l.beat("")
+	l.pass()
+	if c, err = g.PreviewDigest(l.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(c.Text, l.host) {
+		t.Fatalf("after the gap: %s\n%s", c.Subject, c.Text)
+	}
+}
+
 // The evaluator takes its time before it reads the store: a heartbeat that lands between the two
 // carries a clear time later than the view's, which is not a clock set back.
 func TestAClearBetweenTheViewAndThePassIsHeld(t *testing.T) {

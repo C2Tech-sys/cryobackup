@@ -10,6 +10,7 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/agent/supervisor"
 	"github.com/c2tech-sys/cryobackup/internal/agent/uplink"
 	"github.com/c2tech-sys/cryobackup/internal/api"
+	"github.com/c2tech-sys/cryobackup/internal/policy"
 	"github.com/c2tech-sys/cryobackup/internal/restic"
 )
 
@@ -101,6 +102,23 @@ func (a *Agent) setLeaseWait(t time.Time, capped bool) {
 	a.mu.Unlock()
 }
 
+// refuseLeaseLocked starts a wait after a refusal. Its times lose the monotonic reading: Plan compares
+// them by the wall clock, and so must leaseUntilLocked. a.mu is held.
+func (a *Agent) refuseLeaseLocked(wait time.Duration, capped bool) {
+	a.leaseSince = a.clock().Round(0)
+	a.leaseNotBefore, a.leaseCapped = a.leaseSince.Add(wait), capped
+}
+
+// leaseUntilLocked is the time before which no scheduled start may ask for a lease again (zero:
+// none). A wait that began ahead of now is over: the clock was wrong and has been set back, and the
+// wait would last until it caught up (ADR 0043). a.mu is held.
+func (a *Agent) leaseUntilLocked(now time.Time) time.Time {
+	if policy.Ahead(a.leaseSince, now) {
+		return time.Time{}
+	}
+	return a.leaseNotBefore
+}
+
 // acquireLease runs the start-lease step for rec (ADR 0005) on the run
 // context ctx; journal writes use jctx. It returns the lease outcome for
 // RunStats.Lease and what to do.
@@ -153,7 +171,7 @@ func (a *Agent) acquireLease(ctx, jctx context.Context, rec *api.RunRecord) (api
 	}
 	a.mu.Lock()
 	wait := a.leaseBO.Delay(err)
-	a.leaseNotBefore, a.leaseCapped = a.clock().Add(wait), false
+	a.refuseLeaseLocked(wait, false)
 	a.mu.Unlock()
 	a.log.Error("the console refused the start lease; the backup does not start", "run", rec.ID, "err", err.Error(),
 		"retry_in_s", int(wait/time.Second))
@@ -164,10 +182,10 @@ func (a *Agent) acquireLease(ctx, jctx context.Context, rec *api.RunRecord) (api
 // scheduled starts until the console's retry time plus jitter.
 func (a *Agent) deferForCap(jctx context.Context, rec *api.RunRecord, retryAfterS int) {
 	wait := a.leaseWait(retryAfterS)
-	now := a.clock().UTC()
-	rec.FinishedAt, rec.Outcome, rec.DeferredReason = &now, restic.OutcomeDeferred, restic.DeferredFleetCap
+	finished := a.finishTime(*rec)
+	rec.FinishedAt, rec.Outcome, rec.DeferredReason = &finished, restic.OutcomeDeferred, restic.DeferredFleetCap
 	a.mu.Lock()
-	a.leaseNotBefore, a.leaseCapped = now.Add(wait), true
+	a.refuseLeaseLocked(wait, true)
 	a.mu.Unlock()
 	// The boot label goes back to the next start in runBackup, as on every path
 	// on which restic did not start.
@@ -184,8 +202,8 @@ func (a *Agent) deferForCap(jctx context.Context, rec *api.RunRecord, retryAfter
 // service stop, cancelled on a cancel command, as for a
 // run stopped before restic started (supervisor.ErrCancelledBeforeStart).
 func (a *Agent) journalStoppedBeforeStart(ctx, jctx context.Context, rec *api.RunRecord) {
-	now := a.clock().UTC()
-	rec.FinishedAt, rec.Outcome = &now, restic.OutcomeCancelled
+	finished := a.finishTime(*rec)
+	rec.FinishedAt, rec.Outcome = &finished, restic.OutcomeCancelled
 	if errors.Is(context.Cause(ctx), supervisor.ErrServiceStop) {
 		rec.Outcome = restic.OutcomeInterrupted
 	}

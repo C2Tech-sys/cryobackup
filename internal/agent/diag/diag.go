@@ -219,7 +219,7 @@ func Status(ctx context.Context, stateDir string, now time.Time) (Report, error)
 // ignores the startup delay and the per-slot jitter, which only the running
 // agent knows.
 func nextDue(now time.Time, f scheduler.Facts, pol policy.Policy, deviceID string) (time.Time, string) {
-	if f.Retry.Pending && f.Retry.NotBefore.After(now) {
+	if f.Retry.Waits(now) {
 		return f.Retry.NotBefore, scheduler.ReasonRetryWait
 	}
 	if f.Retry.Pending {

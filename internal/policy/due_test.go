@@ -61,6 +61,10 @@ func TestDueInterval(t *testing.T) {
 			true, "catchup", time.Time{}, last.Add(7 * 24 * time.Hour)},
 		{"clock went backwards: run now and say so", DueInput{Now: last.Add(-3 * 24 * time.Hour), LastSuccess: last, Schedule: sched, DeviceID: fixtureDevice},
 			true, "clock_skew", time.Time{}, last.Add(-3 * 24 * time.Hour)},
+		{"a clock a little behind the last success waits as usual", DueInput{Now: last.Add(-5 * time.Minute), LastSuccess: last, Schedule: sched, DeviceID: fixtureDevice},
+			false, "not_yet", next, last},
+		{"one second beyond the tolerance is a wrong clock", DueInput{Now: last.Add(-5*time.Minute - time.Second), LastSuccess: last, Schedule: sched, DeviceID: fixtureDevice},
+			true, "clock_skew", time.Time{}, last.Add(-5*time.Minute - time.Second)},
 		{"zero interval falls back to a day", DueInput{Now: last.Add(time.Hour), LastSuccess: last, Schedule: intervalSchedule(0, true, "*/0-24"), DeviceID: fixtureDevice},
 			false, "not_yet", next, last},
 	}

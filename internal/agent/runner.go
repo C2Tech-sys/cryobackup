@@ -187,7 +187,7 @@ func (a *Agent) plannerInput(ctx context.Context, now time.Time) (scheduler.Inpu
 		AuthDeferralsWait: a.isRefused(),
 	}
 	a.mu.Lock()
-	in.LeaseNotBefore = a.leaseNotBefore
+	in.LeaseNotBefore = a.leaseUntilLocked(now)
 	a.mu.Unlock()
 	if pol.HoldUntil != nil {
 		in.HoldUntil = *pol.HoldUntil
@@ -332,7 +332,7 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 
 	refuse := func(class restic.ErrorClass, why string) {
 		a.log.Error("backup refused before start", "run", id, "class", string(class), "why", why)
-		done := a.clock().UTC()
+		done := a.finishTime(rec)
 		rec.FinishedAt, rec.Outcome, rec.ErrorClass = &done, restic.OutcomeFailed, class
 		if err := a.closedRow(jctx, rec); err != nil {
 			a.log.Error("could not journal a refused run", "err", err.Error())
@@ -389,7 +389,7 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 	}
 	res, runErr := a.runRestic(wctx, id, spec)
 	gatewayDown := watch.end()
-	finished := a.clock().UTC()
+	finished := a.finishTime(rec)
 	rec.FinishedAt = &finished
 
 	if runErr != nil {
@@ -457,6 +457,16 @@ func (a *Agent) runBackup(ctx context.Context, id string, out scheduler.Output) 
 		a.clearRunning(id)
 		a.uploadSnapshots(ctx, id, spec)
 	}
+}
+
+// finishTime is the time a run that started as rec ends: now, but never before its start. A clock
+// set back during the run would make a record the console refuses, and a good backup would never
+// be reported (ADR 0043).
+func (a *Agent) finishTime(rec api.RunRecord) time.Time {
+	if now := a.clock().UTC(); now.After(rec.StartedAt) {
+		return now
+	}
+	return rec.StartedAt
 }
 
 // noteStoppedBeforeStart writes the Event Log 1013 of a backup that the service

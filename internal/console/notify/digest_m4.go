@@ -294,6 +294,54 @@ func sectionOf(l state.DigestLine) int {
 	return sectionOther
 }
 
+// heldWords is the line of a device whose alarm is open only because the gap has not lasted.
+// It names the alarms, because the line may be there for another one that does not close by itself.
+func heldWords(alarms []string) string {
+	what := "alarm is still open; it closes by itself if they stay unblocked."
+	if len(alarms) > 1 {
+		what = "alarms are still open; they close by themselves if the backups stay unblocked."
+	}
+	return "The agent stopped reporting blocked backups a few minutes ago. The " + strings.Join(alarms, " and ") + " " + what
+}
+
+// addHeld puts the held alarms (Options.Held) on the digest's lines, as warnings: a device already
+// listed gets them beside its own, any other one a line of its own. A device the policy leaves out
+// of the digest stays out.
+func addHeld(lines []state.DigestLine, v state.FleetView, held []store.EpisodeKey) []state.DigestLine {
+	alarms := map[string][]state.State{}
+	for _, k := range held {
+		alarms[k.SubjectID] = append(alarms[k.SubjectID], state.State(k.AlarmType))
+	}
+	if len(alarms) == 0 {
+		return lines
+	}
+	for i := range lines {
+		l := &lines[i]
+		if as := alarms[l.DeviceID]; l.DeviceID != "" && len(as) > 0 {
+			l.Alarms, l.Alarm = append(l.Alarms, as...), max(l.Alarm, state.SeverityAlarm)
+			delete(alarms, l.DeviceID)
+		}
+	}
+	customers := map[string]*state.CustomerState{}
+	for i := range v.Customers {
+		customers[v.Customers[i].ID] = &v.Customers[i]
+	}
+	for i := range v.Devices {
+		dv := &v.Devices[i]
+		as := alarms[dv.ID]
+		if len(as) == 0 || dv.DigestExcluded {
+			continue
+		}
+		l := state.DigestLine{Kind: state.DigestFailed, CustomerID: dv.CustomerID, DeviceID: dv.ID, Hostname: dv.Hostname,
+			State: as[0], Alarm: state.SeverityAlarm, Alarms: as}
+		if c := customers[dv.CustomerID]; c != nil {
+			l.CustomerName, l.Muted = c.Name, c.Muted
+		}
+		lines = append(lines, l)
+	}
+	return lines
+}
+
 // RenderDigest renders the daily digest of v, the fleet as the evaluator sees it now, with the
 // active acknowledgements acks (they mark lines, they remove none). One rendering serves every
 // recipient. The subject is fixed words, the date and counts: short and ASCII at any fleet size,
@@ -304,6 +352,11 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 		loc = time.UTC
 	}
 	d := state.DigestOf(v, v.ComputedAt)
+	d.Lines = addHeld(d.Lines, v, o.Held)
+	held := map[string][]string{}
+	for _, k := range o.Held {
+		held[k.SubjectID] = append(held[k.SubjectID], k.AlarmType)
+	}
 	marks := ackMarks(acks)
 	date := v.ComputedAt.In(loc)
 	if t, err := time.ParseInLocation("2006-01-02", o.DigestDate, loc); err == nil {
@@ -345,6 +398,12 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 		}
 		dl := digestLine{Host: l.Hostname, State: string(l.State), Since: when(l.Since, loc), Ack: ackOf(l, marks), Colour: p.Sections[s].Colour,
 			Why: state.BackupsBlockedWords(l.BackupsBlocked)}
+		if as := held[l.DeviceID]; len(as) > 0 && dl.Why == "" {
+			dl.Why = heldWords(as)
+			if l.Since.IsZero() {
+				dl.Since = "" // a line addHeld made: heldWords says when
+			}
+		}
 		if l.State == state.StatePaused && s == sectionOther { // accent only in the Parked section: see digestLine.Colour
 			dl.Colour = "accent"
 		}

@@ -537,6 +537,30 @@ func TestHandoffGivenUpPastTheDeadline(t *testing.T) {
 	}
 }
 
+// The hand-off was made while the clock was days ahead, and the clock has been set right since: the
+// hold ends after the same window, counted from when the agent saw it, and a restart in between
+// (the record is on disk) only starts that window again.
+func TestHandoffFromAClockAheadIsGivenUp(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.toInstalling()
+	f.setPhase(PhaseInstalled, nil)
+	f.clock.Add(-400 * 24 * time.Hour)
+	f.u.PollInstall(ctx)
+	f.clock.Add(20 * time.Minute)
+	f.restart(testRunning)
+	f.u.Startup(ctx)
+	f.clock.Add(40 * time.Minute)
+	f.u.PollInstall(ctx)
+	f.wantState(api.UpdateInstalling, "") // an install that runs keeps its time
+	f.clock.Add(10 * time.Minute)
+	f.u.PollInstall(ctx)
+	f.wantState(api.UpdateFailed, api.UpdateReasonInternal)
+	if f.host.isHeld() || len(f.tasks.live()) != 0 {
+		t.Fatal("not released")
+	}
+}
+
 // The new agent confirms itself after its first accepted check-in.
 func TestNewVersionConfirmsAfterItsFirstCheckIn(t *testing.T) {
 	f := newFixture(t)

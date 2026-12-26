@@ -330,6 +330,73 @@ func TestAbandonedRollbackIsEnded(t *testing.T) {
 	}
 }
 
+// The same for a record written while the clock was days ahead.
+func TestAbandonedRollbackFromAClockAheadIsEnded(t *testing.T) {
+	f := newFixture(t)
+	f.toInstalling()
+	f.setPhase(PhaseRollingBack, func(h *Handoff) { h.GuardAttempts, h.Reason = 1, api.UpdateReasonNotConfirmed })
+	f.clock.Add(-400 * 24 * time.Hour)
+	f.u.PollInstall(context.Background())
+	f.clock.Add(staleRollback - time.Minute)
+	f.u.PollInstall(context.Background())
+	if f.record().Phase != PhaseRollingBack {
+		t.Fatal("ended before its time")
+	}
+	f.clock.Add(2 * time.Minute)
+	f.u.PollInstall(context.Background()) // ended as guard_failed
+	f.u.PollInstall(context.Background()) // reported
+	f.wantState(api.UpdateFailed, api.UpdateReasonNotConfirmed)
+	if fileExists(f.paths.Handoff()) || f.host.isHeld() {
+		t.Fatal("not cleared")
+	}
+}
+
+// Each time in a record has its own window: a guard's second try, written while the clock was ahead
+// once more, is not ended by the window of its first, and a rollback not by that of the install.
+func TestANewTimeAheadStartsANewWindow(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.toInstalling()
+	r := f.record()
+	at := f.clock.Now().Add(400 * 24 * time.Hour)
+	if d := f.u.recordAge(r, at); d != 0 {
+		t.Fatalf("first seen: %v", d)
+	}
+	f.clock.Add(2 * time.Hour)
+	if d := f.u.recordAge(r, at); d != 2*time.Hour {
+		t.Fatalf("two hours later: %v", d)
+	}
+	if d := f.u.recordAge(r, at.Add(time.Minute)); d != 0 {
+		t.Fatalf("a new time in the same record: %v", d)
+	}
+	other := r
+	other.ID = "00000000000000cc"
+	f.clock.Add(time.Hour)
+	if d := f.u.recordAge(other, at.Add(time.Minute)); d != 0 {
+		t.Fatalf("another hand-off: %v", d)
+	}
+
+	// PollInstall goes by the hand-off's time, not by the last write: writes do not prolong the hold.
+	f = newFixture(t)
+	f.toInstalling()
+	f.clock.Add(40 * time.Minute)
+	f.setPhase(PhaseInstalled, nil)
+	f.clock.Add(10 * time.Minute)
+	f.u.PollInstall(ctx)
+	f.wantState(api.UpdateFailed, api.UpdateReasonInternal)
+
+	// The rollback goes by the last write, not by the hand-off's time: a guard that works is left alone.
+	f = newFixture(t)
+	f.toInstalling()
+	f.clock.Add(staleRollback)
+	f.setPhase(PhaseRollingBack, func(h *Handoff) { h.GuardAttempts, h.Reason = 1, api.UpdateReasonNotConfirmed })
+	f.clock.Add(time.Hour)
+	f.u.PollInstall(ctx)
+	if f.record().Phase != PhaseRollingBack {
+		t.Fatal("a rollback written an hour ago was ended")
+	}
+}
+
 // Every phase, with each version running, ends where the diagram says.
 func TestEveryTerminalPhaseIsReportedAndCleared(t *testing.T) {
 	exit := 1603

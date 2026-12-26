@@ -28,7 +28,8 @@
 // while its grace runs. The open episodes the block raised are held for blockedClearHold after that
 // heartbeat (heldByGap), so a field that comes and goes is one alarm, with one acknowledgement. A
 // held episode is neither mailed nor re-armed; it closes, with its one recovery, when the time is up.
-// A first backup releases the hold.
+// A first backup releases the hold. The digest lists a held alarm as a warning (addHeld), so a day
+// with an open alarm is never "all clear".
 //
 // # The console's own conditions (ADR 0037)
 //

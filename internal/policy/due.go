@@ -54,6 +54,15 @@ const (
 	ReasonSlotAttempted = "slot_attempted"
 )
 
+// ClockTolerance is how far ahead of now a recorded time may lie and still be believed: the clock
+// was corrected by a time sync, not set right after being wrong (ADR 0043). It costs at most a wait
+// that is this much longer.
+const ClockTolerance = 5 * time.Minute
+
+// Ahead reports whether t was written by a clock that has since been set back: it lies more than
+// ClockTolerance after now.
+func Ahead(t, now time.Time) bool { return t.After(now.Add(ClockTolerance)) }
+
 // Due computes whether a backup may start. It is pure and total: it reads only
 // its input. The rules are documented in the package comment (architecture
 // §6.1 "scheduler"); in short, due-ness is recomputed from the last success
@@ -62,6 +71,10 @@ const (
 // never cancels a due run. Retry backoff, run-on-wake, startup delay and
 // start conditions are the agent's, not Due's.
 func Due(in DueInput) Decision {
+	if Ahead(in.LastAttemptStart, in.Now) {
+		// Written by a clock that was ahead: it says nothing about the current slot.
+		in.LastAttemptStart = time.Time{}
+	}
 	var d Decision
 	if in.Schedule.Mode == ModeFixed {
 		if cands := fixedTimes(in.Schedule.FixedTimes); len(cands) > 0 {
@@ -112,7 +125,7 @@ func dueInterval(in DueInput) Decision {
 	if in.LastSuccess.IsZero() {
 		return Decision{Due: true, Reason: ReasonNever, SlotStart: now}
 	}
-	if in.LastSuccess.After(now) {
+	if Ahead(in.LastSuccess, now) {
 		// The clock went backwards (or LastSuccess was written by a clock that
 		// was ahead). Waiting for the clock to catch up could silence backups
 		// for days, so run now and say why.

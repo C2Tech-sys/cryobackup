@@ -219,6 +219,8 @@ type Agent struct {
 	// leaseNotBefore; leaseCapped says the console's fleet cap refused (the
 	// heartbeat reports deferred/fleet_cap meanwhile); leaseBO is the backoff
 	// after a refused call (4xx).
+	// leaseSince is when leaseNotBefore was set; read both through leaseUntilLocked.
+	leaseSince     time.Time
 	leaseNotBefore time.Time
 	leaseCapped    bool
 	leaseBO        *uplink.Backoff

@@ -481,6 +481,70 @@ func TestRecentRunsOrderAndKind(t *testing.T) {
 	}
 }
 
+// A clock that was ahead and was set right (ADR 0043): the run written last is the newest one,
+// whatever its start time says.
+func TestRecentRunsAreInTheOrderTheyWereWritten(t *testing.T) {
+	ctx := context.Background()
+	c := newClock()
+	j := open(t, filepath.Join(t.TempDir(), "journal.db"), c)
+	base := c.now()
+	for i, at := range []time.Time{base.Add(25 * time.Hour), base, base.Add(time.Minute)} {
+		// The ids run the other way, so that they cannot decide it either.
+		if err := j.StartRun(ctx, openRec(id(30-i), at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := j.RecentRuns(ctx, restic.KindBackup, 2)
+	if err != nil || len(rows) != 2 || rows[0].ID != id(28) || rows[1].ID != id(29) {
+		t.Fatalf("rows = %+v %v", rows, err)
+	}
+}
+
+// The rows are read at least once a minute and never pruned: SQLite must walk them from the end, not
+// sort all of them.
+func TestRecentRunsDoesNotSortTheJournal(t *testing.T) {
+	j := open(t, filepath.Join(t.TempDir(), "journal.db"), newClock())
+	rows, err := j.db.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+recentRunsSQL, string(restic.KindBackup), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	steps := 0
+	for ; rows.Next(); steps++ {
+		var a, b, c int
+		var step string
+		if err := rows.Scan(&a, &b, &c, &step); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(step, "TEMP B-TREE") {
+			t.Errorf("the query sorts: %s", step)
+		}
+	}
+	if steps == 0 {
+		t.Error("no plan")
+	}
+}
+
+// An upload that failed while the clock was ahead does not wait until the clock catches up; one that
+// waits as the console asked (an hour at most) does wait.
+func TestOutboxRetryTimeFromAClockAheadIsDue(t *testing.T) {
+	ctx := context.Background()
+	c := newClock()
+	j := open(t, filepath.Join(t.TempDir(), "journal.db"), c)
+	for i, wait := range []time.Duration{time.Hour, 25 * time.Hour} {
+		if err := j.StartRun(ctx, openRec(id(i), c.now())); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.OutboxFailed(ctx, id(i), 1, c.now().Add(wait)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	due, err := j.OutboxDue(ctx, c.now(), 10)
+	if err != nil || len(due) != 1 || due[0].RunID != id(1) || due[0].Attempts != 1 {
+		t.Fatalf("due = %+v %v, want only the one 25 hours ahead", due, err)
+	}
+}
+
 // ProbeRun finds a journal that takes no run, in either table a run writes, and
 // leaves nothing: no row, and no gap in the numbering of the next ones.
 func TestProbeRunLeavesNothing(t *testing.T) {

@@ -31,7 +31,7 @@ type Facts struct {
 // maxAttemptsCounted bounds the attempt counter so the backoff stays at its cap.
 const maxAttemptsCounted = 30
 
-// FactsFromRuns computes Facts from backup rows, newest start first (as
+// FactsFromRuns computes Facts from backup rows, the one written last first (as
 // journal.RecentRuns returns them). tolerance is the policy's partial
 // tolerance: a partial run within it counts as a success for scheduling.
 //
@@ -75,7 +75,7 @@ func FactsFromRuns(rows []journal.RunRow, pol policy.Policy) Facts {
 	if f.Attempts > 0 && f.Last != nil && f.Last.FinishedAt != nil && !Completed(*f.Last, pol.SLA.PartialTolerance) {
 		last := f.Last
 		d := RetryDelay(pol.Schedule.Retries, f.Attempts, last.DeferredReason == restic.DeferredLock, stableFraction(last.ID))
-		f.Retry = RetryState{Pending: true, NotBefore: last.FinishedAt.Add(d)}
+		f.Retry = RetryState{Pending: true, NotBefore: last.FinishedAt.Add(d), Since: *last.FinishedAt}
 		if AuthDeferral(*last) {
 			f.Retry.AuthDeferredAt = *last.FinishedAt
 		}

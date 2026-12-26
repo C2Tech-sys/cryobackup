@@ -158,7 +158,11 @@ func TestOneResultThatIsNeverStoredDoesNotStopTheBackups(t *testing.T) {
 	journalSQL(t, d.a, breakOneResult.breakSQL)
 	d.tick()
 	if len(d.starts) != 1 || !d.a.journalHeld(*d.now) {
-		t.Fatalf("%d starts, held %v; want one lost result and a hold", len(d.starts), d.a.journalHeld(*d.now))
+		rows, err := d.a.jr.RecentRuns(context.Background(), restic.KindBackup, 5)
+		for _, r := range rows {
+			t.Logf("run %s finished %v: %s %s %s", r.ID, r.FinishedAt, r.Outcome, r.ErrorClass, r.DeferredReason)
+		}
+		t.Fatalf("%d starts, held %v (rows: %v); want one lost result and a hold", len(d.starts), d.a.journalHeld(*d.now), err)
 	}
 	d.pass(3*24*time.Hour, nil)
 	if n := len(d.starts); n < 4 || n > 5 {

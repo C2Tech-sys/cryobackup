@@ -17,6 +17,7 @@ import (
 
 	"github.com/c2tech-sys/cryobackup/internal/agent/uplink"
 	"github.com/c2tech-sys/cryobackup/internal/api"
+	"github.com/c2tech-sys/cryobackup/internal/policy"
 	"github.com/c2tech-sys/cryobackup/internal/release"
 )
 
@@ -148,6 +149,10 @@ type Updater struct {
 	// error); Run looks again.
 	retryStartup bool
 	rebootLogged string // the hand-off whose wait for a restart was logged
+	// aheadKey is the record and its time that recordAge does not believe, and aheadSince when it first
+	// saw it so (with its monotonic reading).
+	aheadKey   string
+	aheadSince time.Time
 	// copyWait: a confirmed hand-off waits for its rollback copy
 	// (State.CopyPending); repairCopy gets it back.
 	copyWait  bool
@@ -1216,7 +1221,7 @@ func (u *Updater) PollInstall(ctx context.Context) {
 		return
 	}
 	now := u.now()
-	if now.After(r.Deadline.Add(installGrace)) {
+	if u.recordAge(r, r.HandoffAt) > r.Deadline.Sub(r.HandoffAt)+installGrace {
 		lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 		r2, _, err := p.transition(lctx, r.ID, []Phase{PhaseInstalling, PhaseInstalled}, now, func(h *Handoff) error {
 			h.Phase, h.Reason = PhaseInstallFailed, api.UpdateReasonInternal
@@ -1230,19 +1235,37 @@ func (u *Updater) PollInstall(ctx context.Context) {
 	}
 }
 
+// recordAge is how long ago at, a time in the record r, was. A time ahead of the clock (policy.Ahead)
+// is not believed: the clock was wrong and has been set back, and the record would keep the backups
+// held until the clock caught up (ADR 0043). Its age then counts from when this process first saw it
+// so, so that an install that really runs still gets its full time.
+func (u *Updater) recordAge(r Handoff, at time.Time) time.Duration {
+	now := u.o.Clock()
+	if !policy.Ahead(at, now.Round(0)) {
+		return now.Round(0).Sub(at)
+	}
+	key := r.ID + " " + at.UTC().Format(time.RFC3339Nano)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.aheadKey != key {
+		u.aheadKey, u.aheadSince = key, now
+	}
+	return now.Sub(u.aheadSince)
+}
+
 // staleRollbackCheck ends a rolling_back record that no guard holds and none
 // will come back for (staleRollback): guard_failed, which the agent running
 // reports. The tasks stay until that report (or the confirmation).
 func (u *Updater) staleRollbackCheck(ctx context.Context, r Handoff) {
 	now := u.now()
-	if now.Sub(r.UpdatedAt) < staleRollback {
+	if u.recordAge(r, r.UpdatedAt) < staleRollback {
 		return
 	}
 	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	defer cancel()
 	_, _, err := u.o.Paths.transition(lctx, r.ID, []Phase{PhaseRollingBack}, now, func(h *Handoff) error {
-		if now.Sub(h.UpdatedAt) < staleRollback {
-			return errNoMatch
+		if !h.UpdatedAt.Equal(r.UpdatedAt) {
+			return errNoMatch // a guard came back for it
 		}
 		h.Phase, h.GuardStep = PhaseGuardFailed, "abandoned"
 		return nil
