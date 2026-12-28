@@ -178,7 +178,7 @@ The device page shows the state and its reason; the PC's Event Log (source `Cryo
 | failed, `signature_invalid` / `manifest_invalid` | the signature does not verify, or the signed manifest is not valid | sign the release again; never edit a signed manifest |
 | failed, `authenticode_invalid` | the MSI's Authenticode signature does not verify on the PC (also a revocation check that cannot complete; tried again later) | check the signature and the PC's access to the CA's revocation servers |
 | failed, `publisher_mismatch` | the MSI is signed, but not by the publisher built into the agent | a new code-signing certificate with another CN or O: build a release with the new publisher and push it through the RMM wrapper once |
-| failed, `downgrade_refused` | the target is not newer than the running version | pin a newer version, or publish a higher version |
+| failed, `downgrade_refused` | the target is not newer than the running version. Rarely seen: the console does not offer such a release, and the device page says so and disables **Update now** | pin a newer version, or publish a higher version |
 | failed, `unsupported_os` | the PC's Windows build is below the manifest's minimum | upgrade Windows, or pin the device to the release it runs |
 | failed, `disk_full` | no room to stage the MSI and the rollback copy | free space on the system drive; it is tried again |
 | failed, `install_failed` | msiexec failed (exit code on the device page and in Event 1035); the old version still runs | read `update-install-<version>.log`; **Update now** after fixing the cause |

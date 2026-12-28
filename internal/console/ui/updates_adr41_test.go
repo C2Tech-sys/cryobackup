@@ -379,6 +379,47 @@ func TestDeviceAgentUpdatesBlock(t *testing.T) {
 // The device page's Retry when an Update now of the same version is still queued: the retry
 // coalesces with it, and a double submit (the same key) lands on the first one's answer. A key that
 // Update now already used is refused, and the block and its button stay.
+// The updates lab drill, steps 4 and 5: the page says that a newer release is on offer before the agent has
+// asked for it, and does not queue an Update now that can never do anything.
+func TestDeviceUpdateBlockSaysWhatIsOnOffer(t *testing.T) {
+	t.Parallel()
+	e, _ := updatesEnv(t, nil, nil)
+	e.login()
+	id := e.dev["DR-OFFICE-PC"] // runs 1.4.2, state updated
+	const offered = "Release 1.5.0 is offered to this device; its agent has not reported on it yet."
+	block := func() string {
+		return regexp.MustCompile(`(?s)<section class="stack" id="agent-updates".*?</section>`).FindString(e.page("/devices/"+id+"/settings", 200))
+	}
+	pin := func(v string) {
+		t.Helper()
+		if res, _ := e.post("/ui/devices/"+id+"/update/pin", url.Values{"version": {v}}, false); !strings.Contains(res.Header.Get("Location"), "cmd=upd_") {
+			t.Fatalf("pin %s: %s", v, res.Header.Get("Location"))
+		}
+	}
+	if b := block(); strings.Contains(b, "is offered to this device") {
+		t.Errorf("an offer is claimed at the target:\n%s", b)
+	}
+	pin("1.5.0")
+	mustContain(t, "newer", block(), "UPDATED", offered, nowButton)
+	// Reported on already: no such sentence.
+	res := regexp.MustCompile(`(?s)<section class="stack" id="agent-updates".*?</section>`).FindString(e.page("/devices/"+e.dev["FRONTDESK-01"]+"/settings", 200))
+	if strings.Contains(res, "is offered to this device") {
+		t.Errorf("the offer is repeated for a release the agent has reported on:\n%s", res)
+	}
+	// It runs a newer version than its pin.
+	if err := e.st.Write(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE devices SET agent_version = '1.6.0' WHERE id = ?`, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b := block()
+	mustContain(t, "older", b, `disabled aria-describedby="upd-now-help">Update now</button>`, "The device runs 1.6.0, newer than its target 1.5.0. Agents never go back to an older version")
+	if strings.Contains(b, nowButton) || strings.Contains(b, "is offered to this device") {
+		t.Errorf("an update to an older version is offered:\n%s", b)
+	}
+}
+
 func TestDeviceRetryWithAnUpdateNowInFlight(t *testing.T) {
 	t.Parallel()
 	e, _ := updatesEnv(t, nil, nil)

@@ -472,6 +472,66 @@ func TestUnverifiedVersionTextIsNeverUsed(t *testing.T) {
 	}
 }
 
+// A release that does not verify is reported although the last update went well:
+// the device page must not go on saying "updated" (updates lab drill, step 5a).
+func TestUnverifiedReleaseIsReportedAfterAFinishedUpdate(t *testing.T) {
+	const bad = "0.6.0"
+	for _, tc := range []struct {
+		name     string
+		state    api.UpdateState
+		reason   api.UpdateReason
+		target   string
+		reported bool
+		want     bool
+	}{
+		{"updated", api.UpdateUpdated, "", testTarget, true, true},
+		{"rolled back", api.UpdateRolledBack, api.UpdateReasonNotConfirmed, testTarget, true, true},
+		{"updated, not yet reported", api.UpdateUpdated, "", testTarget, false, false},
+		{"another version failed", api.UpdateFailed, api.UpdateReasonHashMismatch, testTarget, true, false},
+		{"another version waits", api.UpdateWaiting, api.UpdateReasonWindow, testTarget, true, false},
+		{"the same version rolled back", api.UpdateRolledBack, api.UpdateReasonNotConfirmed, bad, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			f.u.mu.Lock()
+			f.u.setLocked(tc.target, tc.state, tc.reason, 1, nil)
+			f.u.mu.Unlock()
+			if tc.reported {
+				f.u.CheckedIn(f.u.Status())
+			}
+			raw, _ := manifestFor(bad, f.msi).Marshal()
+			f.console.set(func(c *fakeConsole) {
+				c.resp = &api.ReleaseResponse{Version: bad, Manifest: raw, Signature: "ed25519:0000000000000000:AAAA"}
+			})
+			f.u.Check(ctx, true)
+			if !tc.want {
+				if s := f.wantState(tc.state, tc.reason); s.TargetVersion != tc.target {
+					t.Fatalf("status for %s, want it kept for %s", s.TargetVersion, tc.target)
+				}
+				return
+			}
+			if s := f.wantState(api.UpdateFailed, api.UpdateReasonSignatureInvalid); s.TargetVersion != bad || s.Attempt != 1 {
+				t.Fatalf("status %+v, want attempt 1 of %s", *s, bad)
+			}
+			// Withdrawn, and offered again inside the log's backoff: the state follows at once, the log does not repeat it.
+			f.u.CheckedIn(f.u.Status())
+			resp := f.console.resp
+			f.console.set(func(c *fakeConsole) { c.resp = nil })
+			f.u.Check(ctx, false)
+			if f.status() != nil {
+				t.Fatal("the failed state stays after 204")
+			}
+			f.console.set(func(c *fakeConsole) { c.resp = resp })
+			f.u.Check(ctx, false)
+			f.wantState(api.UpdateFailed, api.UpdateReasonSignatureInvalid)
+			if n := f.ev.count(EventFailed); n != 1 {
+				t.Fatalf("%d failed events inside the backoff, want 1", n)
+			}
+		})
+	}
+}
+
 func TestUnverifiedAnswerKeepsAVerifiedTarget(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

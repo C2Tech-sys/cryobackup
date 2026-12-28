@@ -610,12 +610,18 @@ const unverifiedVersion = "unknown"
 // "unknown"), it never clears a verified target, the forced flag or the retry
 // time of a verified attempt, and it is logged at most once per its own
 // backoff (one hour doubling to a day; update_agent logs it again at once).
-// The status says failed only when there is no other attempt to report:
-// no status yet, or a failed one for the same version.
+// The status says failed at once, whatever the log's backoff, unless there is
+// another attempt to report: no status yet, or another version's final result
+// (updated, rolled_back) that the console has. A failed or unfinished attempt
+// of another version stays.
 func (u *Updater) unverifiedLocked(raw string, reason api.UpdateReason, forced bool) {
 	v := raw
 	if !release.IsRelease(v) {
 		v = unverifiedVersion
+	}
+	if cur := u.st.Status; u.target == nil && v != unverifiedVersion && (cur == nil || cur.TargetVersion != v && u.st.Reported &&
+		(cur.State == api.UpdateUpdated || cur.State == api.UpdateRolledBack)) {
+		u.setLocked(v, api.UpdateFailed, reason, 1, nil)
 	}
 	now := u.now()
 	if !forced && now.Before(u.verifyNext) {
@@ -637,11 +643,7 @@ func (u *Updater) unverifiedLocked(raw string, reason api.UpdateReason, forced b
 	if u.target != nil || v == unverifiedVersion {
 		return
 	}
-	cur := u.st.Status
-	switch {
-	case cur == nil:
-		u.setLocked(v, api.UpdateFailed, reason, 1, nil)
-	case cur.TargetVersion == v && cur.State == api.UpdateFailed:
+	if cur := u.st.Status; cur != nil && cur.TargetVersion == v && cur.State == api.UpdateFailed {
 		u.setLocked(v, api.UpdateFailed, reason, cur.Attempt, nil)
 	}
 }
