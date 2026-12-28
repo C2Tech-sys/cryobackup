@@ -37,8 +37,10 @@
 //  7. Hand-off: copy the running executable to update\guard\
 //     cryo-agent-guard.exe, write update\handoff.json (phase installing, a
 //     fresh random id), register the guard task (at the deadline, handoff +
-//     30 min in whole seconds, then every 10 minutes, and at boot) and the
-//     install task (at once), both carrying the id. Status installing.
+//     30 min in whole seconds, then every 10 minutes, and at boot), write its
+//     registration to the disk (a power cut would lose it otherwise), and
+//     only then register the install task (at once). Both carry the id.
+//     Status installing.
 //  8. Install task (update-install): msiexec /i, then installing ->
 //     installed or install_failed with the exit code. The old agent, if it
 //     still runs, reports install_failed and clears the record.

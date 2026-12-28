@@ -112,6 +112,24 @@ func TestHappyPathHandsOffToTheTwoTasks(t *testing.T) {
 	f.wantState(api.UpdateInstalling, "")
 }
 
+// The install starts only when the guard would survive a power cut: registered, written to the disk, then the
+// install task (updates lab drill, step 7: the cut took a guard that had only been registered).
+func TestGuardIsOnTheDiskBeforeTheInstallStarts(t *testing.T) {
+	f := newFixture(t)
+	f.toInstalling()
+	if want := []string{"create " + TaskGuard, "persist " + TaskGuard, "create " + TaskInstall}; !slices.Equal(f.tasks.steps, want) {
+		t.Fatalf("steps %q, want %q", f.tasks.steps, want)
+	}
+	f = newFixture(t)
+	f.tasks.persistErr = errors.New("not flushed")
+	f.u.Check(context.Background(), false)
+	f.u.Advance(context.Background())
+	f.wantState(api.UpdateFailed, api.UpdateReasonInternal)
+	if slices.Contains(f.tasks.created, TaskInstall) || len(f.tasks.live()) != 0 {
+		t.Fatalf("created %q, left %q: the install must not start without a guard on the disk", f.tasks.created, f.tasks.live())
+	}
+}
+
 func TestNothingNewerClearsAReportedFinishedState(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -190,6 +208,7 @@ func TestEveryFailureReasonIsReportedAndValid(t *testing.T) {
 		}, api.UpdateReasonDiskFull, testTarget},
 		{"internal: no rollback copy", func(f *fixture) { _ = emptyDir(f.paths.CurrentDir()) }, api.UpdateReasonInternal, testTarget},
 		{"internal: task creation", func(f *fixture) { f.tasks.failOn = TaskInstall }, api.UpdateReasonInternal, testTarget},
+		{"internal: guard task not on the disk", func(f *fixture) { f.tasks.persistErr = errors.New("not flushed") }, api.UpdateReasonInternal, testTarget},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -41,6 +41,8 @@ type Runner interface {
 type Tasks interface {
 	// Create registers (or replaces) the task from its Task Scheduler XML.
 	Create(ctx context.Context, name string, def TaskDef) error
+	// Persist returns once the registered task would survive a power cut.
+	Persist(name string) error
 	// Delete removes the task; a task that does not exist is not an error.
 	Delete(ctx context.Context, name string) error
 }
@@ -197,6 +199,9 @@ func (s SchTasks) Create(ctx context.Context, name string, def TaskDef) error {
 	}
 	return nil
 }
+
+// Persist writes the registered task to the disk.
+func (s SchTasks) Persist(name string) error { return persistTask(name) }
 
 // Delete removes the task. schtasks has no "if it exists", so a failed
 // delete is followed by a query: a task that is not there is gone.

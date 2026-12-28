@@ -1063,6 +1063,13 @@ func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
 		u.abortHandoff(ctx, t, &h, attempt)
 		return false
 	}
+	// A power cut during the install must not take the guard with it: Windows
+	// writes a new task's registration to the disk only some time later.
+	if err := u.o.Tasks.Persist(TaskGuard); err != nil {
+		u.o.Log.Error("self-update: the guard task could not be written to the disk", "err", err.Error())
+		u.abortHandoff(ctx, t, &h, attempt)
+		return false
+	}
 	u.o.Log.Info("self-update: handing the MSI to Windows Installer", "from", running, "to", t.m.Version, "attempt", attempt,
 		"handoff", id, "deadline", h.Deadline.Format(time.RFC3339))
 	u.o.Event("info", EventInstalling, msgInstalling(running, t.m.Version, attempt))
