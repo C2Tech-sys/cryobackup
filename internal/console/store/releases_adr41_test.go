@@ -241,6 +241,68 @@ func TestReleaseTargetRule(t *testing.T) {
 	}
 }
 
+// A heartbeat without an update state: what the agent no longer claims goes, results and a blocked rollback stay.
+func TestClearUpdateStatus(t *testing.T) {
+	w := seed(t)
+	dev := w.devA.ID
+	registerRelease(t, w, "0.5.0", ReleaseChannelStable)
+	status := func() UpdateStatus {
+		t.Helper()
+		ok(t, w.s.AgentClearUpdateStatus(w.ctx, dev))
+		return must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev)).Status
+	}
+	if s := status(); s.State != UpdateNotSeen {
+		t.Fatalf("nothing stored: %+v", s)
+	}
+	for state, want := range map[string]string{"pending": UpdateNotSeen, "waiting": UpdateNotSeen, "downloading": UpdateNotSeen,
+		"verifying": UpdateNotSeen, "failed": UpdateNotSeen, "installing": "installing", "updated": "updated"} {
+		r := UpdateReport{TargetVersion: "0.5.0", State: state, Attempt: 1, Since: t0}
+		if state == "waiting" {
+			r.Reason = "busy"
+		} else if state == "failed" {
+			r.Reason = "unknown_key"
+		}
+		recordUpdate(t, w, dev, r)
+		if s := status(); s.State != want {
+			t.Errorf("%s: %q after a heartbeat without update, want %q", state, s.State, want)
+		}
+	}
+	// 0.5.0 rolls back and is blocked; then 0.5.1 is refused, and withdrawn.
+	at := t0.Add(time.Minute)
+	recordUpdate(t, w, dev, UpdateReport{TargetVersion: "0.5.0", State: "rolled_back", Reason: "not_confirmed", Attempt: 3, Since: at})
+	if s := status(); s.State != "rolled_back" || s.Attempt != 3 {
+		t.Fatalf("a rollback did not stay: %+v", s)
+	}
+	refused := UpdateReport{TargetVersion: "0.5.1", State: "failed", Reason: "unknown_key", Attempt: 1, Since: at.Add(time.Minute)}
+	recordUpdate(t, w, dev, refused)
+	if s := status(); s.State != "rolled_back" || s.TargetVersion != "0.5.0" || s.Reason != "not_confirmed" {
+		t.Fatalf("the blocked rollback is no longer named: %+v", s)
+	}
+	// The retry clears the block; the state it leaves is judged, so it does not block 0.5.0 again.
+	must[RetryResult](t)(w.s.RetryDeviceUpdateAudited(w.ctx, ScopeAll(), dev, "0.5.0", "", wActor))
+	status()
+	if info := must[DeviceUpdateInfo](t)(w.s.DeviceUpdateStatus(w.ctx, ScopeAll(), dev)); len(info.Blocks) != 0 || info.Target != "0.5.0" {
+		t.Fatalf("after the retry: %+v", info)
+	}
+	// Blocked, but the device is past it: nothing to name.
+	recordUpdate(t, w, dev, UpdateReport{TargetVersion: "0.5.0", State: "rolled_back", Reason: "not_confirmed", Attempt: 4, Since: at.Add(2 * time.Minute)})
+	ok(t, w.s.AgentUpsertPresence(w.ctx, dev, Presence{ReceivedAt: w.clk.Now(), ServiceState: "idle", AgentVersion: "0.6.0"}))
+	recordUpdate(t, w, dev, refused)
+	if s := status(); s.State != UpdateNotSeen {
+		t.Fatalf("a rollback the device is past came back: %+v", s)
+	}
+}
+
+// Update now never queues what GET /release does not offer: a target older than the running version.
+func TestUpdateNowRefusesAnOlderTarget(t *testing.T) {
+	w := seed(t)
+	registerRelease(t, w, "0.5.0", ReleaseChannelStable)
+	ok(t, w.s.AgentUpsertPresence(w.ctx, w.devA.ID, Presence{ReceivedAt: w.clk.Now(), ServiceState: "idle", AgentVersion: "0.5.1"}))
+	if _, err := w.s.UpdateDeviceNowAudited(w.ctx, ScopeAll(), w.devA.ID, "", wActor); !errors.Is(err, ErrNoReleaseTarget) {
+		t.Fatalf("err = %v, want ErrNoReleaseTarget", err)
+	}
+}
+
 func TestUpdateStatusStorageAndTheRollbackBlock(t *testing.T) {
 	w := seed(t)
 	dev := w.devA.ID

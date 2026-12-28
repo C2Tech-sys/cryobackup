@@ -574,6 +574,35 @@ func TestUnverifiedReleaseIsNoAttempt(t *testing.T) {
 	}
 }
 
+// The mark of a refusal ends with the next real attempt, so that attempt's backoff holds.
+func TestAFailureAfterARefusalHasItsBackoff(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	good := f.console.resp
+	raw, _ := manifestFor(testTarget, f.msi).Marshal()
+	f.console.set(func(c *fakeConsole) {
+		c.resp = &api.ReleaseResponse{Version: testTarget, Manifest: raw, Signature: "ed25519:0000000000000000:AAAA"}
+	})
+	f.u.Check(ctx, false)
+	f.wantState(api.UpdateFailed, api.UpdateReasonSignatureInvalid)
+	f.console.set(func(c *fakeConsole) { c.resp = good })
+	f.u.Check(ctx, false)
+	f.wantState(api.UpdatePending, "")
+	f.u.mu.Lock()
+	f.u.failLocked(testTarget, api.UpdateReasonHashMismatch, 1, nil)
+	f.u.mu.Unlock()
+	f.u.Check(ctx, false)
+	f.wantState(api.UpdateFailed, api.UpdateReasonHashMismatch) // inside its backoff: left alone
+	// Also when the real failure reads exactly like the refusal before it.
+	f.u.mu.Lock()
+	defer f.u.mu.Unlock()
+	f.u.st.Unverified = true
+	f.u.setLocked(testTarget, api.UpdateFailed, api.UpdateReasonHashMismatch, 1, nil)
+	if f.u.st.Unverified {
+		t.Fatal("a real failure still counts as a refusal")
+	}
+}
+
 func TestUnverifiedAnswerKeepsAVerifiedTarget(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

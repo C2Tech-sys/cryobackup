@@ -382,6 +382,7 @@ func TestDeviceUpdateBlockSaysWhatIsOnOffer(t *testing.T) {
 	t.Parallel()
 	e, _ := updatesEnv(t, nil, nil)
 	e.login()
+	rel := e.svc.Fleet.Releases
 	id := e.dev["DR-OFFICE-PC"] // runs 1.4.2, state updated
 	const offered = "Release 1.5.0 is offered to this device, and its agent has not reported on it."
 	block := func() string {
@@ -412,6 +413,9 @@ func TestDeviceUpdateBlockSaysWhatIsOnOffer(t *testing.T) {
 	}
 	set(`UPDATE devices SET agent_version = '1.6.0' WHERE id = ?`, id)
 	b := block()
+	if strings.Contains(b, "at once with Update now") {
+		t.Error("the disabled button is recommended")
+	}
 	mustContain(t, "older", b, `disabled aria-describedby="upd-now-help">Update now</button>`, "The device runs 1.6.0, newer than its target 1.5.0. Agents never go back to an older version")
 	if strings.Contains(b, nowButton) || strings.Contains(b, "is offered to this device") {
 		t.Errorf("an update to an older version is offered:\n%s", b)
@@ -439,6 +443,11 @@ func TestDeviceUpdateBlockSaysWhatIsOnOffer(t *testing.T) {
 	if res, _ := e.post("/ui/devices/"+id+"/update/now", url.Values{"key": {"ui-off"}}, false); !strings.Contains(res.Header.Get("Location"), "cmd=upd_now") {
 		t.Fatalf("update now: %s", res.Header.Get("Location"))
 	}
+	e.svc.Fleet.Releases = nil // updates off in this console
+	if b = block(); strings.Contains(b, "is offered to this device") {
+		t.Errorf("an offer is claimed while updates are off:\n%s", b)
+	}
+	e.svc.Fleet.Releases = rel
 	failUpdateCommands(t, e, id)
 	b = block()
 	mustContain(t, "self-update off", b, "No self-update.")

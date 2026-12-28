@@ -17,7 +17,7 @@ import (
 // (device_update_blocks), and the reads and audited changes the Releases page and the device
 // page call. Every command reaches the device through the command queue (queueCommandTx).
 
-// UpdateNotSeen is the state of a device that never reported an update state for a release:
+// UpdateNotSeen is the state of a device that reports no update state (none yet, or none any more):
 // the console's own word, not one an agent sends (internal/api UpdateState).
 const UpdateNotSeen = "not_seen"
 
@@ -25,6 +25,8 @@ const UpdateNotSeen = "not_seen"
 // the schema's CHECK list by internal/api's enum test).
 const (
 	updateStateRolledBack = "rolled_back"
+	updateStateUpdated    = "updated"
+	updateStateInstalling = "installing"
 )
 
 // CommandUpdateAgent wakes the agent to ask for its release now and to ignore its update
@@ -49,7 +51,7 @@ type UpdateReport struct {
 }
 
 // UpdateStatus is a device's stored update state. State is UpdateNotSeen, with every other
-// field zero, when the device never reported one.
+// field zero, when the device reports none.
 type UpdateStatus struct {
 	TargetVersion   string
 	State           string
@@ -115,10 +117,36 @@ func deviceUpdateBlocks(tx *Tx, deviceID string) ([]UpdateBlock, error) {
 // leaves the field out once nothing is offered to it, for example after the release that failed was
 // withdrawn: a failed or waiting state kept here would then stay on the page and in the digest for
 // good. The final results updated and rolled_back stay as the device's history, and installing stays
-// because its outcome is still to come.
+// because its outcome is still to come. A release newer than the running one that is still blocked here
+// after its rollback takes the place of the dropped state: the page and the digest go on naming it
+// until the operator retries it or the device is past it.
 func (s *Store) AgentClearUpdateStatus(ctx context.Context, deviceID string) error {
 	return s.Write(ctx, func(tx *Tx) error {
-		_, err := tx.Exec(`DELETE FROM device_update_state WHERE device_id = ? AND state NOT IN ('updated', 'rolled_back', 'installing')`, deviceID)
+		cur, err := deviceUpdateStatus(tx, deviceID)
+		if err != nil {
+			return err
+		}
+		switch cur.State {
+		case UpdateNotSeen, updateStateUpdated, updateStateRolledBack, updateStateInstalling:
+			return nil
+		}
+		dev, err := getDevice(tx, ScopeAll(), deviceID)
+		if err != nil {
+			return err
+		}
+		blocks, err := deviceUpdateBlocks(tx, deviceID) // oldest first
+		if err != nil {
+			return err
+		}
+		for i := len(blocks) - 1; i >= 0; i-- {
+			if b := blocks[i]; OlderRelease(dev.AgentVersion, b.Version) {
+				_, err := tx.Exec(`UPDATE device_update_state SET target_version = ?, state = ?, reason = ?, attempt = 1, install_exit_code = NULL,
+						since = ?, rollback_evaluated = 1, updated_at = ? WHERE device_id = ?`,
+					b.Version, updateStateRolledBack, b.Reason, b.BlockedAt.UnixMilli(), tx.nowMS(), deviceID)
+				return err
+			}
+		}
+		_, err = tx.Exec(`DELETE FROM device_update_state WHERE device_id = ?`, deviceID)
 		return err
 	})
 }
@@ -217,7 +245,7 @@ type DeviceUpdateInfo struct {
 	// HeldPinBlocked); "" when it is not pinned or its pin is offered. A pin always wins: a held
 	// device is offered nothing until the operator changes the pin or retries.
 	Held string
-	// Status is the stored update state (UpdateNotSeen when never reported).
+	// Status is the stored update state (UpdateNotSeen when there is none).
 	Status UpdateStatus
 	// Blocks are the versions that rolled back on the device and wait for a retry.
 	Blocks []UpdateBlock

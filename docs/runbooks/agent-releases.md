@@ -114,7 +114,7 @@ After the next scan the release is registered on the **pilot** ring. The Release
 version first, with its ring (pilot or stable), its notes, and how many of the devices it applies to are in each update state.
 Files in `releases_dir` that were refused are listed with their reason (section 9). Opening a release lists its rollout by device.
 
-A device's update states: **not seen** (it never reported one), **pending**, **waiting** (with `busy`, `before_backup` or
+A device's update states: **not seen** (it reports none), **pending**, **waiting** (with `busy`, `before_backup` or
 `window`), **downloading**, **verifying**, **installing**, **updated**, **failed** (with its reason), **rolled back** (with
 `not_confirmed` or `install_failed`). With releases registered, the OUTDATED state has its data: a device that runs an older
 version than its target is OUTDATED; its alarm stays off unless the existing override turns it on.
@@ -167,7 +167,7 @@ The device page shows the state and its reason; the PC's Event Log (source `Cryo
 
 | state, reason | what it means | what to do |
 | --- | --- | --- |
-| not seen | the device never reported an update state: an agent without the updater (older than 0.5.0), or one built without the trust anchors, or self-update off on it | run the RMM wrapper with a self-updating MSI; check `agent.log` for "self-update is off" |
+| not seen | the device reports no update state. On a self-updating agent that is normal while nothing is on offer to it, also after a release it refused was withdrawn. Otherwise: an agent without the updater (older than 0.5.0), one built without the trust anchors, or self-update off on it | nothing while no newer release is offered; else run the RMM wrapper with a self-updating MSI and check `agent.log` for "self-update is off" |
 | pending | the agent knows its target and has not started | wait for its next check-in, or **Update now** |
 | waiting, `busy` | a backup, restore or forget runs | nothing; it installs when the agent is idle |
 | waiting, `before_backup` | a scheduled backup is due within 30 minutes | nothing; it installs after the backup |

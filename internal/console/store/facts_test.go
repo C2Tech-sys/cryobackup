@@ -81,7 +81,7 @@ func TestFactsFromRuns(t *testing.T) {
 	if f.ID != w.devA.ID || f.CustomerID != w.custA.ID || f.Hostname != "A-DESK-1" || f.EnrolledAt != ms(t0) {
 		t.Fatalf("identity facts = %+v", f)
 	}
-	if f.LastSeen != ms(t0) || f.ServiceState != "idle" || f.AgentVersion != "1.4.2" {
+	if f.LastSeen != ms(t0) || f.ServiceState != "idle" || f.AgentVersion != "0.4.2" {
 		t.Fatalf("presence facts = %+v", f)
 	}
 
