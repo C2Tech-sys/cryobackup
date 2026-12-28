@@ -69,8 +69,11 @@ heartbeat; a console before this release does not know either.
   or none, until the clock had caught up ([ADR 0043](decisions/0043-a-clock-set-back-does-not-stop-or-repeat-backups.md)).
 - **The Public folder is backed up too** ([ADR 0044](decisions/0044-the-public-folder-belongs-to-the-user-profiles.md)). The selections
   "All user profiles" and "Documents and Desktop" now include `C:\Users\Public` (shared documents, the shared desktop); before, it was
-  left out and nothing said so. The first backup after the upgrade reads every file again and uploads only what is new. Retention counts
-  the snapshots from before the change separately, so some of the old ones stay for good (the ADR says how to find them).
+  left out and nothing said so. **This is the agent's work:** the upgraded console names the folder for every device at once, but a PC
+  backs it up only when its own agent is upgraded. Test builds numbered 0.5.x or 0.6.x from before this change do not have it.
+  The first backup after the agent upgrade reads every file again and uploads only what is new. The policy's limit "Cancel a run after"
+  (12 hours by default) applies to it, not the longer limit of a first backup: raise it first for a PC that needs longer to read.
+  Retention counts the snapshots from before the change separately, so some of them stay for good (the ADR says how to find them).
 - **New tooling on the build PC:** `cryo-release` (`go build ./cmd/cryo-release`) makes the release key and signs releases; `keygen`
   now checks that `--out`'s directory exists and is writable before it asks for the passphrase. `build.ps1` has a new exit code 7
   (the release manifest was not signed or did not verify). A signed release's MSI is named `cryobackup-agent-X.Y.Z.msi`; an unsigned
