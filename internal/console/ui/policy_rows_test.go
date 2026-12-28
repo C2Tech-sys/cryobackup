@@ -50,6 +50,7 @@ func TestPLQValueWords(t *testing.T) {
 		{"list", "schedule.fixed_times", `{"schedule":{"fixed_times":["21:00","09:00"]}}`, "21:00, 09:00"},
 		{"list empty", "schedule.fixed_times", `{"schedule":{"fixed_times":[]}}`, "None"},
 		{"presets", "selection.presets", `{"selection":{"presets":["` + policy.PresetAllUserProfiles + `"]}}`, "All user profiles and Public"},
+		{"two presets", "selection.presets", `{"selection":{"presets":["` + policy.PresetDocumentsDesktop + `","` + policy.PresetFixedDrives + `"]}}`, "Documents and Desktop (with Public), Fixed drives"},
 		{"presets none", "selection.presets", `{"selection":{"presets":[]}}`, "None"},
 		{"excludes", "selection.excludes", `{"selection":{"excludes":["@installers","*.tmp"]}}`, "Installers in Downloads (.msi, .exe), *.tmp"},
 		{"excludes none", "selection.excludes", `{"selection":{"excludes":[]}}`, "None"},

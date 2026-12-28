@@ -72,7 +72,7 @@ var (
 
 var presetLabels = []pOpt{
 	{policy.PresetAllUserProfiles, "All user profiles and Public"},
-	{policy.PresetDocumentsDesktop, "Documents and Desktop, with Public"},
+	{policy.PresetDocumentsDesktop, "Documents and Desktop (with Public)"},
 	{policy.PresetFixedDrives, "Fixed drives"},
 }
 

@@ -16,7 +16,7 @@ updates lab drill: test files in Public Documents were in no snapshot, and the b
 2. Its path is the value `Public` of `ProfileList`; when that is missing or names no folder, the environment variable `PUBLIC`.
 3. **Never the Public folder alone.** When the agent finds no user profile, the presets fail as before, and the device alarms. A backup of
    the Public folder only would look like a good backup of the PC.
-4. The policy page names the folder in both: "All user profiles and Public", "Documents and Desktop, with Public".
+4. The policy page names the folder in both: "All user profiles and Public", "Documents and Desktop (with Public)".
 
 ## Consequences
 
