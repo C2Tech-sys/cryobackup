@@ -228,7 +228,7 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 	u := info.Status
 	v.State = updateChip("upd-state", u.State)
 	if u.State == store.UpdateNotSeen {
-		v.StateText = "The agent has not reported an update state, or no longer has one to report: nothing is on offer to it, or it is an agent without self-update."
+		v.StateText = "The agent reports no update state: it has had nothing to update, or it is an agent without self-update."
 	} else {
 		v.StateText = "Release " + u.TargetVersion + ", attempt " + strconv.Itoa(u.Attempt)
 		if why := state.UpdateReasonWordsExit(u.Reason, u.InstallExitCode); why != "" {
