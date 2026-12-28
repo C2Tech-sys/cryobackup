@@ -193,8 +193,8 @@
 // Roots expands selection.roots and selection.presets, using facts the agent
 // discovers (Environment), into the sorted, deduplicated list of absolute
 // roots, and fails loudly rather than returning a partial list. Presets:
-// all_user_profiles (each profile directory), documents_desktop (Documents and
-// Desktop of each profile), fixed_drives (each X:\).
+// all_user_profiles (each profile directory and the Public folder), documents_desktop (Documents and
+// Desktop of each of those), fixed_drives (each X:\).
 //
 // ExcludeFile renders the restic --iexclude-file content (case-insensitive, as
 // NTFS is). Layout, in order, UTF-8 with LF line endings and "#" comments:

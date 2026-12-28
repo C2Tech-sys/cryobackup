@@ -4,6 +4,7 @@ package agent
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,6 +38,17 @@ func TestDiscoverEnvironmentOnThisMachine(t *testing.T) {
 	if !found {
 		t.Errorf("the current user's profile (%q) is not among %v", home, env.ProfileDirs)
 	}
+	if public := os.Getenv("PUBLIC"); public != "" && isDir(public) {
+		n := 0
+		for _, d := range env.ProfileDirs {
+			if strings.EqualFold(d, public) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("the Public folder %q is listed %d times in %v, want once", public, n, env.ProfileDirs)
+		}
+	}
 	sys := strings.TrimSuffix(os.Getenv("SystemDrive"), ":")
 	hasSys := false
 	for _, d := range env.FixedDrives {
@@ -57,6 +69,40 @@ func TestDiscoverEnvironmentOnThisMachine(t *testing.T) {
 	}
 	if _, err := policy.Roots(policy.Selection{Presets: []string{policy.PresetFixedDrives}}, env); err != nil {
 		t.Errorf("fixed drives preset: %v", err)
+	}
+}
+
+// ADR 0044: the Public folder is backed up with the user profiles, and never in
+// their place.
+func TestWithPublic(t *testing.T) {
+	const user, public, moved = `C:\Users\fixture`, `C:\Users\Public`, `D:\Shared`
+	for _, tc := range []struct {
+		name                 string
+		profiles             []string
+		registered, fallback string
+		exist                []string
+		want                 []string
+	}{
+		{"added", []string{user}, public, public, []string{public}, []string{user, public}},
+		{"trailing separator removed", []string{user}, public + `\`, "", []string{public}, []string{user, public}},
+		{"the registry wins over the environment", []string{user}, moved, public, []string{public, moved}, []string{user, moved}},
+		{"environment when the registry has none", []string{user}, "", public, []string{public}, []string{user, public}},
+		{"environment when the registered one is gone", []string{user}, moved, public, []string{public}, []string{user, public}},
+		{"listed already, other case", []string{strings.ToUpper(public)}, public, public, []string{public}, []string{strings.ToUpper(public)}},
+		{"does not exist", []string{user}, public, public, nil, []string{user}},
+		{"no user profile: not the Public folder alone", nil, public, public, []string{public}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := withPublic(tc.profiles, tc.registered, tc.fallback, func(p string) bool { return slices.Contains(tc.exist, p) })
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+	// What the console calls "All user profiles" fails loudly without a user profile.
+	if roots, err := policy.Roots(policy.Selection{Presets: []string{policy.PresetAllUserProfiles}},
+		policy.Environment{ProfileDirs: withPublic(nil, public, public, func(string) bool { return true })}); err == nil {
+		t.Errorf("roots = %v without a user profile, want an error", roots)
 	}
 }
 
