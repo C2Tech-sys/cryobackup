@@ -190,6 +190,9 @@ func (s *Service) releaseTarget(r *http.Request, deviceID string) string {
 // error level and never fails the heartbeat: the agent sends its state again with the next one.
 func (s *Service) recordUpdate(r *http.Request, deviceID string, u *api.UpdateStatus) {
 	if u == nil {
+		if err := s.Store.AgentClearUpdateStatus(r.Context(), deviceID); err != nil {
+			s.Log.Error("heartbeat: update state not cleared", logx.ID("device_id", deviceID), logx.Err(err))
+		}
 		return
 	}
 	rep := store.UpdateReport{TargetVersion: u.TargetVersion, State: string(u.State), Reason: string(u.Reason), Attempt: u.Attempt,

@@ -281,6 +281,11 @@ func updatesOff(w http.ResponseWriter, r *http.Request) {
 	writeUpdateProblem(w, r, "updates_off", "Agent updates are off on this console: set "+UpdatesOffConfig+" in its configuration and restart it.")
 }
 
+// OlderTargetText says why a device whose target is older than the version it runs is not updated.
+func OlderTargetText(target, running string) string {
+	return "The device runs " + running + ", newer than its target " + target + ". Agents never go back to an older version, so there is nothing to update to."
+}
+
 // HeldText says why a pinned device is offered nothing (store.DeviceUpdateInfo.Held).
 func HeldText(held, pin string) string {
 	switch held {
@@ -617,6 +622,9 @@ func (s *Service) noTargetWhy(r *http.Request, p *auth.Principal, id string) str
 	info, err := s.Store.DeviceUpdateStatus(r.Context(), p.Scope, id)
 	if err == nil && info.Held != "" {
 		return HeldText(info.Held, info.Pin)
+	}
+	if err == nil && store.OlderRelease(info.Target, info.AgentVersion) {
+		return OlderTargetText(info.Target, info.AgentVersion)
 	}
 	ring := "its ring"
 	if err == nil && info.Ring != "" {

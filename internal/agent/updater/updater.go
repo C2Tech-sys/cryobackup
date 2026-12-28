@@ -274,14 +274,14 @@ func (u *Updater) setLocked(version string, state api.UpdateState, reason api.Up
 		attempt = 1
 	}
 	cur := u.st.Status
-	if cur != nil && cur.TargetVersion == version && cur.State == state && cur.Reason == reason &&
+	if cur != nil && !u.st.Unverified && cur.TargetVersion == version && cur.State == state && cur.Reason == reason &&
 		cur.Attempt == attempt && sameExit(cur.InstallExitCode, exit) {
 		return u.saveLocked()
 	}
 	u.st.Status = &api.UpdateStatus{
 		TargetVersion: version, State: state, Reason: reason, Since: u.now(), Attempt: attempt, InstallExitCode: exit,
 	}
-	u.st.Reported = false
+	u.st.Reported, u.st.Unverified = false, false
 	u.badStatus = false
 	if state != api.UpdateWaiting {
 		u.lastWait = ""
@@ -300,7 +300,7 @@ func sameExit(a, b *int) bool {
 // check must leave it alone (a failed attempt inside its backoff).
 func (u *Updater) attemptLocked(version string, forced bool) (attempt int, skip bool) {
 	cur := u.st.Status
-	if cur == nil || cur.TargetVersion != version {
+	if cur == nil || cur.TargetVersion != version || u.st.Unverified {
 		return 1, false
 	}
 	switch cur.State {
@@ -610,18 +610,22 @@ const unverifiedVersion = "unknown"
 // "unknown"), it never clears a verified target, the forced flag or the retry
 // time of a verified attempt, and it is logged at most once per its own
 // backoff (one hour doubling to a day; update_agent logs it again at once).
-// The status says failed at once, whatever the log's backoff, unless there is
-// another attempt to report: no status yet, or another version's final result
-// (updated, rolled_back) that the console has. A failed or unfinished attempt
-// of another version stays.
+// The status says failed at once, also inside the log's backoff, when no other
+// attempt is left to report: there is no status, or it is a final result the
+// console has (updated, rolled_back), or it is another refusal like this one.
+// An unfinished or failed attempt of a verified release stays.
 func (u *Updater) unverifiedLocked(raw string, reason api.UpdateReason, forced bool) {
 	v := raw
 	if !release.IsRelease(v) {
 		v = unverifiedVersion
 	}
-	if cur := u.st.Status; u.target == nil && v != unverifiedVersion && (cur == nil || cur.TargetVersion != v && u.st.Reported &&
+	if cur := u.st.Status; u.target == nil && v != unverifiedVersion && (cur == nil || u.st.Unverified || cur.TargetVersion != v && u.st.Reported &&
 		(cur.State == api.UpdateUpdated || cur.State == api.UpdateRolledBack)) {
-		u.setLocked(v, api.UpdateFailed, reason, 1, nil)
+		if cur == nil || cur.TargetVersion != v || cur.Reason != reason || !u.st.Unverified {
+			u.setLocked(v, api.UpdateFailed, reason, 1, nil)
+			u.st.Unverified = true
+			u.saveLocked()
+		}
 	}
 	now := u.now()
 	if !forced && now.Before(u.verifyNext) {
@@ -640,12 +644,6 @@ func (u *Updater) unverifiedLocked(raw string, reason api.UpdateReason, forced b
 	u.o.Log.Warn("self-update: the release the console offers does not verify; not used", "target", shown,
 		"reason", string(reason), "retry_after_s", int(d/time.Second))
 	u.o.Event("warning", EventFailed, msgFailed(shown, reason, u.verifyFails, nil))
-	if u.target != nil || v == unverifiedVersion {
-		return
-	}
-	if cur := u.st.Status; cur != nil && cur.TargetVersion == v && cur.State == api.UpdateFailed {
-		u.setLocked(v, api.UpdateFailed, reason, cur.Attempt, nil)
-	}
 }
 
 // firstCheckLocked applies the manifest rules beyond the signature: the

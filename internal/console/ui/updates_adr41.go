@@ -197,16 +197,6 @@ type RetryForm struct {
 	Action, Version, Key, Text string
 }
 
-// compareReleases orders two release versions; false when either is not one (a development build).
-func compareReleases(a, b string) (int, bool) {
-	va, errA := release.ParseVersion(a)
-	vb, errB := release.ParseVersion(b)
-	if errA != nil || errB != nil {
-		return 0, false
-	}
-	return release.Compare(va, vb), true
-}
-
 // updateBlock builds the block; nil when the device's update picture cannot be read (the tab
 // says so instead of showing an empty block).
 func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.Device, c fmtCtx) (*AgentUpdatesView, error) {
@@ -315,11 +305,15 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 
 	v.NowAction, v.NowKey = "/ui/devices/"+dev.ID+"/update/now", newUIKey()
 	current := info.Target != "" && info.Target == info.AgentVersion
-	order, known := compareReleases(info.Target, info.AgentVersion)
-	older := known && order < 0
-	v.CanNow = !v.Off && !v.Retired && p.Role >= auth.RoleOperator && info.Target != "" && !current && !older
-	if known && order > 0 && !v.Off && !v.Retired && !blocked[info.Target] && (u.State == store.UpdateNotSeen || u.TargetVersion != info.Target) {
-		v.StateText += " Release " + info.Target + " is offered to this device; its agent has not reported on it yet. It asks about once an hour, or at once with Update now."
+	older := store.OlderRelease(info.Target, info.AgentVersion)
+	devBuild := info.AgentVersion != "" && !release.IsRelease(info.AgentVersion) // GET /release answers it with nothing
+	v.CanNow = !v.Off && !v.Retired && p.Role >= auth.RoleOperator && info.Target != "" && !current && !older && !devBuild
+	if !v.Off && !v.Retired && !v.SelfUpdateOff && store.OlderRelease(info.AgentVersion, info.Target) && (u.State == store.UpdateNotSeen || u.TargetVersion != info.Target) {
+		v.StateText += " Release " + info.Target + " is offered to this device, and its agent has not reported on it. An agent that updates itself asks about once an hour"
+		if v.CanNow {
+			v.StateText += ", or at once with Update now"
+		}
+		v.StateText += "."
 	}
 	switch {
 	case v.Off || v.Retired:
@@ -328,7 +322,9 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 	case current:
 		v.NowWhy = "The device already runs its target, " + info.Target + ": there is nothing to update to."
 	case older:
-		v.NowWhy = "The device runs " + safeVersion(info.AgentVersion) + ", newer than its target " + info.Target + ". Agents never go back to an older version, so there is nothing to update to."
+		v.NowWhy = adminapi.OlderTargetText(info.Target, safeVersion(info.AgentVersion))
+	case info.Target != "" && devBuild:
+		v.NowWhy = "The device runs a development build (" + safeVersion(info.AgentVersion) + "), which never updates itself: install a release with the RMM installer."
 	case info.Target == "" && v.Held == "":
 		v.NowWhy = "No release is offered to this device's ring yet, so there is nothing to update to."
 	case info.Target == "":

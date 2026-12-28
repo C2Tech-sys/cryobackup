@@ -532,6 +532,48 @@ func TestUnverifiedReleaseIsReportedAfterAFinishedUpdate(t *testing.T) {
 	}
 }
 
+// A refused release is no attempt: the next refusal replaces it, and a good release of the same version starts
+// at attempt 1 at once, also with a retry time left over from an earlier failure and after a restart.
+func TestUnverifiedReleaseIsNoAttempt(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	offerBad := func(v, sig string) {
+		raw, _ := manifestFor(v, f.msi).Marshal()
+		f.console.set(func(c *fakeConsole) { c.resp = &api.ReleaseResponse{Version: v, Manifest: raw, Signature: sig} })
+		f.u.Check(ctx, false)
+	}
+	good := f.console.resp                                                                 // testTarget, signed
+	const malformed, badKey = "ed25519:0000000000000000:AAAA", "ed25519:0000000000000000:" // two reasons
+	key := badKey + strings.Repeat("A", 86) + "=="
+	offerBad("0.6.0", malformed)
+	first := f.wantState(api.UpdateFailed, api.UpdateReasonSignatureInvalid)
+	f.clock.Add(time.Minute)
+	offerBad("0.6.0", malformed)
+	if again := f.status(); !again.Since.Equal(first.Since) {
+		t.Fatalf("the same refusal is a new state: %+v -> %+v", *first, *again)
+	}
+	offerBad("0.6.0", key)
+	f.wantState(api.UpdateFailed, api.UpdateReasonUnknownKey) // a new reason, inside the log's backoff
+	offerBad(testTarget, malformed)
+	if s := f.wantState(api.UpdateFailed, api.UpdateReasonSignatureInvalid); s.TargetVersion != testTarget || s.Attempt != 1 {
+		t.Fatalf("status %+v, want the newest refusal, %s", *s, testTarget)
+	}
+	f.u.mu.Lock()
+	f.u.st.NextAttempt = f.u.now().Add(20 * time.Hour)
+	f.u.saveLocked()
+	f.u.mu.Unlock()
+	f.restart(testRunning)
+	offerBad("not a release", malformed)
+	if s := f.status(); s == nil || s.TargetVersion != testTarget {
+		t.Fatalf("status %+v: unverified text replaced it", s)
+	}
+	f.console.set(func(c *fakeConsole) { c.resp = good })
+	f.u.Check(ctx, false)
+	if s := f.wantState(api.UpdatePending, ""); s.TargetVersion != testTarget || s.Attempt != 1 {
+		t.Fatalf("status %+v, want attempt 1 of the good release", *s)
+	}
+}
+
 func TestUnverifiedAnswerKeepsAVerifiedTarget(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

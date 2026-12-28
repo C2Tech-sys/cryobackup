@@ -376,9 +376,6 @@ func TestDeviceAgentUpdatesBlock(t *testing.T) {
 	mustContain(t, "self-update off", e.page("/devices/"+dev+"/settings", 200), "No self-update.", "This agent was built without a release key; update it with your RMM.")
 }
 
-// The device page's Retry when an Update now of the same version is still queued: the retry
-// coalesces with it, and a double submit (the same key) lands on the first one's answer. A key that
-// Update now already used is refused, and the block and its button stay.
 // The updates lab drill, steps 4 and 5: the page says that a newer release is on offer before the agent has
 // asked for it, and does not queue an Update now that can never do anything.
 func TestDeviceUpdateBlockSaysWhatIsOnOffer(t *testing.T) {
@@ -386,7 +383,7 @@ func TestDeviceUpdateBlockSaysWhatIsOnOffer(t *testing.T) {
 	e, _ := updatesEnv(t, nil, nil)
 	e.login()
 	id := e.dev["DR-OFFICE-PC"] // runs 1.4.2, state updated
-	const offered = "Release 1.5.0 is offered to this device; its agent has not reported on it yet."
+	const offered = "Release 1.5.0 is offered to this device, and its agent has not reported on it."
 	block := func() string {
 		return regexp.MustCompile(`(?s)<section class="stack" id="agent-updates".*?</section>`).FindString(e.page("/devices/"+id+"/settings", 200))
 	}
@@ -407,19 +404,52 @@ func TestDeviceUpdateBlockSaysWhatIsOnOffer(t *testing.T) {
 		t.Errorf("the offer is repeated for a release the agent has reported on:\n%s", res)
 	}
 	// It runs a newer version than its pin.
-	if err := e.st.Write(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE devices SET agent_version = '1.6.0' WHERE id = ?`, id)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	set := func(q string, args ...any) {
+		t.Helper()
+		if err := e.st.Write(context.Background(), func(tx *store.Tx) error { _, err := tx.Exec(q, args...); return err }); err != nil {
+			t.Fatal(err)
+		}
 	}
+	set(`UPDATE devices SET agent_version = '1.6.0' WHERE id = ?`, id)
 	b := block()
 	mustContain(t, "older", b, `disabled aria-describedby="upd-now-help">Update now</button>`, "The device runs 1.6.0, newer than its target 1.5.0. Agents never go back to an older version")
 	if strings.Contains(b, nowButton) || strings.Contains(b, "is offered to this device") {
 		t.Errorf("an update to an older version is offered:\n%s", b)
 	}
+	// A page loaded before that still has the button: the post is refused, nothing is queued.
+	if res, _ := e.post("/ui/devices/"+id+"/update/now", url.Values{"key": {"ui-older"}}, false); strings.Contains(res.Header.Get("Location"), "cmd=upd_now") {
+		t.Errorf("an Update now to an older version was queued: %s", res.Header.Get("Location"))
+	}
+	// A development build is never answered with a release.
+	set(`UPDATE devices SET agent_version = 'v1.4.2-3-gabc' WHERE id = ?`, id)
+	b = block()
+	mustContain(t, "development build", b, "which never updates itself")
+	if strings.Contains(b, nowButton) || strings.Contains(b, "is offered to this device") {
+		t.Errorf("an update of a development build is offered:\n%s", b)
+	}
+	// At its target without any report: nothing is on offer.
+	set(`UPDATE devices SET agent_version = '1.5.0' WHERE id = ?`, id)
+	set(`DELETE FROM device_update_state WHERE device_id = ?`, id)
+	if b = block(); strings.Contains(b, "is offered to this device") {
+		t.Errorf("an offer is claimed at the target without a report:\n%s", b)
+	}
+	// An agent built without self-update never asks.
+	set(`UPDATE devices SET agent_version = '1.4.2' WHERE id = ?`, id)
+	mustContain(t, "never reported", block(), "NOT SEEN", offered)
+	if res, _ := e.post("/ui/devices/"+id+"/update/now", url.Values{"key": {"ui-off"}}, false); !strings.Contains(res.Header.Get("Location"), "cmd=upd_now") {
+		t.Fatalf("update now: %s", res.Header.Get("Location"))
+	}
+	failUpdateCommands(t, e, id)
+	b = block()
+	mustContain(t, "self-update off", b, "No self-update.")
+	if strings.Contains(b, "is offered to this device") {
+		t.Errorf("an agent without self-update is said to ask for its release:\n%s", b)
+	}
 }
 
+// The device page's Retry when an Update now of the same version is still queued: the retry
+// coalesces with it, and a double submit (the same key) lands on the first one's answer. A key that
+// Update now already used is refused, and the block and its button stay.
 func TestDeviceRetryWithAnUpdateNowInFlight(t *testing.T) {
 	t.Parallel()
 	e, _ := updatesEnv(t, nil, nil)
