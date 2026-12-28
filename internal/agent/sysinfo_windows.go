@@ -181,7 +181,7 @@ func allEqual(b []byte, v byte) bool {
 
 // discoverEnvironment reads the facts only the agent can know: the user profile
 // directories (registry ProfileList: local, domain and Entra ID accounts, not
-// the service profiles), the fixed drives (GetLogicalDrives and GetDriveType),
+// the service profiles) and the Public folder, the fixed drives (GetLogicalDrives and GetDriveType),
 // the system drive and ProgramData.
 func discoverEnvironment() policy.Environment {
 	env := policy.Environment{
@@ -222,12 +222,49 @@ func profileDirs() []string {
 		if err != nil {
 			path = raw
 		}
-		if st, err := os.Stat(path); err == nil && st.IsDir() {
+		if isDir(path) {
 			dirs = append(dirs, strings.TrimRight(path, `\`))
 		}
 	}
+	// "Public" is a value of ProfileList itself, normally %SystemDrive%\Users\Public.
+	public, _, err := k.GetStringValue("Public")
+	if err == nil {
+		if public, err = registry.ExpandString(public); err != nil {
+			public = ""
+		}
+	}
+	dirs = withPublic(dirs, public, os.Getenv("PUBLIC"), isDir)
 	sort.Strings(dirs)
 	return dirs
+}
+
+func isDir(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
+}
+
+// withPublic adds the Public folder (shared documents, the shared desktop) to
+// the user profiles (ADR 0044): the first candidate that exists, unless it is
+// listed already. With no user profile it adds nothing: the presets must then
+// fail loudly (policy.Roots), not back up the Public folder alone and report
+// success.
+func withPublic(profiles []string, registered, fallback string, exists func(string) bool) []string {
+	if len(profiles) == 0 {
+		return profiles
+	}
+	for _, c := range []string{registered, fallback} {
+		c = strings.TrimRight(c, `\`)
+		if c == "" || !exists(c) {
+			continue
+		}
+		for _, p := range profiles {
+			if strings.EqualFold(p, c) {
+				return profiles
+			}
+		}
+		return append(profiles, c)
+	}
+	return profiles
 }
 
 func fixedDrives() []string {

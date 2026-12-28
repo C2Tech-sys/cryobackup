@@ -12,7 +12,8 @@ import (
 type Environment struct {
 	// SystemDrive is the system volume, "C:". Empty means "C:".
 	SystemDrive string
-	// ProfileDirs are the user profile directories, e.g. C:\Users\fixture.
+	// ProfileDirs are the user profile directories, e.g. C:\Users\fixture, and the
+	// Public folder (ADR 0044).
 	ProfileDirs []string
 	// FixedDrives are the fixed (non-removable, non-network) volumes: "C",
 	// "C:" and `C:\` are all accepted.
