@@ -472,6 +472,137 @@ func TestUnverifiedVersionTextIsNeverUsed(t *testing.T) {
 	}
 }
 
+// A release that does not verify is reported although the last update went well:
+// the device page must not go on saying "updated" (updates lab drill, step 5a).
+func TestUnverifiedReleaseIsReportedAfterAFinishedUpdate(t *testing.T) {
+	const bad = "0.6.0"
+	for _, tc := range []struct {
+		name     string
+		state    api.UpdateState
+		reason   api.UpdateReason
+		target   string
+		reported bool
+		want     bool
+	}{
+		{"updated", api.UpdateUpdated, "", testTarget, true, true},
+		{"rolled back", api.UpdateRolledBack, api.UpdateReasonNotConfirmed, testTarget, true, true},
+		{"updated, not yet reported", api.UpdateUpdated, "", testTarget, false, false},
+		{"another version failed", api.UpdateFailed, api.UpdateReasonHashMismatch, testTarget, true, false},
+		{"another version waits", api.UpdateWaiting, api.UpdateReasonWindow, testTarget, true, false},
+		{"the same version rolled back", api.UpdateRolledBack, api.UpdateReasonNotConfirmed, bad, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			f.u.mu.Lock()
+			f.u.setLocked(tc.target, tc.state, tc.reason, 1, nil)
+			f.u.mu.Unlock()
+			if tc.reported {
+				f.u.CheckedIn(f.u.Status())
+			}
+			raw, _ := manifestFor(bad, f.msi).Marshal()
+			f.console.set(func(c *fakeConsole) {
+				c.resp = &api.ReleaseResponse{Version: bad, Manifest: raw, Signature: "ed25519:0000000000000000:AAAA"}
+			})
+			f.u.Check(ctx, true)
+			if !tc.want {
+				if s := f.wantState(tc.state, tc.reason); s.TargetVersion != tc.target {
+					t.Fatalf("status for %s, want it kept for %s", s.TargetVersion, tc.target)
+				}
+				return
+			}
+			if s := f.wantState(api.UpdateFailed, api.UpdateReasonSignatureInvalid); s.TargetVersion != bad || s.Attempt != 1 {
+				t.Fatalf("status %+v, want attempt 1 of %s", *s, bad)
+			}
+			// Withdrawn, and offered again inside the log's backoff: the state follows at once, the log does not repeat it.
+			f.u.CheckedIn(f.u.Status())
+			resp := f.console.resp
+			f.console.set(func(c *fakeConsole) { c.resp = nil })
+			f.u.Check(ctx, false)
+			if f.status() != nil {
+				t.Fatal("the failed state stays after 204")
+			}
+			f.console.set(func(c *fakeConsole) { c.resp = resp })
+			f.u.Check(ctx, false)
+			f.wantState(api.UpdateFailed, api.UpdateReasonSignatureInvalid)
+			if n := f.ev.count(EventFailed); n != 1 {
+				t.Fatalf("%d failed events inside the backoff, want 1", n)
+			}
+		})
+	}
+}
+
+// A refused release is no attempt: the next refusal replaces it, and a good release of the same version starts
+// at attempt 1 at once, also with a retry time left over from an earlier failure and after a restart.
+func TestUnverifiedReleaseIsNoAttempt(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	offerBad := func(v, sig string) {
+		raw, _ := manifestFor(v, f.msi).Marshal()
+		f.console.set(func(c *fakeConsole) { c.resp = &api.ReleaseResponse{Version: v, Manifest: raw, Signature: sig} })
+		f.u.Check(ctx, false)
+	}
+	good := f.console.resp                                                                 // testTarget, signed
+	const malformed, badKey = "ed25519:0000000000000000:AAAA", "ed25519:0000000000000000:" // two reasons
+	key := badKey + strings.Repeat("A", 86) + "=="
+	offerBad("0.6.0", malformed)
+	first := f.wantState(api.UpdateFailed, api.UpdateReasonSignatureInvalid)
+	f.clock.Add(time.Minute)
+	offerBad("0.6.0", malformed)
+	if again := f.status(); !again.Since.Equal(first.Since) {
+		t.Fatalf("the same refusal is a new state: %+v -> %+v", *first, *again)
+	}
+	offerBad("0.6.0", key)
+	f.wantState(api.UpdateFailed, api.UpdateReasonUnknownKey) // a new reason, inside the log's backoff
+	offerBad(testTarget, malformed)
+	if s := f.wantState(api.UpdateFailed, api.UpdateReasonSignatureInvalid); s.TargetVersion != testTarget || s.Attempt != 1 {
+		t.Fatalf("status %+v, want the newest refusal, %s", *s, testTarget)
+	}
+	f.u.mu.Lock()
+	f.u.st.NextAttempt = f.u.now().Add(20 * time.Hour)
+	f.u.saveLocked()
+	f.u.mu.Unlock()
+	f.restart(testRunning)
+	offerBad("not a release", malformed)
+	if s := f.status(); s == nil || s.TargetVersion != testTarget {
+		t.Fatalf("status %+v: unverified text replaced it", s)
+	}
+	f.console.set(func(c *fakeConsole) { c.resp = good })
+	f.u.Check(ctx, false)
+	if s := f.wantState(api.UpdatePending, ""); s.TargetVersion != testTarget || s.Attempt != 1 {
+		t.Fatalf("status %+v, want attempt 1 of the good release", *s)
+	}
+}
+
+// The mark of a refusal ends with the next real attempt, so that attempt's backoff holds.
+func TestAFailureAfterARefusalHasItsBackoff(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	good := f.console.resp
+	raw, _ := manifestFor(testTarget, f.msi).Marshal()
+	f.console.set(func(c *fakeConsole) {
+		c.resp = &api.ReleaseResponse{Version: testTarget, Manifest: raw, Signature: "ed25519:0000000000000000:AAAA"}
+	})
+	f.u.Check(ctx, false)
+	f.wantState(api.UpdateFailed, api.UpdateReasonSignatureInvalid)
+	f.console.set(func(c *fakeConsole) { c.resp = good })
+	f.u.Check(ctx, false)
+	f.wantState(api.UpdatePending, "")
+	f.u.mu.Lock()
+	f.u.failLocked(testTarget, api.UpdateReasonHashMismatch, 1, nil)
+	f.u.mu.Unlock()
+	f.u.Check(ctx, false)
+	f.wantState(api.UpdateFailed, api.UpdateReasonHashMismatch) // inside its backoff: left alone
+	// Also when the real failure reads exactly like the refusal before it.
+	f.u.mu.Lock()
+	defer f.u.mu.Unlock()
+	f.u.st.Unverified = true
+	f.u.setLocked(testTarget, api.UpdateFailed, api.UpdateReasonHashMismatch, 1, nil)
+	if f.u.st.Unverified {
+		t.Fatal("a real failure still counts as a refusal")
+	}
+}
+
 func TestUnverifiedAnswerKeepsAVerifiedTarget(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

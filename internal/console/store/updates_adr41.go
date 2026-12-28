@@ -17,7 +17,7 @@ import (
 // (device_update_blocks), and the reads and audited changes the Releases page and the device
 // page call. Every command reaches the device through the command queue (queueCommandTx).
 
-// UpdateNotSeen is the state of a device that never reported an update state for a release:
+// UpdateNotSeen is the state of a device that reports no update state (none yet, or none any more):
 // the console's own word, not one an agent sends (internal/api UpdateState).
 const UpdateNotSeen = "not_seen"
 
@@ -25,6 +25,8 @@ const UpdateNotSeen = "not_seen"
 // the schema's CHECK list by internal/api's enum test).
 const (
 	updateStateRolledBack = "rolled_back"
+	updateStateUpdated    = "updated"
+	updateStateInstalling = "installing"
 )
 
 // CommandUpdateAgent wakes the agent to ask for its release now and to ignore its update
@@ -49,7 +51,7 @@ type UpdateReport struct {
 }
 
 // UpdateStatus is a device's stored update state. State is UpdateNotSeen, with every other
-// field zero, when the device never reported one.
+// field zero, when the device reports none.
 type UpdateStatus struct {
 	TargetVersion   string
 	State           string
@@ -111,6 +113,44 @@ func deviceUpdateBlocks(tx *Tx, deviceID string) ([]UpdateBlock, error) {
 		})
 }
 
+// AgentClearUpdateStatus drops what a heartbeat without an update state no longer claims. The agent
+// leaves the field out once nothing is offered to it, for example after the release that failed was
+// withdrawn: a failed or waiting state kept here would then stay on the page and in the digest for
+// good. The final results updated and rolled_back stay as the device's history, and installing stays
+// because its outcome is still to come. A release newer than the running one that is still blocked here
+// after its rollback takes the place of the dropped state: the page and the digest go on naming it
+// until the operator retries it or the device is past it.
+func (s *Store) AgentClearUpdateStatus(ctx context.Context, deviceID string) error {
+	return s.Write(ctx, func(tx *Tx) error {
+		cur, err := deviceUpdateStatus(tx, deviceID)
+		if err != nil {
+			return err
+		}
+		switch cur.State {
+		case UpdateNotSeen, updateStateUpdated, updateStateRolledBack, updateStateInstalling:
+			return nil
+		}
+		dev, err := getDevice(tx, ScopeAll(), deviceID)
+		if err != nil {
+			return err
+		}
+		blocks, err := deviceUpdateBlocks(tx, deviceID) // oldest first
+		if err != nil {
+			return err
+		}
+		for i := len(blocks) - 1; i >= 0; i-- {
+			if b := blocks[i]; OlderRelease(dev.AgentVersion, b.Version) {
+				_, err := tx.Exec(`UPDATE device_update_state SET target_version = ?, state = ?, reason = ?, attempt = 1, install_exit_code = NULL,
+						since = ?, rollback_evaluated = 1, updated_at = ? WHERE device_id = ?`,
+					b.Version, updateStateRolledBack, b.Reason, b.BlockedAt.UnixMilli(), tx.nowMS(), deviceID)
+				return err
+			}
+		}
+		_, err = tx.Exec(`DELETE FROM device_update_state WHERE device_id = ?`, deviceID)
+		return err
+	})
+}
+
 // UpdateRecorded is what AgentRecordUpdateStatus did besides storing the state.
 type UpdateRecorded struct {
 	// Blocked: the report was a new rollback of a registered release, now blocked for the device.
@@ -132,7 +172,7 @@ type UpdateRecorded struct {
 // report was judged against a registered release (rollback_evaluated): that is why an operator's
 // retry, which clears the block and marks the report judged, is not undone by the next heartbeat,
 // while a report first seen when its version was not registered is judged again once it is. A
-// heartbeat without an update state does not call this.
+// heartbeat without an update state calls AgentClearUpdateStatus instead.
 func (s *Store) AgentRecordUpdateStatus(ctx context.Context, deviceID string, r UpdateReport) (UpdateRecorded, error) {
 	if !release.IsRelease(r.TargetVersion) || r.Attempt < 1 || r.State == "" {
 		return UpdateRecorded{}, invalidf("update status: target version, state and attempt are required")
@@ -205,7 +245,7 @@ type DeviceUpdateInfo struct {
 	// HeldPinBlocked); "" when it is not pinned or its pin is offered. A pin always wins: a held
 	// device is offered nothing until the operator changes the pin or retries.
 	Held string
-	// Status is the stored update state (UpdateNotSeen when never reported).
+	// Status is the stored update state (UpdateNotSeen when there is none).
 	Status UpdateStatus
 	// Blocks are the versions that rolled back on the device and wait for a retry.
 	Blocks []UpdateBlock
@@ -630,6 +670,13 @@ func (s *Store) RetryDeviceUpdateAudited(ctx context.Context, scope Scope, devic
 	return out, nil
 }
 
+// OlderRelease says whether release a is older than b; false when either is not a release version.
+func OlderRelease(a, b string) bool {
+	va, errA := release.ParseVersion(a)
+	vb, errB := release.ParseVersion(b)
+	return errA == nil && errB == nil && release.Compare(va, vb) < 0
+}
+
 // ErrNoReleaseTarget: the device has no release to move to (nothing registered for its ring,
 // every candidate withdrawn or blocked, or a pin that is not offerable), so there is nothing to
 // update now.
@@ -638,7 +685,8 @@ var ErrNoReleaseTarget = conflictf("the device has no release to update to")
 // UpdateDeviceNowAudited is the operator's "Update now" (ADR 0041 decisions 3 and 4): it queues
 // an update_agent command with the device's target version through the command queue, so the
 // agent asks at once and ignores its update window (it still waits until it is idle).
-// ErrNoReleaseTarget when the device has no target. An empty idempotencyKey gets a fresh one.
+// ErrNoReleaseTarget when the device has no target, or one older than the version it runs, which
+// GET /release never offers. An empty idempotencyKey gets a fresh one.
 func (s *Store) UpdateDeviceNowAudited(ctx context.Context, scope Scope, deviceID, idempotencyKey string, actor AuditActor) (QueueResult, error) {
 	if err := scope.check(); err != nil {
 		return QueueResult{}, err
@@ -664,7 +712,7 @@ func (s *Store) UpdateDeviceNowAudited(ctx context.Context, scope Scope, deviceI
 			return err
 		}
 		t, ok := releaseTarget(rels, dev.UpdateRing, dev.TargetVersion, blocked)
-		if !ok {
+		if !ok || OlderRelease(t.Version, dev.AgentVersion) {
 			return ErrNoReleaseTarget
 		}
 		out, err = queueUpdateAgent(tx, dev, t.Version, idempotencyKey, actor)

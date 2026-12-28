@@ -294,7 +294,7 @@ func TestDeviceAgentUpdatesBlock(t *testing.T) {
 	b = block("KIOSK-WAIT-01")
 	mustContain(t, "held", b, "Held by its pin.", "Pinned to 1.3.9, which was withdrawn", `<option value="1.3.9" selected>1.3.9 (withdrawn)</option>`, "The pin holds this device")
 	b = block("NEW-EXAM-6")
-	mustContain(t, "not seen", b, "NOT SEEN", "has not reported an update state")
+	mustContain(t, "not seen", b, "NOT SEEN", "reports no update state")
 
 	// A pin change is not a retry: the block stands and the button stays.
 	bench := e.dev["TECH-BENCH-07"]
@@ -374,6 +374,86 @@ func TestDeviceAgentUpdatesBlock(t *testing.T) {
 	// The Commands tab words update_agent; an agent without a release key says what to do instead.
 	failUpdateCommands(t, e, dev)
 	mustContain(t, "self-update off", e.page("/devices/"+dev+"/settings", 200), "No self-update.", "This agent was built without a release key; update it with your RMM.")
+}
+
+// The updates lab drill, steps 4 and 5: the page says that a newer release is on offer before the agent has
+// asked for it, and does not queue an Update now that can never do anything.
+func TestDeviceUpdateBlockSaysWhatIsOnOffer(t *testing.T) {
+	t.Parallel()
+	e, _ := updatesEnv(t, nil, nil)
+	e.login()
+	rel := e.svc.Fleet.Releases
+	id := e.dev["DR-OFFICE-PC"] // runs 1.4.2, state updated
+	const offered = "Release 1.5.0 is offered to this device, and its agent has not reported on it."
+	block := func() string {
+		return regexp.MustCompile(`(?s)<section class="stack" id="agent-updates".*?</section>`).FindString(e.page("/devices/"+id+"/settings", 200))
+	}
+	pin := func(v string) {
+		t.Helper()
+		if res, _ := e.post("/ui/devices/"+id+"/update/pin", url.Values{"version": {v}}, false); !strings.Contains(res.Header.Get("Location"), "cmd=upd_") {
+			t.Fatalf("pin %s: %s", v, res.Header.Get("Location"))
+		}
+	}
+	if b := block(); strings.Contains(b, "is offered to this device") {
+		t.Errorf("an offer is claimed at the target:\n%s", b)
+	}
+	pin("1.5.0")
+	mustContain(t, "newer", block(), "UPDATED", offered, nowButton)
+	// Reported on already: no such sentence.
+	res := regexp.MustCompile(`(?s)<section class="stack" id="agent-updates".*?</section>`).FindString(e.page("/devices/"+e.dev["FRONTDESK-01"]+"/settings", 200))
+	if strings.Contains(res, "is offered to this device") {
+		t.Errorf("the offer is repeated for a release the agent has reported on:\n%s", res)
+	}
+	// It runs a newer version than its pin.
+	set := func(q string, args ...any) {
+		t.Helper()
+		if err := e.st.Write(context.Background(), func(tx *store.Tx) error { _, err := tx.Exec(q, args...); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(`UPDATE devices SET agent_version = '1.6.0' WHERE id = ?`, id)
+	b := block()
+	if strings.Contains(b, "at once with Update now") {
+		t.Error("the disabled button is recommended")
+	}
+	mustContain(t, "older", b, `disabled aria-describedby="upd-now-help">Update now</button>`, "The device runs 1.6.0, newer than its target 1.5.0. Agents never go back to an older version")
+	if strings.Contains(b, nowButton) || strings.Contains(b, "is offered to this device") {
+		t.Errorf("an update to an older version is offered:\n%s", b)
+	}
+	// A page loaded before that still has the button: the post is refused, nothing is queued.
+	if res, _ := e.post("/ui/devices/"+id+"/update/now", url.Values{"key": {"ui-older"}}, false); strings.Contains(res.Header.Get("Location"), "cmd=upd_now") {
+		t.Errorf("an Update now to an older version was queued: %s", res.Header.Get("Location"))
+	}
+	// A development build is never answered with a release.
+	set(`UPDATE devices SET agent_version = 'v1.4.2-3-gabc' WHERE id = ?`, id)
+	b = block()
+	mustContain(t, "development build", b, "which never updates itself")
+	if strings.Contains(b, nowButton) || strings.Contains(b, "is offered to this device") {
+		t.Errorf("an update of a development build is offered:\n%s", b)
+	}
+	// At its target without any report: nothing is on offer.
+	set(`UPDATE devices SET agent_version = '1.5.0' WHERE id = ?`, id)
+	set(`DELETE FROM device_update_state WHERE device_id = ?`, id)
+	if b = block(); strings.Contains(b, "is offered to this device") {
+		t.Errorf("an offer is claimed at the target without a report:\n%s", b)
+	}
+	// An agent built without self-update never asks.
+	set(`UPDATE devices SET agent_version = '1.4.2' WHERE id = ?`, id)
+	mustContain(t, "never reported", block(), "NOT SEEN", offered)
+	if res, _ := e.post("/ui/devices/"+id+"/update/now", url.Values{"key": {"ui-off"}}, false); !strings.Contains(res.Header.Get("Location"), "cmd=upd_now") {
+		t.Fatalf("update now: %s", res.Header.Get("Location"))
+	}
+	e.svc.Fleet.Releases = nil // updates off in this console
+	if b = block(); strings.Contains(b, "is offered to this device") {
+		t.Errorf("an offer is claimed while updates are off:\n%s", b)
+	}
+	e.svc.Fleet.Releases = rel
+	failUpdateCommands(t, e, id)
+	b = block()
+	mustContain(t, "self-update off", b, "No self-update.")
+	if strings.Contains(b, "is offered to this device") {
+		t.Errorf("an agent without self-update is said to ask for its release:\n%s", b)
+	}
 }
 
 // The device page's Retry when an Update now of the same version is still queued: the retry
@@ -504,13 +584,26 @@ func countAudits(t *testing.T, e *env, action, objectID string) int {
 func TestDeviceAgentUpdatesByRoleAndUpdatesOff(t *testing.T) {
 	t.Parallel()
 	e, _ := updatesEnv(t, nil, nil)
+	if err := e.st.Write(context.Background(), func(tx *store.Tx) error { // a newer release on offer, not reported on yet
+		_, err := tx.Exec(`UPDATE devices SET target_version = '1.5.0' WHERE id = ?`, e.dev["DR-OFFICE-PC"])
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const offered, atOnce = "asks about once an hour", "or at once with Update now"
 	e.signInAs("upd-ro", "read_only", nil)
+	if b := e.page("/devices/"+e.dev["DR-OFFICE-PC"]+"/settings", 200); !strings.Contains(b, offered) || strings.Contains(b, atOnce) {
+		t.Error("a read-only account is told to use a button it does not have, or not told of the offer")
+	}
 	b := e.page("/devices/"+e.dev["TECH-BENCH-07"]+"/settings", 200)
 	mustContain(t, "read only", b, "Agent updates", "Pinning a version needs the admin role.", "Update now and Retry update need the operator role.")
 	if strings.Contains(b, nowButton) || strings.Contains(b, ">Retry update</button>") || strings.Contains(b, ">Save pin</button>") {
 		t.Error("a read-only account is offered an update control")
 	}
 	e.signInAs("upd-op", "operator", nil)
+	if b := e.page("/devices/"+e.dev["DR-OFFICE-PC"]+"/settings", 200); !strings.Contains(b, atOnce) {
+		t.Error("an operator is not told of Update now")
+	}
 	b = e.page("/devices/"+e.dev["FRONTDESK-01"]+"/settings", 200)
 	if !strings.Contains(b, nowButton) || strings.Contains(b, ">Save pin</button>") {
 		t.Error("an operator gets Update now but not the pin")

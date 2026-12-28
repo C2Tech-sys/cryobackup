@@ -114,7 +114,7 @@ After the next scan the release is registered on the **pilot** ring. The Release
 version first, with its ring (pilot or stable), its notes, and how many of the devices it applies to are in each update state.
 Files in `releases_dir` that were refused are listed with their reason (section 9). Opening a release lists its rollout by device.
 
-A device's update states: **not seen** (it never reported one), **pending**, **waiting** (with `busy`, `before_backup` or
+A device's update states: **not seen** (it reports none), **pending**, **waiting** (with `busy`, `before_backup` or
 `window`), **downloading**, **verifying**, **installing**, **updated**, **failed** (with its reason), **rolled back** (with
 `not_confirmed` or `install_failed`). With releases registered, the OUTDATED state has its data: a device that runs an older
 version than its target is OUTDATED; its alarm stays off unless the existing override turns it on.
@@ -167,7 +167,7 @@ The device page shows the state and its reason; the PC's Event Log (source `Cryo
 
 | state, reason | what it means | what to do |
 | --- | --- | --- |
-| not seen | the device never reported an update state: an agent without the updater (older than 0.5.0), or one built without the trust anchors, or self-update off on it | run the RMM wrapper with a self-updating MSI; check `agent.log` for "self-update is off" |
+| not seen | the device reports no update state. On a self-updating agent that is normal while nothing is on offer to it, also after a release it refused was withdrawn. Otherwise: an agent without the updater (older than 0.5.0), one built without the trust anchors, or self-update off on it | nothing while no newer release is offered. With one on offer, wait an hour or press **Update now**; if it stays, run the RMM wrapper with a self-updating MSI and check `agent.log` for "self-update is off" |
 | pending | the agent knows its target and has not started | wait for its next check-in, or **Update now** |
 | waiting, `busy` | a backup, restore or forget runs | nothing; it installs when the agent is idle |
 | waiting, `before_backup` | a scheduled backup is due within 30 minutes | nothing; it installs after the backup |
@@ -178,7 +178,7 @@ The device page shows the state and its reason; the PC's Event Log (source `Cryo
 | failed, `signature_invalid` / `manifest_invalid` | the signature does not verify, or the signed manifest is not valid | sign the release again; never edit a signed manifest |
 | failed, `authenticode_invalid` | the MSI's Authenticode signature does not verify on the PC (also a revocation check that cannot complete; tried again later) | check the signature and the PC's access to the CA's revocation servers |
 | failed, `publisher_mismatch` | the MSI is signed, but not by the publisher built into the agent | a new code-signing certificate with another CN or O: build a release with the new publisher and push it through the RMM wrapper once |
-| failed, `downgrade_refused` | the target is not newer than the running version | pin a newer version, or publish a higher version |
+| failed, `downgrade_refused` | the target is not newer than the running version. Rarely seen: the console does not offer such a release, and the device page says so and disables **Update now** | pin a newer version, or publish a higher version |
 | failed, `unsupported_os` | the PC's Windows build is below the manifest's minimum | upgrade Windows, or pin the device to the release it runs |
 | failed, `disk_full` | no room to stage the MSI and the rollback copy | free space on the system drive; it is tried again |
 | failed, `install_failed` | msiexec failed (exit code on the device page and in Event 1035); the old version still runs | read `update-install-<version>.log`; **Update now** after fixing the cause |

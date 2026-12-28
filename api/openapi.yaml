@@ -1395,8 +1395,8 @@ paths:
         ADR 0041 decision 6: the device's running version, ring, pin and target (the pin, else
         the newest release its ring sees that is neither withdrawn nor rolled back on it), why a
         pinned device is offered nothing (`held`: pin_unregistered, pin_withdrawn, pin_blocked,
-        with `held_text`), the update state the agent last reported (`not_seen` when it never
-        reported one) with its reason in words, and the releases that rolled back on it and wait
+        with `held_text`), the update state the agent last reported (`not_seen` when it
+        reports none) with its reason in words, and the releases that rolled back on it and wait
         for a retry. `updates_enabled` is false while agent updates are off (no `releases_dir`).
         Read-only role and up, inside the caller's customer scope (404 outside it).
       x-min-role: RO
@@ -1632,8 +1632,8 @@ paths:
       description: |
         Every device the release applies to (its target, a device that reported about it, or one
         it rolled back on), by hostname, with ring, pin, running version, update state and reason
-        in words, attempt, since and when it last reported; `not_seen` when the device never
-        reported about this release. 404 for a version that is not registered. Admin role, all
+        in words, attempt, since and when it last reported; `not_seen` when the device
+        reports nothing about this release. 404 for a version that is not registered. Admin role, all
         customers.
       x-min-role: AD
       parameters:

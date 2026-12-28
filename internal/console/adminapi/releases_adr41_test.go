@@ -278,6 +278,20 @@ func TestDeviceUpdateRoutes(t *testing.T) {
 	if u.Pin != "1.5.0" || u.Target != "1.5.0" || u.Held != "" || u.State != "not_seen" || u.StateText != "Not seen" || len(u.Blocked) != 0 {
 		t.Fatalf("pinned device %+v", u)
 	}
+	// Running something newer than its target, it is offered nothing, and Update now says that.
+	running := func(v string) {
+		t.Helper()
+		if err := e.st.AgentUpsertPresence(context.Background(), dev, store.Presence{ReceivedAt: e.clk.Now(), ServiceState: "idle", AgentVersion: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	was := u.AgentVersion
+	running("1.6.0")
+	b = e.wantStatus("POST", base+"/now", owner, nil, http.StatusConflict)
+	if _, reason, detail := m4Reason(t, b); reason != "no_release_target" || !strings.Contains(detail, "runs 1.6.0, newer than its target 1.5.0") {
+		t.Fatalf("update now to an older target: %s", b)
+	}
+	running(was)
 	// Update now queues update_agent; the same key replays it, a new one coalesces with it.
 	wakes, mu := e.wakes()
 	res, body := e.req("POST", base+"/now", owner, nil, "Idempotency-Key", "now-1")

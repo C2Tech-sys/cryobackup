@@ -75,6 +75,9 @@ type State struct {
 	Status *api.UpdateStatus `json:"status,omitempty"`
 	// Reported: a heartbeat carrying exactly Status was accepted.
 	Reported bool `json:"reported,omitempty"`
+	// Unverified: Status says failed for a release whose manifest did not
+	// verify. That is no attempt: it counts none and holds none back.
+	Unverified bool `json:"unverified,omitempty"`
 	// NextAttempt: a failed attempt is not repeated by a normal check before it.
 	NextAttempt time.Time `json:"next_attempt,omitempty"`
 	// Forced is the version an update_agent command asked for: its attempt

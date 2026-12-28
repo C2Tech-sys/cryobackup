@@ -114,7 +114,7 @@ var updateNotices = map[string]CauseView{
 	"upd_retry":           {Class: ClassOK, Title: "Retry requested.", Text: "The release is offered to the device again and the agent was asked to check now."},
 	"err_upd_off":         {Class: ClassWarn, Title: "Not changed.", Text: updatesOffText},
 	"err_upd_pin":         {Class: ClassCrit, Title: "Not pinned.", Text: "Pin a registered release that is not withdrawn, or choose Follow ring."},
-	"err_upd_no_target":   {Class: ClassWarn, Title: "Nothing to update to.", Text: "No release is offered to this device: none is registered for its ring, every one is withdrawn or rolled back here, or its pin is not offered."},
+	"err_upd_no_target":   {Class: ClassWarn, Title: "Nothing to update to.", Text: "No release is offered to this device: none is registered for its ring, every one is withdrawn or rolled back here, its pin is not offered, or the device already runs a newer version."},
 	"err_upd_not_blocked": {Class: ClassInfo, Title: "Nothing to retry.", Text: "That release did not roll back on this device. Use Update now to ask it to update."},
 	"err_upd_key":         {Class: ClassWarn, Title: "Not retried.", Text: "This form was already used for another action, so nothing was changed. Press Retry update on this page."},
 }
@@ -228,7 +228,7 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 	u := info.Status
 	v.State = updateChip("upd-state", u.State)
 	if u.State == store.UpdateNotSeen {
-		v.StateText = "The agent has not reported an update state: it has had nothing to update, or it is an agent without self-update."
+		v.StateText = "The agent reports no update state: it has had nothing to update, or it is an agent without self-update."
 	} else {
 		v.StateText = "Release " + u.TargetVersion + ", attempt " + strconv.Itoa(u.Attempt)
 		if why := state.UpdateReasonWordsExit(u.Reason, u.InstallExitCode); why != "" {
@@ -305,13 +305,26 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 
 	v.NowAction, v.NowKey = "/ui/devices/"+dev.ID+"/update/now", newUIKey()
 	current := info.Target != "" && info.Target == info.AgentVersion
-	v.CanNow = !v.Off && !v.Retired && p.Role >= auth.RoleOperator && info.Target != "" && !current
+	older := store.OlderRelease(info.Target, info.AgentVersion)
+	devBuild := info.AgentVersion != "" && !release.IsRelease(info.AgentVersion) // GET /release answers it with nothing
+	v.CanNow = !v.Off && !v.Retired && p.Role >= auth.RoleOperator && info.Target != "" && !current && !older && !devBuild
+	if !v.Off && !v.Retired && !v.SelfUpdateOff && store.OlderRelease(info.AgentVersion, info.Target) && (u.State == store.UpdateNotSeen || u.TargetVersion != info.Target) {
+		v.StateText += " Release " + info.Target + " is offered to this device, and its agent has not reported on it. An agent that updates itself asks about once an hour"
+		if v.CanNow {
+			v.StateText += ", or at once with Update now"
+		}
+		v.StateText += "."
+	}
 	switch {
 	case v.Off || v.Retired:
 	case p.Role < auth.RoleOperator:
 		v.ActionsWhy = "Update now and Retry update need the operator role."
 	case current:
 		v.NowWhy = "The device already runs its target, " + info.Target + ": there is nothing to update to."
+	case older:
+		v.NowWhy = adminapi.OlderTargetText(info.Target, safeVersion(info.AgentVersion))
+	case info.Target != "" && devBuild:
+		v.NowWhy = "The device runs a development build (" + safeVersion(info.AgentVersion) + "), which never updates itself: install a release with the RMM installer."
 	case info.Target == "" && v.Held == "":
 		v.NowWhy = "No release is offered to this device's ring yet, so there is nothing to update to."
 	case info.Target == "":

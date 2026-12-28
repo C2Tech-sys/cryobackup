@@ -218,9 +218,24 @@ func TestHeartbeatStoresTheUpdateStateAndBlocksARollback(t *testing.T) {
 	if err != nil || info.Status.State != "waiting" || info.Status.Reason != "window" || !info.Status.Since.Equal(since) {
 		t.Fatalf("after waiting: %+v %v", info, err)
 	}
-	beat(nil) // absent: left as it is
-	if info, _ = e.st.DeviceUpdateStatus(ctx, store.ScopeAll(), e.dev); info.Status.State != "waiting" {
-		t.Fatalf("a heartbeat without update changed the state: %+v", info.Status)
+	// Absent: the agent has nothing to report any more (its release was withdrawn). A final result stays, an
+	// install's outcome is still to come, and anything else would be wrong for good on the page and in the digest.
+	for _, tc := range []struct {
+		state  api.UpdateState
+		reason api.UpdateReason
+		want   string
+	}{
+		{api.UpdateWaiting, api.UpdateReasonWindow, store.UpdateNotSeen},
+		{api.UpdateFailed, api.UpdateReasonUnknownKey, store.UpdateNotSeen},
+		{api.UpdatePending, "", store.UpdateNotSeen},
+		{api.UpdateInstalling, "", "installing"},
+		{api.UpdateUpdated, "", "updated"},
+	} {
+		beat(&api.UpdateStatus{TargetVersion: "0.5.0", State: tc.state, Reason: tc.reason, Since: since, Attempt: 1})
+		beat(nil)
+		if info, _ = e.st.DeviceUpdateStatus(ctx, store.ScopeAll(), e.dev); info.Status.State != tc.want {
+			t.Fatalf("%s, then a heartbeat without update: %q, want %q", tc.state, info.Status.State, tc.want)
+		}
 	}
 	// An invalid update status is refused by the api type before anything is stored.
 	e.clk.Advance(time.Minute)

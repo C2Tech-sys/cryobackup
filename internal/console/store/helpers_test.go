@@ -107,7 +107,7 @@ func seed(t *testing.T) *world {
 func enrollInput(token, host string) EnrollInput {
 	return EnrollInput{
 		TokenHash: sha256Hex(token), Nonce: "nonce-" + host, Hostname: host, OSVersion: "Windows 11 Pro", Arch: "amd64",
-		DeviceClass: "desktop", AgentVersion: "1.4.2", ResticVersion: "0.19.1",
+		DeviceClass: "desktop", AgentVersion: "0.4.2", ResticVersion: "0.19.1",
 		DeviceTokenHash:     sha256Hex("device-token-" + host),
 		GatewayPasswordHash: fixtureBcrypt, GatewaySecretWrapped: []byte("wrapped-gateway-" + host),
 		RepoKeyWrapped: []byte("wrapped-repo-" + host), WrapAlg: "aes-256-gcm+hkdf-sha256/v1", MasterKeyID: "test-key",
@@ -122,7 +122,7 @@ func (w *world) enroll(token, host string) EnrollResult {
 // heartbeat reports the device as seen "now" and idle, which also confirms enrollment.
 func (w *world) heartbeat(deviceID string) {
 	w.t.Helper()
-	ok(w.t, w.s.AgentUpsertPresence(w.ctx, deviceID, Presence{ReceivedAt: w.clk.Now(), ServiceState: "idle", AgentVersion: "1.4.2"}))
+	ok(w.t, w.s.AgentUpsertPresence(w.ctx, deviceID, Presence{ReceivedAt: w.clk.Now(), ServiceState: "idle", AgentVersion: "0.4.2"}))
 }
 
 // runInput builds a finished successful backup run ending at end (device time).
