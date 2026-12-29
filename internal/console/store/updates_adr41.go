@@ -354,7 +354,8 @@ func rolloutWorld(tx *Tx, scope Scope) ([]AgentRelease, []rolloutInput, error) {
 }
 
 // rolloutOf is the rollout of one release: every device whose target it is, that reported an
-// update state about it, or that is blocked on it.
+// update state about it, that is blocked on it, or that runs it (also a withdrawn or older one,
+// whichever way it was installed).
 func rolloutOf(rel AgentRelease, offerable []AgentRelease, devs []rolloutInput) []RolloutDevice {
 	var out []RolloutDevice
 	for _, d := range devs {
@@ -376,7 +377,7 @@ func rolloutOf(rel AgentRelease, offerable []AgentRelease, devs []rolloutInput) 
 		default:
 			row.Status = UpdateStatus{State: UpdateNotSeen}
 		}
-		if row.Target || row.Blocked || row.Status.State != UpdateNotSeen {
+		if row.Target || row.Blocked || row.Running || row.Status.State != UpdateNotSeen {
 			out = append(out, row)
 		}
 	}
@@ -410,9 +411,11 @@ func (s *Store) ListReleases(ctx context.Context, scope Scope) ([]ReleaseSummary
 		for _, r := range all {
 			sum := ReleaseSummary{AgentRelease: r, States: map[string]int{}}
 			for _, d := range rolloutOf(r, offerable, devs) {
-				sum.States[d.Status.State]++
 				if d.Running {
 					sum.Running++
+				}
+				if d.Target || d.Status.State != UpdateNotSeen { // a blocked one has a state
+					sum.States[d.Status.State]++
 				}
 			}
 			out = append(out, sum)
@@ -434,7 +437,8 @@ func newerVersion(a, b string) bool {
 }
 
 // ReleaseRollout lists the devices inside scope that a release applies to, by hostname: every
-// device whose target it is, that reported an update state about it, or that is blocked on it,
+// device whose target it is, that reported an update state about it, that is blocked on it, or
+// that runs it,
 // each with its state ("not_seen" when it never reported about this release). ErrNotFound when
 // the version is not registered.
 func (s *Store) ReleaseRollout(ctx context.Context, scope Scope, version string) ([]RolloutDevice, error) {

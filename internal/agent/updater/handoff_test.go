@@ -642,7 +642,7 @@ func TestUnverifiedAnswerKeepsAVerifiedTarget(t *testing.T) {
 	// it may have been withdrawn.
 	f.host.due = false
 	f.u.Advance(ctx)
-	f.wantState(api.UpdateWaiting, api.UpdateReasonBeforeBackup)
+	f.wantState(api.UpdatePending, "")
 	f.console.offer(t, f.key, manifestFor(testTarget, f.msi), f.msi)
 	f.clock.Add(time.Minute)
 	f.u.Advance(ctx)

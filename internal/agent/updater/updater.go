@@ -526,8 +526,15 @@ func (u *Updater) jittered() time.Duration {
 // of the two checks). 204 means nothing newer. A transport failure changes
 // no status: the next check asks again.
 func (u *Updater) Check(ctx context.Context, forced bool) {
+	if err := u.check(ctx, forced); err != nil && ctx.Err() == nil {
+		u.o.Log.Warn("self-update: release check failed; asking again at the next check", "err", err.Error())
+	}
+}
+
+// check is Check without the log line of a console that did not answer.
+func (u *Updater) check(ctx context.Context, forced bool) error {
 	if !u.o.Mode.On || u.o.Passive {
-		return
+		return nil
 	}
 	// A confirmed hand-off still missing its rollback copy is finished
 	// first; until it is, nothing new is looked for (it could not be handed
@@ -537,13 +544,10 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 	busy := u.installing != nil || u.confirming != nil || u.retryStartup
 	u.mu.Unlock()
 	if busy {
-		return // a hand-off is under way, or its record unread: nothing new is looked for
+		return nil // a hand-off is under way, or its record unread: nothing new is looked for
 	}
 	resp, ok, err := u.o.Console.GetRelease(ctx, u.o.Trust.Version)
 	if err != nil {
-		if ctx.Err() != nil {
-			return
-		}
 		var ue *uplink.Error
 		if errors.As(err, &ue) && ue.Status == http.StatusNotFound {
 			u.mu.Lock()
@@ -552,10 +556,9 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 				u.o.Log.Info("self-update: the console does not offer releases (no release route)")
 			}
 			u.mu.Unlock()
-			return
+			return nil
 		}
-		u.o.Log.Warn("self-update: release check failed; asking again at the next check", "err", err.Error())
-		return
+		return err
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -563,12 +566,12 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 	u.offered, u.offeredAt = "", u.now()
 	if !ok {
 		u.nothingNewerLocked()
-		return
+		return nil
 	}
 	m, verr := release.Verify(u.o.Trust.Keys, resp.Manifest, resp.Signature)
 	if verr != nil {
 		u.unverifiedLocked(resp.Version, api.ReleaseFailureReason(verr), forced)
-		return
+		return nil
 	}
 	u.verifyFails, u.verifyNext = 0, time.Time{}
 	u.offered = m.Version
@@ -578,11 +581,11 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 	isForced := forced || u.st.Forced == m.Version
 	attempt, skip := u.attemptLocked(m.Version, isForced)
 	if skip {
-		return
+		return nil
 	}
 	if reason := u.firstCheckLocked(m); reason != "" {
 		u.failLocked(m.Version, reason, attempt, nil)
-		return
+		return nil
 	}
 	if why, refused := u.st.RolledBack[m.Version]; refused {
 		// ADR 0041 decision 5: not installed again until the operator retries.
@@ -590,7 +593,7 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 		if cur := u.st.Status; cur == nil || cur.TargetVersion != m.Version || cur.State != api.UpdateRolledBack {
 			u.setLocked(m.Version, api.UpdateRolledBack, why, max(attempt-1, 1), nil)
 		}
-		return
+		return nil
 	}
 	art, _ := m.MSI()
 	if t := u.target; t != nil && t.m.Version == m.Version && t.art == art {
@@ -607,6 +610,7 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 		}
 		u.setLocked(m.Version, api.UpdatePending, "", attempt, nil)
 	}
+	return nil
 }
 
 // unverifiedVersion names a release in the log, the Event Log and the status
@@ -772,7 +776,7 @@ func (u *Updater) Advance(ctx context.Context) {
 		u.wait(t, api.UpdateReasonWindow, attempt)
 		return
 	}
-	if !u.stillOffered(ctx, t) {
+	if !u.stillOffered(ctx, t, attempt) {
 		return
 	}
 	// The decision to install: no new run starts from here until the
@@ -792,7 +796,7 @@ func (u *Updater) Advance(ctx context.Context) {
 // before the install. No answer is no: a version that cannot reach the
 // console would not be confirmed either. It is asked for again after
 // offerRetry.
-func (u *Updater) stillOffered(ctx context.Context, t *target) bool {
+func (u *Updater) stillOffered(ctx context.Context, t *target, attempt int) bool {
 	within := func(since time.Time, d time.Duration) bool { // false also when the clock was set back
 		age := u.now().Sub(since)
 		return age >= 0 && age < d
@@ -800,11 +804,14 @@ func (u *Updater) stillOffered(ctx context.Context, t *target) bool {
 	u.mu.Lock()
 	fresh, asked := within(u.offeredAt, offerFresh), within(u.reaskedAt, offerRetry)
 	u.mu.Unlock()
+	var err error
 	if !fresh {
 		if asked {
 			return false
 		}
-		u.Check(ctx, false)
+		if err = u.check(ctx, false); ctx.Err() != nil {
+			return false // stopping
+		}
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -814,9 +821,16 @@ func (u *Updater) stillOffered(ctx context.Context, t *target) bool {
 	if u.offered == t.m.Version && within(u.offeredAt, offerFresh) {
 		return true
 	}
+	// Not "waiting" with the reason of a wait that is over.
+	u.setLocked(t.m.Version, api.UpdatePending, "", attempt, nil)
 	if !fresh {
 		u.reaskedAt = u.now()
-		u.o.Log.Warn("self-update: ready to install, but the console did not confirm that it still offers the release; not installing", "target", t.m.Version, "retry_after_s", int(offerRetry/time.Second))
+		why := "it answered without it"
+		if err != nil {
+			why = err.Error()
+		}
+		u.o.Log.Warn("self-update: ready to install, but the console did not confirm that it still offers the release; not installing", "target", t.m.Version,
+			"retry_after_s", int(offerRetry/time.Second), "err", why)
 	}
 	return false
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,7 +51,8 @@ func TestAWaitingReleaseIsAskedForAgainBeforeTheInstall(t *testing.T) {
 		f.console.set(func(c *fakeConsole) { c.status = http.StatusServiceUnavailable })
 		f.u.Advance(ctx)
 		notInstalled(t, f)
-		// One question every five minutes, not one per step.
+		since := f.wantState(api.UpdatePending, "").Since // the wait for the window is over
+		// One question every five minutes, not one per step, and one line for each.
 		for range 20 {
 			f.clock.Add(time.Minute)
 			f.u.Advance(ctx)
@@ -58,7 +60,16 @@ func TestAWaitingReleaseIsAskedForAgainBeforeTheInstall(t *testing.T) {
 		notInstalled(t, f)
 		if n := requests(f); n < 5 || n > 7 {
 			t.Fatalf("%d release requests in 20 minutes", n)
+		} else if l := strings.Count(f.log.String(), "level=WARN"); l != n-1 {
+			t.Fatalf("%d warnings for %d questions without an answer", l, n-1)
 		}
+		if s := f.wantState(api.UpdatePending, ""); !s.Since.Equal(since) || s.Attempt != 1 {
+			t.Fatalf("the status moved: %+v", *s)
+		}
+		f.host.window = false
+		f.u.Advance(ctx)
+		f.wantState(api.UpdateWaiting, api.UpdateReasonWindow)
+		f.host.window = true
 		f.console.set(func(c *fakeConsole) { c.status = 0 })
 		f.clock.Add(5 * time.Minute)
 		f.u.Advance(ctx)
@@ -85,6 +96,23 @@ func TestAWaitingReleaseIsAskedForAgainBeforeTheInstall(t *testing.T) {
 		if n := requests(f); n != 2 {
 			t.Fatalf("%d release requests, want 2", n)
 		}
+	})
+	t.Run("the agent stops", func(t *testing.T) {
+		f := waiting(t)
+		stopped, cancel := context.WithCancel(ctx)
+		cancel()
+		f.u.Advance(stopped)
+		notInstalled(t, f)
+		if strings.Contains(f.log.String(), "level=WARN") {
+			t.Fatalf("a stop is no answer of the console:\n%s", f.log)
+		}
+	})
+	t.Run("Update now ignores the window", func(t *testing.T) {
+		f := waiting(t)
+		f.host.window = false
+		f.u.Check(ctx, true)
+		f.u.Advance(ctx)
+		f.wantState(api.UpdateInstalling, "")
 	})
 	t.Run("the clock was set back", func(t *testing.T) {
 		f := waiting(t)
