@@ -638,7 +638,13 @@ func TestUnverifiedAnswerKeepsAVerifiedTarget(t *testing.T) {
 		t.Fatalf("an unverified answer reset the verified attempt: target %v forced %q next %v", f.u.target != nil, f.u.st.Forced, f.u.st.NextAttempt)
 	}
 	f.u.mu.Unlock()
+	// The console must offer the release itself again before it is installed:
+	// it may have been withdrawn.
 	f.host.due = false
+	f.u.Advance(ctx)
+	f.wantState(api.UpdateWaiting, api.UpdateReasonBeforeBackup)
+	f.console.offer(t, f.key, manifestFor(testTarget, f.msi), f.msi)
+	f.clock.Add(time.Minute)
 	f.u.Advance(ctx)
 	f.wantState(api.UpdateInstalling, "")
 }

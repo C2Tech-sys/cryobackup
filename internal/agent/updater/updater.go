@@ -143,7 +143,10 @@ type Updater struct {
 	installing *Handoff // the old agent's hand-off in progress (its id)
 	confirming *Handoff // the new agent's hand-off, waiting for its first accepted check-in
 	lastWait   api.UpdateReason
-	routeGone  bool // the console has no release route (logged once)
+	routeGone  bool      // the console has no release route (logged once)
+	offered    string    // the verified version of the console's last answer, "" for none
+	offeredAt  time.Time // when it answered
+	reaskedAt  time.Time // when it was last asked again before an install, in vain
 	// A response that failed release.Verify has its own backoff: what the
 	// console says unsigned never drives the attempt bookkeeping.
 	verifyFails int
@@ -557,6 +560,7 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.routeGone = false
+	u.offered, u.offeredAt = "", u.now()
 	if !ok {
 		u.nothingNewerLocked()
 		return
@@ -567,6 +571,7 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 		return
 	}
 	u.verifyFails, u.verifyNext = 0, time.Time{}
+	u.offered = m.Version
 	if forced {
 		u.st.Forced = m.Version
 	}
@@ -588,12 +593,11 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 		return
 	}
 	art, _ := m.MSI()
-	prev := u.target
-	t := &target{m: m, art: art, forced: isForced}
-	if prev != nil && prev.m.Version == m.Version && prev.art == art {
-		t.staged, t.signed = prev.staged, prev.signed
+	if t := u.target; t != nil && t.m.Version == m.Version && t.art == art {
+		t.m, t.forced = m, isForced // the same target: Advance may be at work on it
+	} else {
+		u.target = &target{m: m, art: art, forced: isForced}
 	}
-	u.target = t
 	cur := u.st.Status
 	if cur == nil || cur.TargetVersion != m.Version || cur.State == api.UpdateFailed ||
 		cur.State == api.UpdateRolledBack || cur.State == api.UpdateUpdated {
@@ -768,6 +772,9 @@ func (u *Updater) Advance(ctx context.Context) {
 		u.wait(t, api.UpdateReasonWindow, attempt)
 		return
 	}
+	if !u.stillOffered(ctx, t) {
+		return
+	}
 	// The decision to install: no new run starts from here until the
 	// hand-off is done or has failed.
 	if !u.o.Host.Hold() {
@@ -778,6 +785,46 @@ func (u *Updater) Advance(ctx context.Context) {
 		u.o.Host.Release()
 	}
 }
+
+// stillOffered: the console offers t now. A device can wait with a release
+// until its next check an hour later, and the operator can withdraw it
+// meanwhile, so an answer older than offerFresh is asked for again right
+// before the install. No answer is no: a version that cannot reach the
+// console would not be confirmed either. It is asked for again after
+// offerRetry.
+func (u *Updater) stillOffered(ctx context.Context, t *target) bool {
+	within := func(since time.Time, d time.Duration) bool { // false also when the clock was set back
+		age := u.now().Sub(since)
+		return age >= 0 && age < d
+	}
+	u.mu.Lock()
+	fresh, asked := within(u.offeredAt, offerFresh), within(u.reaskedAt, offerRetry)
+	u.mu.Unlock()
+	if !fresh {
+		if asked {
+			return false
+		}
+		u.Check(ctx, false)
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.target != t {
+		return false // withdrawn, or another release: the next step takes it
+	}
+	if u.offered == t.m.Version && within(u.offeredAt, offerFresh) {
+		return true
+	}
+	if !fresh {
+		u.reaskedAt = u.now()
+		u.o.Log.Warn("self-update: ready to install, but the console did not confirm that it still offers the release; not installing", "target", t.m.Version, "retry_after_s", int(offerRetry/time.Second))
+	}
+	return false
+}
+
+const (
+	offerFresh = time.Minute     // how old the console's answer may be at the install
+	offerRetry = 5 * time.Minute // between two questions the console did not answer with the release
+)
 
 func (u *Updater) attempt() int {
 	u.mu.Lock()
