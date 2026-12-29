@@ -133,12 +133,15 @@ type target struct {
 type Updater struct {
 	o Options
 
+	flushMu   sync.Mutex // held through a flush of the install; never taken under mu
+	flushKey  string     // the hand-off and phase flushed last
+	flushLeft int        // tries left for it
+
 	mu         sync.Mutex
 	st         State
 	target     *target
 	installing *Handoff // the old agent's hand-off in progress (its id)
 	confirming *Handoff // the new agent's hand-off, waiting for its first accepted check-in
-	flushed    string   // the hand-off whose result this process has flushed to the disk
 	lastWait   api.UpdateReason
 	routeGone  bool // the console has no release route (logged once)
 	// A response that failed release.Verify has its own backoff: what the
@@ -1355,7 +1358,7 @@ func (u *Updater) reportOld(ctx context.Context, r Handoff) {
 	if serr != nil {
 		return
 	}
-	u.flushInstall(r.ID) // an install that failed has put the old version back
+	u.flushInstall(r.ID, r.Phase) // an install that failed has put the old version back
 	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	err := u.o.Paths.clearRecord(lctx, r.ID, []Phase{r.Phase})
 	cancel()
@@ -1510,22 +1513,31 @@ func (u *Updater) clearStale(ctx context.Context, r Handoff) {
 	u.mu.Unlock()
 }
 
-// flushInstall puts what Windows Installer left on the disk, once per hand-off
-// (it is expensive, and a hand-off can stay open for days): from here on the
+// flushInstall puts what Windows Installer left on the disk: from here on the
 // guard does nothing, so a power cut must find the running version, its
-// service included. A failure does not hold the update open.
-func (u *Updater) flushInstall(id string) {
-	u.mu.Lock()
-	done := u.flushed == id
-	u.flushed = id
-	u.mu.Unlock()
-	if done {
+// service included. It is expensive and a hand-off can stay open for days, so
+// it runs once per hand-off and phase (a check-in can come before msiexec is
+// done). A second check-in waits for a flush that is running: it must not end
+// the hand-off before that. A failure does not hold the update open.
+func (u *Updater) flushInstall(id string, phase Phase) {
+	u.flushMu.Lock()
+	defer u.flushMu.Unlock()
+	if key := id + " " + string(phase); u.flushKey != key {
+		u.flushKey, u.flushLeft = key, maxFlushTries
+	}
+	if u.flushLeft == 0 {
 		return
 	}
 	if err := u.o.Tasks.PersistInstall(); err != nil {
+		u.flushLeft--
 		u.o.Log.Warn("self-update: the installed version "+notFlushed, "err", err.Error())
+		return
 	}
+	u.flushLeft = 0
 }
+
+// maxFlushTries bounds the flushes of one phase where they always fail.
+const maxFlushTries = 3
 
 // notFlushed is in the log line of every failed PersistInstall; CI's
 // selfupdate job looks for it.
@@ -1541,7 +1553,11 @@ const notFlushed = "could not be flushed to the disk"
 func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 	p := u.o.Paths
 	var prev Phase
-	u.flushInstall(mine.ID)
+	phase := Phase("")
+	if r, ok, err := p.readHandoff(); err == nil && ok {
+		phase = r.Phase
+	}
+	u.flushInstall(mine.ID, phase)
 	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	r, ok, err := p.transition(lctx, mine.ID, phasesConfirm, u.now(), func(h *Handoff) error {
 		// Only the target version confirms, and a rollback that waits for

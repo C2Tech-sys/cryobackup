@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -190,12 +191,64 @@ func TestTheInstallIsFlushedOncePerHandoff(t *testing.T) {
 	f.toInstalling()
 	f.installFailed(1603)
 	var live int
-	f.tasks.onPersistInstall = func() { live = len(f.tasks.defs) }
+	var open bool
+	f.tasks.onPersistInstall = func() {
+		live = len(f.tasks.defs)
+		_, open, _ = f.u.o.Paths.readHandoff()
+	}
 	f.u.PollInstall(context.Background())
 	f.wantState(api.UpdateFailed, api.UpdateReasonInstallFailed)
-	if n := count(f); n != 1 || live != 2 {
-		t.Fatalf("%d flushes with %d tasks registered, want 1 with both", n, live)
+	if n := count(f); n != 1 || live != 2 || !open {
+		t.Fatalf("%d flushes with %d tasks registered, record there: %v; want 1 with both and the record", n, live, open)
 	}
+
+	// Another phase or hand-off is flushed again; one that fails is tried three times.
+	f = newFixture(t)
+	for _, k := range []struct {
+		id    string
+		phase Phase
+		err   error
+		want  int
+	}{{"a", PhaseInstalling, nil, 1}, {"a", PhaseInstalled, nil, 2}, {"b", PhaseInstalled, nil, 3}, {"c", PhaseInstalled, errors.New("disk"), 6}} {
+		f.tasks.persistErr = k.err
+		for range 5 {
+			f.u.flushInstall(k.id, k.phase)
+		}
+		if n := count(f); n != k.want {
+			t.Fatalf("%s %s: %d flushes so far, want %d", k.id, k.phase, n, k.want)
+		}
+	}
+}
+
+// Two loops check in (heartbeat and command): the second must not end the
+// hand-off while the first is still flushing the install.
+func TestASecondCheckInWaitsForTheFlush(t *testing.T) {
+	f := newFixture(t)
+	f.toInstalling()
+	f.setPhase(PhaseInstalled, nil)
+	f.restart(testTarget)
+	f.u.Startup(context.Background())
+	done := make(chan struct{})
+	var once sync.Once
+	var during Phase
+	f.tasks.onPersistInstall = func() {
+		once.Do(func() {
+			go func() { defer close(done); f.u.CheckedIn(f.u.Status()) }()
+			select {
+			case <-done:
+			case <-time.After(500 * time.Millisecond):
+			}
+			if r, ok, err := f.u.o.Paths.readHandoff(); err == nil && ok {
+				during = r.Phase
+			}
+		})
+	}
+	f.u.CheckedIn(f.u.Status())
+	<-done
+	if during != PhaseInstalled {
+		t.Fatalf("the hand-off was %q while the flush was still running, want %q", during, PhaseInstalled)
+	}
+	f.wantState(api.UpdateUpdated, "")
 }
 
 func TestNothingNewerClearsAReportedFinishedState(t *testing.T) {

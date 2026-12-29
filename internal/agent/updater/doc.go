@@ -43,7 +43,8 @@
 //     Status installing.
 //  8. Install task (update-install): msiexec /i, then installing ->
 //     installed or install_failed with the exit code. The old agent, if it
-//     still runs, reports install_failed and clears the record.
+//     still runs, reports install_failed, flushes the volume and the registry
+//     (Windows Installer has put the old version back) and clears the record.
 //  9. Confirmation: the new agent finds the record naming its version (any
 //     phase but rolling_back: that it runs proves no install failure and no
 //     rollback removed it; msiexec 0, 3010 and 1641 are success) and, after
@@ -56,12 +57,12 @@
 //     for it and then decides on the record as it is then). Otherwise, with
 //     the lock held throughout: rolling_back, stop the service, msiexec /x
 //     the new MSI, msiexec /i the rollback copy, start the service, flush
-//     the volume and the registry, rolled_back, delete both tasks. A failed rollback stays rolling_back
-//     for the next run; the third failure ends in guard_failed. The agent
-//     that runs reports rolled_back (and keeps the version in its local
-//     record: a normal check never installs it again; only update_agent
-//     naming it clears it) or failed with the reason, clears the record and
-//     stays updatable.
+//     the volume and the registry, rolled_back, delete both tasks. A failed
+//     rollback stays rolling_back for the next run; the third failure ends in
+//     guard_failed. The agent that runs reports rolled_back (and keeps the
+//     version in its local record: a normal check never installs it again;
+//     only update_agent naming it clears it) or failed with the reason,
+//     clears the record and stays updatable.
 //
 // handoff.go has the phase diagram. The record is the only hand-off state:
 // one file written atomically (temporary file, flushed, renamed), changed only
