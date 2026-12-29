@@ -318,7 +318,8 @@ func (r *recordingTasks) Create(_ context.Context, name string, d updater.TaskDe
 	return nil
 }
 
-func (r *recordingTasks) Persist(string) error { return nil }
+func (r *recordingTasks) Persist(string) error  { return nil }
+func (r *recordingTasks) PersistInstall() error { return nil }
 
 func (r *recordingTasks) Delete(_ context.Context, name string) error {
 	r.mu.Lock()

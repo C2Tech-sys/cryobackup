@@ -130,6 +130,39 @@ func TestGuardIsOnTheDiskBeforeTheInstallStarts(t *testing.T) {
 	}
 }
 
+// The guard ends with the confirmation and with rolled_back, so what was installed is on the disk before either is
+// written; a flush that fails is no reason to leave the update open.
+func TestTheInstallIsOnTheDiskBeforeTheGuardEnds(t *testing.T) {
+	for _, flushErr := range []error{nil, errors.New("not flushed")} {
+		f := newFixture(t)
+		f.toInstalling()
+		f.setPhase(PhaseInstalled, nil)
+		f.restart(testTarget)
+		f.u.Startup(context.Background())
+		var at Phase
+		f.tasks.persistErr, f.tasks.onPersistInstall = flushErr, func() { at = f.record().Phase }
+		f.u.CheckedIn(f.u.Status())
+		f.wantState(api.UpdateUpdated, "")
+		if at != PhaseInstalled {
+			t.Fatalf("flush error %v: flushed in phase %q, want before the confirmation is written", flushErr, at)
+		}
+
+		f = newFixture(t)
+		f.toInstalling()
+		h := f.setPhase(PhaseInstalled, nil)
+		f.clock.Add(ConfirmWindow + time.Minute)
+		o := InstallOptions{Paths: f.paths, Runner: &fakeRunner{}, Tasks: f.tasks, Service: &fakeService{}, Clock: f.clock.Now, Event: f.ev.add, Sleep: sleepClock(f)}
+		at = ""
+		f.tasks.persistErr, f.tasks.onPersistInstall = flushErr, func() { at = f.record().Phase }
+		if out, err := RunGuard(context.Background(), o, h.ID); out != GuardRolledBack || err != nil {
+			t.Fatalf("guard: %v %v", out, err)
+		}
+		if at != PhaseRollingBack {
+			t.Fatalf("flush error %v: flushed in phase %q, want before rolled_back is written", flushErr, at)
+		}
+	}
+}
+
 func TestNothingNewerClearsAReportedFinishedState(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

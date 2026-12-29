@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -43,6 +44,9 @@ type Tasks interface {
 	Create(ctx context.Context, name string, def TaskDef) error
 	// Persist returns once the registered task would survive a power cut.
 	Persist(name string) error
+	// PersistInstall returns once what Windows Installer just did (files,
+	// service, product registration) would survive a power cut.
+	PersistInstall() error
 	// Delete removes the task; a task that does not exist is not an error.
 	Delete(ctx context.Context, name string) error
 }
@@ -202,6 +206,48 @@ func (s SchTasks) Create(ctx context.Context, name string, def TaskDef) error {
 
 // Persist writes the registered task to the disk.
 func (s SchTasks) Persist(name string) error { return persistTask(name) }
+
+// PersistInstall writes the system volume and the registry hives to the disk.
+func (s SchTasks) PersistInstall() error { return persistInstall() }
+
+// The two flushes, variables so that tests see them called.
+var (
+	flushTaskFile = syncFile
+	flushHive     = flushRegistryKey
+	flushVolume   = syncVolume
+)
+
+// persistTask puts a registered task on the disk: its definition file and the
+// registry hive that holds its registration, which Windows otherwise writes
+// some time later. The file is tried a few times: a scanner may hold it.
+func persistTask(name string) error {
+	path := filepath.Join(systemDir(), "Tasks", name)
+	var err error
+	for i := 0; i < 5; i++ {
+		if i > 0 {
+			time.Sleep(time.Duration(i) * writeRetryDelay)
+		}
+		if err = flushTaskFile(path); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("updater: the task's file was not flushed: %w", err)
+	}
+	if err := flushHive(taskTree + `\` + name); err != nil {
+		return fmt.Errorf("updater: the task's registration was not flushed: %w", err)
+	}
+	return nil
+}
+
+func persistInstall() error {
+	return errors.Join(flushVolume(), flushHive(`SOFTWARE\Microsoft`), flushHive(`SYSTEM\CurrentControlSet\Services`))
+}
+
+// taskTree is where Task Scheduler keeps the tasks it knows, by name, below
+// HKEY_LOCAL_MACHINE. A file in System32\Tasks without its entry here is no
+// task: it never runs.
+const taskTree = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree`
 
 // Delete removes the task. schtasks has no "if it exists", so a failed
 // delete is followed by a query: a task that is not there is gone.

@@ -974,7 +974,8 @@ func versionCore(pv string) (release.Version, bool) {
 
 // handoff runs ADR 0041 decision 5's preparation and hands the MSI to the
 // install task: the verified rollback copy, the guard copy of this
-// executable, handoff.json, then the guard task and the install task. It
+// executable, handoff.json, then the guard task, flushed to the disk, and the install
+// task. It
 // reports whether the hand-off happened (the caller releases the hold when
 // not).
 func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
@@ -1517,6 +1518,11 @@ func (u *Updater) clearStale(ctx context.Context, r Handoff) {
 func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 	p := u.o.Paths
 	var prev Phase
+	// From here on the guard does nothing: a power cut must find this version
+	// on the disk, its service included.
+	if err := u.o.Tasks.PersistInstall(); err != nil {
+		u.o.Log.Warn("self-update: the new version could not be flushed to the disk; confirming all the same", "err", err.Error())
+	}
 	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	r, ok, err := p.transition(lctx, mine.ID, phasesConfirm, u.now(), func(h *Handoff) error {
 		// Only the target version confirms, and a rollback that waits for

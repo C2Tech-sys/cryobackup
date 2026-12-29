@@ -4,4 +4,8 @@ package updater
 
 import "errors"
 
-func persistTask(string) error { return errors.New("updater: scheduled tasks exist on Windows only") }
+var errWindowsOnly = errors.New("updater: self-update exists on Windows only")
+
+func syncFile(string) error         { return errWindowsOnly }
+func syncVolume() error             { return errWindowsOnly }
+func flushRegistryKey(string) error { return errWindowsOnly }

@@ -47,15 +47,16 @@
 //  9. Confirmation: the new agent finds the record naming its version (any
 //     phase but rolling_back: that it runs proves no install failure and no
 //     rollback removed it; msiexec 0, 3010 and 1641 are success) and, after
-//     its first accepted check-in, moves it to confirmed, deletes both
+//     its first accepted check-in, flushes the volume and the registry (the
+//     guard is no help from here on), moves it to confirmed, deletes both
 //     tasks, keeps the new MSI as update\current\'s rollback copy, clears
 //     staging and the guard copy and the record, and reports updated.
 //  10. Guard (update-guard): nothing to do when confirmed, ended, another
 //     hand-off's, or before the deadline (a run up to 2 minutes early waits
 //     for it and then decides on the record as it is then). Otherwise, with
 //     the lock held throughout: rolling_back, stop the service, msiexec /x
-//     the new MSI, msiexec /i the rollback copy, start the service,
-//     rolled_back, delete both tasks. A failed rollback stays rolling_back
+//     the new MSI, msiexec /i the rollback copy, start the service, flush
+//     the volume and the registry, rolled_back, delete both tasks. A failed rollback stays rolling_back
 //     for the next run; the third failure ends in guard_failed. The agent
 //     that runs reports rolled_back (and keeps the version in its local
 //     record: a normal check never installs it again; only update_agent
