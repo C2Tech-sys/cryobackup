@@ -268,6 +268,13 @@ func RunGuard(ctx context.Context, o InstallOptions, id string) (GuardOutcome, e
 		}
 		out, gerr = rollBack(ctx, o, &h)
 		h.UpdatedAt = o.Clock().UTC()
+		if h.Phase == PhaseRolledBack {
+			// From here on no guard comes back: a power cut must find the
+			// restored version on the disk, its service included.
+			if err := o.Tasks.PersistInstall(); err != nil {
+				o.Log.Warn("update-guard: the restored version "+notFlushed, "err", err.Error())
+			}
+		}
 		// Persist first, then act: the outcome is written (a short retry
 		// for a rename that a scanner holds up) before the tasks go. If it
 		// cannot be written, the tasks and rolling_back stay and the next

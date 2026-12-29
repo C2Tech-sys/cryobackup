@@ -133,6 +133,10 @@ type target struct {
 type Updater struct {
 	o Options
 
+	flushMu   sync.Mutex // held through a flush of the install; never taken under mu
+	flushKey  string     // the hand-off and phase flushed last
+	flushLeft int        // tries left for it
+
 	mu         sync.Mutex
 	st         State
 	target     *target
@@ -974,7 +978,8 @@ func versionCore(pv string) (release.Version, bool) {
 
 // handoff runs ADR 0041 decision 5's preparation and hands the MSI to the
 // install task: the verified rollback copy, the guard copy of this
-// executable, handoff.json, then the guard task and the install task. It
+// executable, handoff.json, then the guard task, flushed to the disk, and the install
+// task. It
 // reports whether the hand-off happened (the caller releases the hold when
 // not).
 func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
@@ -1060,6 +1065,13 @@ func (u *Updater) handoff(ctx context.Context, t *target, attempt int) bool {
 		RepeatEvery: GuardRepeat,
 	}); err != nil {
 		u.o.Log.Error("self-update: the guard task could not be created", "err", err.Error())
+		u.abortHandoff(ctx, t, &h, attempt)
+		return false
+	}
+	// A power cut during the install must not take the guard with it: Windows
+	// writes a new task's registration to the disk only some time later.
+	if err := u.o.Tasks.Persist(TaskGuard); err != nil {
+		u.o.Log.Error("self-update: the guard task could not be written to the disk", "err", err.Error())
 		u.abortHandoff(ctx, t, &h, attempt)
 		return false
 	}
@@ -1346,6 +1358,7 @@ func (u *Updater) reportOld(ctx context.Context, r Handoff) {
 	if serr != nil {
 		return
 	}
+	u.flushInstall(r.ID, r.Phase) // an install that failed has put the old version back
 	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	err := u.o.Paths.clearRecord(lctx, r.ID, []Phase{r.Phase})
 	cancel()
@@ -1500,6 +1513,36 @@ func (u *Updater) clearStale(ctx context.Context, r Handoff) {
 	u.mu.Unlock()
 }
 
+// flushInstall puts what Windows Installer left on the disk: from here on the
+// guard does nothing, so a power cut must find the running version, its
+// service included. It is expensive and a hand-off can stay open for days, so
+// it runs once per hand-off and phase (a check-in can come before msiexec is
+// done). A second check-in waits for a flush that is running: it must not end
+// the hand-off before that. A failure does not hold the update open.
+func (u *Updater) flushInstall(id string, phase Phase) {
+	u.flushMu.Lock()
+	defer u.flushMu.Unlock()
+	if key := id + " " + string(phase); u.flushKey != key {
+		u.flushKey, u.flushLeft = key, maxFlushTries
+	}
+	if u.flushLeft == 0 {
+		return
+	}
+	if err := u.o.Tasks.PersistInstall(); err != nil {
+		u.flushLeft--
+		u.o.Log.Warn("self-update: the installed version "+notFlushed, "err", err.Error())
+		return
+	}
+	u.flushLeft = 0
+}
+
+// maxFlushTries bounds the flushes of one phase where they always fail.
+const maxFlushTries = 3
+
+// notFlushed is in the log line of every failed PersistInstall; CI's
+// selfupdate job looks for it.
+const notFlushed = "could not be flushed to the disk"
+
 // confirm is the new version's confirmation (ADR 0041 decision 5), after its
 // first accepted check-in: a compare-and-swap of its own record (same id,
 // any phase but rolling_back and confirmed) to confirmed. A guard that holds
@@ -1510,6 +1553,11 @@ func (u *Updater) clearStale(ctx context.Context, r Handoff) {
 func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 	p := u.o.Paths
 	var prev Phase
+	phase := Phase("")
+	if r, ok, err := p.readHandoff(); err == nil && ok {
+		phase = r.Phase
+	}
+	u.flushInstall(mine.ID, phase)
 	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	r, ok, err := p.transition(lctx, mine.ID, phasesConfirm, u.now(), func(h *Handoff) error {
 		// Only the target version confirms, and a rollback that waits for

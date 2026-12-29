@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -112,6 +113,144 @@ func TestHappyPathHandsOffToTheTwoTasks(t *testing.T) {
 	f.wantState(api.UpdateInstalling, "")
 }
 
+// The install starts only when the guard would survive a power cut: registered, written to the disk, then the
+// install task (updates lab drill, step 7: the cut took a guard that had only been registered).
+func TestGuardIsOnTheDiskBeforeTheInstallStarts(t *testing.T) {
+	f := newFixture(t)
+	f.toInstalling()
+	if want := []string{"create " + TaskGuard, "persist " + TaskGuard, "create " + TaskInstall}; !slices.Equal(f.tasks.steps, want) {
+		t.Fatalf("steps %q, want %q", f.tasks.steps, want)
+	}
+	f = newFixture(t)
+	f.tasks.persistErr = errors.New("not flushed")
+	f.u.Check(context.Background(), false)
+	f.u.Advance(context.Background())
+	f.wantState(api.UpdateFailed, api.UpdateReasonInternal)
+	if slices.Contains(f.tasks.created, TaskInstall) || len(f.tasks.live()) != 0 {
+		t.Fatalf("created %q, left %q: the install must not start without a guard on the disk", f.tasks.created, f.tasks.live())
+	}
+}
+
+// The guard ends with the confirmation and with rolled_back, so what was installed is on the disk before either is
+// written; a flush that fails is no reason to leave the update open.
+func TestTheInstallIsOnTheDiskBeforeTheGuardEnds(t *testing.T) {
+	for _, flushErr := range []error{nil, errors.New("not flushed")} {
+		f := newFixture(t)
+		f.toInstalling()
+		f.setPhase(PhaseInstalled, nil)
+		f.restart(testTarget)
+		f.u.Startup(context.Background())
+		var at Phase
+		f.tasks.persistErr, f.tasks.onPersistInstall = flushErr, func() { at = f.record().Phase }
+		f.u.CheckedIn(f.u.Status())
+		f.wantState(api.UpdateUpdated, "")
+		if at != PhaseInstalled {
+			t.Fatalf("flush error %v: flushed in phase %q, want before the confirmation is written", flushErr, at)
+		}
+
+		f = newFixture(t)
+		f.toInstalling()
+		h := f.setPhase(PhaseInstalled, nil)
+		f.clock.Add(ConfirmWindow + time.Minute)
+		o := InstallOptions{Paths: f.paths, Runner: &fakeRunner{}, Tasks: f.tasks, Service: &fakeService{}, Clock: f.clock.Now, Event: f.ev.add, Sleep: sleepClock(f)}
+		at = ""
+		f.tasks.persistErr, f.tasks.onPersistInstall = flushErr, func() { at = f.record().Phase }
+		if out, err := RunGuard(context.Background(), o, h.ID); out != GuardRolledBack || err != nil {
+			t.Fatalf("guard: %v %v", out, err)
+		}
+		if at != PhaseRollingBack {
+			t.Fatalf("flush error %v: flushed in phase %q, want before rolled_back is written", flushErr, at)
+		}
+	}
+}
+
+// A flush of the system drive is expensive: once per hand-off, however many check-ins it stays open.
+func TestTheInstallIsFlushedOncePerHandoff(t *testing.T) {
+	count := func(f *fixture) (n int) {
+		for _, s := range f.tasks.steps {
+			if s == "persist install" {
+				n++
+			}
+		}
+		return n
+	}
+	f := newFixture(t)
+	f.toInstalling()
+	f.setPhase(PhaseRollingBack, func(h *Handoff) { h.GuardAttempts, h.Reason = 1, api.UpdateReasonNotConfirmed })
+	f.restart(testTarget)
+	f.u.Startup(context.Background())
+	for range 10 {
+		f.u.CheckedIn(f.u.Status())
+		f.clock.Add(time.Minute)
+	}
+	if n := count(f); n != 1 {
+		t.Fatalf("%d flushes in 10 check-ins beside a guard at work, want 1", n)
+	}
+	// An install that failed: Windows Installer put the old version back, and the old agent ends the hand-off.
+	f = newFixture(t)
+	f.toInstalling()
+	f.installFailed(1603)
+	var live int
+	var open bool
+	f.tasks.onPersistInstall = func() {
+		live = len(f.tasks.defs)
+		_, open, _ = f.u.o.Paths.readHandoff()
+	}
+	f.u.PollInstall(context.Background())
+	f.wantState(api.UpdateFailed, api.UpdateReasonInstallFailed)
+	if n := count(f); n != 1 || live != 2 || !open {
+		t.Fatalf("%d flushes with %d tasks registered, record there: %v; want 1 with both and the record", n, live, open)
+	}
+
+	// Another phase or hand-off is flushed again; one that fails is tried three times.
+	f = newFixture(t)
+	for _, k := range []struct {
+		id    string
+		phase Phase
+		err   error
+		want  int
+	}{{"a", PhaseInstalling, nil, 1}, {"a", PhaseInstalled, nil, 2}, {"b", PhaseInstalled, nil, 3}, {"c", PhaseInstalled, errors.New("disk"), 6}} {
+		f.tasks.persistErr = k.err
+		for range 5 {
+			f.u.flushInstall(k.id, k.phase)
+		}
+		if n := count(f); n != k.want {
+			t.Fatalf("%s %s: %d flushes so far, want %d", k.id, k.phase, n, k.want)
+		}
+	}
+}
+
+// Two loops check in (heartbeat and command): the second must not end the
+// hand-off while the first is still flushing the install.
+func TestASecondCheckInWaitsForTheFlush(t *testing.T) {
+	f := newFixture(t)
+	f.toInstalling()
+	f.setPhase(PhaseInstalled, nil)
+	f.restart(testTarget)
+	f.u.Startup(context.Background())
+	done := make(chan struct{})
+	var once sync.Once
+	var during Phase
+	f.tasks.onPersistInstall = func() {
+		once.Do(func() {
+			go func() { defer close(done); f.u.CheckedIn(f.u.Status()) }()
+			select {
+			case <-done:
+			case <-time.After(500 * time.Millisecond):
+			}
+			if r, ok, err := f.u.o.Paths.readHandoff(); err == nil && ok {
+				during = r.Phase
+			}
+		})
+	}
+	f.u.CheckedIn(f.u.Status())
+	<-done
+	if during != PhaseInstalled {
+		t.Fatalf("the hand-off was %q while the flush was still running, want %q", during, PhaseInstalled)
+	}
+	f.wantState(api.UpdateUpdated, "")
+}
+
 func TestNothingNewerClearsAReportedFinishedState(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -190,6 +329,7 @@ func TestEveryFailureReasonIsReportedAndValid(t *testing.T) {
 		}, api.UpdateReasonDiskFull, testTarget},
 		{"internal: no rollback copy", func(f *fixture) { _ = emptyDir(f.paths.CurrentDir()) }, api.UpdateReasonInternal, testTarget},
 		{"internal: task creation", func(f *fixture) { f.tasks.failOn = TaskInstall }, api.UpdateReasonInternal, testTarget},
+		{"internal: guard task not on the disk", func(f *fixture) { f.tasks.persistErr = errors.New("not flushed") }, api.UpdateReasonInternal, testTarget},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

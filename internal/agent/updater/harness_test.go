@@ -304,12 +304,32 @@ func (a *fakeAuth) set(name string, err error) {
 
 // fakeTasks records the tasks.
 type fakeTasks struct {
-	mu        sync.Mutex
-	defs      map[string]TaskDef
-	created   []string
-	deleted   []string
-	failOn    string
-	deleteErr error
+	mu               sync.Mutex
+	defs             map[string]TaskDef
+	created          []string
+	deleted          []string
+	failOn           string
+	deleteErr        error
+	steps            []string // Create and Persist, in order
+	persistErr       error
+	onPersistInstall func() // reads the record at that moment
+}
+
+func (f *fakeTasks) PersistInstall() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.steps = append(f.steps, "persist install")
+	if f.onPersistInstall != nil {
+		f.onPersistInstall()
+	}
+	return f.persistErr
+}
+
+func (f *fakeTasks) Persist(name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.steps = append(f.steps, "persist "+name)
+	return f.persistErr
 }
 
 func (f *fakeTasks) Create(_ context.Context, name string, def TaskDef) error {
@@ -323,6 +343,7 @@ func (f *fakeTasks) Create(_ context.Context, name string, def TaskDef) error {
 	}
 	f.defs[name] = def
 	f.created = append(f.created, name)
+	f.steps = append(f.steps, "create "+name)
 	return nil
 }
 
