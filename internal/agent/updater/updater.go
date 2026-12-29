@@ -143,7 +143,9 @@ type Updater struct {
 	installing *Handoff // the old agent's hand-off in progress (its id)
 	confirming *Handoff // the new agent's hand-off, waiting for its first accepted check-in
 	lastWait   api.UpdateReason
-	routeGone  bool // the console has no release route (logged once)
+	routeGone  bool      // the console has no release route (logged once)
+	offered    string    // the verified version of the console's last answer, "" for none
+	offeredAt  time.Time // when it answered
 	// A response that failed release.Verify has its own backoff: what the
 	// console says unsigned never drives the attempt bookkeeping.
 	verifyFails int
@@ -557,6 +559,7 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.routeGone = false
+	u.offered, u.offeredAt = "", u.now()
 	if !ok {
 		u.nothingNewerLocked()
 		return
@@ -567,6 +570,7 @@ func (u *Updater) Check(ctx context.Context, forced bool) {
 		return
 	}
 	u.verifyFails, u.verifyNext = 0, time.Time{}
+	u.offered = m.Version
 	if forced {
 		u.st.Forced = m.Version
 	}
@@ -768,6 +772,9 @@ func (u *Updater) Advance(ctx context.Context) {
 		u.wait(t, api.UpdateReasonWindow, attempt)
 		return
 	}
+	if !u.stillOffered(ctx, t) {
+		return
+	}
 	// The decision to install: no new run starts from here until the
 	// hand-off is done or has failed.
 	if !u.o.Host.Hold() {
@@ -778,6 +785,27 @@ func (u *Updater) Advance(ctx context.Context) {
 		u.o.Host.Release()
 	}
 }
+
+// stillOffered: the console offers t now. A device can wait with a release
+// until its next check an hour later, and the operator can withdraw it
+// meanwhile, so an answer older than offerFresh is asked for again right
+// before the install. No answer is no: a version that cannot reach the
+// console would not be confirmed either. The next step asks again.
+func (u *Updater) stillOffered(ctx context.Context, t *target) bool {
+	u.mu.Lock()
+	age := u.now().Sub(u.offeredAt)
+	u.mu.Unlock()
+	if age < 0 || age >= offerFresh {
+		u.Check(ctx, false)
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	age = u.now().Sub(u.offeredAt)
+	return age >= 0 && age < offerFresh && u.offered == t.m.Version && u.target != nil && u.target.m.Version == t.m.Version && u.target.art == t.art
+}
+
+// offerFresh is how old the console's answer may be at the install.
+const offerFresh = time.Minute
 
 func (u *Updater) attempt() int {
 	u.mu.Lock()
