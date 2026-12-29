@@ -805,10 +805,8 @@ func (u *Updater) stillOffered(ctx context.Context, t *target, attempt int) bool
 	fresh, asked := within(u.offeredAt, offerFresh), within(u.reaskedAt, offerRetry)
 	u.mu.Unlock()
 	var err error
-	if !fresh {
-		if asked {
-			return false
-		}
+	ask := !fresh && !asked
+	if ask {
 		if err = u.check(ctx, false); ctx.Err() != nil {
 			return false // stopping
 		}
@@ -823,7 +821,7 @@ func (u *Updater) stillOffered(ctx context.Context, t *target, attempt int) bool
 	}
 	// Not "waiting" with the reason of a wait that is over.
 	u.setLocked(t.m.Version, api.UpdatePending, "", attempt, nil)
-	if !fresh {
+	if ask {
 		u.reaskedAt = u.now()
 		why := "it answered without it"
 		if err != nil {

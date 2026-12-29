@@ -97,6 +97,32 @@ func TestAWaitingReleaseIsAskedForAgainBeforeTheInstall(t *testing.T) {
 			t.Fatalf("%d release requests, want 2", n)
 		}
 	})
+	t.Run("a wait that ends between two questions", func(t *testing.T) {
+		f := waiting(t)
+		f.u.mu.Lock()
+		f.u.st.Status.Attempt = 3
+		f.u.mu.Unlock()
+		f.console.set(func(c *fakeConsole) { c.status = http.StatusServiceUnavailable })
+		f.u.Advance(ctx) // asked, no answer
+		f.host.busy = true
+		f.clock.Add(time.Minute)
+		f.u.Advance(ctx)
+		f.wantState(api.UpdateWaiting, api.UpdateReasonBusy)
+		f.host.busy = false
+		f.clock.Add(time.Minute)
+		f.u.Advance(ctx)
+		if s := f.wantState(api.UpdatePending, ""); s.Attempt != 3 || requests(f) != 2 {
+			t.Fatalf("attempt %d, %d release requests", s.Attempt, requests(f))
+		}
+	})
+	t.Run("a failed hourly check is logged", func(t *testing.T) {
+		f := waiting(t)
+		f.console.set(func(c *fakeConsole) { c.status = http.StatusServiceUnavailable })
+		f.u.Check(ctx, false)
+		if !strings.Contains(f.log.String(), "release check failed") {
+			t.Fatalf("log:\n%s", f.log)
+		}
+	})
 	t.Run("the agent stops", func(t *testing.T) {
 		f := waiting(t)
 		stopped, cancel := context.WithCancel(ctx)

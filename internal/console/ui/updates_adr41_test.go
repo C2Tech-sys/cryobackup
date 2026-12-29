@@ -73,6 +73,13 @@ func TestReleasesPageShowsReleasesRolloutAndRejectedFiles(t *testing.T) {
 	if strings.Contains(body, `id="rollout"`) {
 		t.Error("a rollout is open without being asked for")
 	}
+	// A device that runs the withdrawn release is shown there, with no update state about it.
+	if err := e.st.AgentUpsertPresence(context.Background(), e.dev["LEGAL-PC-01"], store.Presence{ReceivedAt: e.now, ServiceState: "idle", AgentVersion: "1.3.9"}); err != nil {
+		t.Fatal(err)
+	}
+	row = regexp.MustCompile(`(?s)<tr id="rel-1\.3\.9".*?</tr>`).FindString(e.page("/releases", 200))
+	mustContain(t, "1.3.9 row", row, "WITHDRAWN", "no update state", `data-label="Running">1<`)
+	mustContain(t, "1.3.9 rollout", e.page("/releases?rollout=1.3.9", 200), "LEGAL-PC-01", "runs it")
 	// The rollout, opened from the row, without JavaScript.
 	body = e.page("/releases?rollout=1.5.0", 200)
 	roll := regexp.MustCompile(`(?s)<section class="card flow relsec" id="rollout".*?</section>`).FindString(body)

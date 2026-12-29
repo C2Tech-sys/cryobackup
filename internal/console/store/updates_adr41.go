@@ -310,12 +310,18 @@ type RolloutDevice struct {
 	Status UpdateStatus
 }
 
+// CountsByState: the release's state counts include the device. One that only runs the release
+// (withdrawn, or older than its target) and has no update state about it is in Running alone.
+func (d RolloutDevice) CountsByState() bool {
+	return d.Target || d.Status.State != UpdateNotSeen // a blocked one has a state
+}
+
 // ReleaseSummary is one release of the Releases page with the update states of its rollout.
 type ReleaseSummary struct {
 	AgentRelease
-	// States counts the rollout's devices (see ReleaseRollout) by RolloutDevice.Status.State.
+	// States counts the rollout's devices (see RolloutDevice.CountsByState) by Status.State.
 	States map[string]int
-	// Running counts the rollout's devices that run this version.
+	// Running counts the devices that run this version.
 	Running int
 }
 
@@ -414,7 +420,7 @@ func (s *Store) ListReleases(ctx context.Context, scope Scope) ([]ReleaseSummary
 				if d.Running {
 					sum.Running++
 				}
-				if d.Target || d.Status.State != UpdateNotSeen { // a blocked one has a state
+				if d.CountsByState() {
 					sum.States[d.Status.State]++
 				}
 			}

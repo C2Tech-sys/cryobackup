@@ -25,7 +25,7 @@
 <td class="dev-cell"><a class="hostname mono" href="{{.Href}}"{{if .Open}} aria-current="true"{{end}}>{{.Version}}</a>{{with .Notes}}<small>{{.}}</small>{{end}}</td>
 <td class="state-cell">{{template "chip" .Channel}}{{with .Withdrawn}}<small>withdrawn <span class="nowrap">{{.}}</span></small>{{end}}</td>
 <td class="due" data-label="Released"><time datetime="{{.ReleasedISO}}">{{.Released}}</time><small>registered {{.Registered}}</small></td>
-<td class="wrap" data-label="Devices">{{if .Counts}}<span class="updcounts">{{range .Counts}}<span class="updcount"><b>{{.N}}</b> {{template "chip" .Chip}}</span>{{end}}</span>{{else}}<span class="muted">no device yet</span>{{end}}</td>
+<td class="wrap" data-label="Devices">{{if .Counts}}<span class="updcounts">{{range .Counts}}<span class="updcount"><b>{{.N}}</b> {{template "chip" .Chip}}</span>{{end}}</span>{{else if .Running}}<span class="muted">no update state</span>{{else}}<span class="muted">no device yet</span>{{end}}</td>
 <td class="due" data-label="Running">{{.Running}}</td>
 <td class="act"><div class="relacts"><a class="btn sm ghost" href="{{.Href}}">Rollout</a>
 {{if .PromoteAction}}<a class="btn sm" href="#promote-{{.Version}}" aria-controls="promote-{{.Version}}">Promote to stable…</a>{{end}}
@@ -50,7 +50,7 @@
   {{with .Empty}}{{template "panel_state" .}}{{end}}
   {{if .Rows}}<div class="table-wrap" role="region" aria-label="Rollout of {{.Version}}" tabindex="0">
   <table class="fleet rollout">
-  <caption>Every device this release applies to: its target, a device that reported about it, or one it rolled back on</caption>
+  <caption>Every device this release applies to: its target, a device that reported about it, one it rolled back on, or one that runs it</caption>
   <thead><tr><th scope="col">Device</th><th scope="col">Customer</th><th scope="col">Ring</th><th scope="col">Update state</th><th scope="col">Reason</th><th scope="col">Since</th><th scope="col">Last reported</th></tr></thead>
   <tbody>{{range .Rows}}<tr>
   <td class="dev-cell"><a class="hostname" href="{{.Href}}">{{.Host}}</a>{{with .Friendly}}<small>{{.}}</small>{{end}}{{range .Notes}}<small>{{.}}</small>{{end}}</td>
