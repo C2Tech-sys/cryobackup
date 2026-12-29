@@ -138,6 +138,7 @@ type Updater struct {
 	target     *target
 	installing *Handoff // the old agent's hand-off in progress (its id)
 	confirming *Handoff // the new agent's hand-off, waiting for its first accepted check-in
+	flushed    string   // the hand-off whose result this process has flushed to the disk
 	lastWait   api.UpdateReason
 	routeGone  bool // the console has no release route (logged once)
 	// A response that failed release.Verify has its own backoff: what the
@@ -1354,6 +1355,7 @@ func (u *Updater) reportOld(ctx context.Context, r Handoff) {
 	if serr != nil {
 		return
 	}
+	u.flushInstall(r.ID) // an install that failed has put the old version back
 	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	err := u.o.Paths.clearRecord(lctx, r.ID, []Phase{r.Phase})
 	cancel()
@@ -1508,6 +1510,27 @@ func (u *Updater) clearStale(ctx context.Context, r Handoff) {
 	u.mu.Unlock()
 }
 
+// flushInstall puts what Windows Installer left on the disk, once per hand-off
+// (it is expensive, and a hand-off can stay open for days): from here on the
+// guard does nothing, so a power cut must find the running version, its
+// service included. A failure does not hold the update open.
+func (u *Updater) flushInstall(id string) {
+	u.mu.Lock()
+	done := u.flushed == id
+	u.flushed = id
+	u.mu.Unlock()
+	if done {
+		return
+	}
+	if err := u.o.Tasks.PersistInstall(); err != nil {
+		u.o.Log.Warn("self-update: the installed version "+notFlushed, "err", err.Error())
+	}
+}
+
+// notFlushed is in the log line of every failed PersistInstall; CI's
+// selfupdate job looks for it.
+const notFlushed = "could not be flushed to the disk"
+
 // confirm is the new version's confirmation (ADR 0041 decision 5), after its
 // first accepted check-in: a compare-and-swap of its own record (same id,
 // any phase but rolling_back and confirmed) to confirmed. A guard that holds
@@ -1518,11 +1541,7 @@ func (u *Updater) clearStale(ctx context.Context, r Handoff) {
 func (u *Updater) confirm(ctx context.Context, mine *Handoff) {
 	p := u.o.Paths
 	var prev Phase
-	// From here on the guard does nothing: a power cut must find this version
-	// on the disk, its service included.
-	if err := u.o.Tasks.PersistInstall(); err != nil {
-		u.o.Log.Warn("self-update: the new version could not be flushed to the disk; confirming all the same", "err", err.Error())
-	}
+	u.flushInstall(mine.ID)
 	lctx, cancel := context.WithTimeout(ctx, u.o.LockWait)
 	r, ok, err := p.transition(lctx, mine.ID, phasesConfirm, u.now(), func(h *Handoff) error {
 		// Only the target version confirms, and a rollback that waits for

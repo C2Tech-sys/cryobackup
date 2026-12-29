@@ -210,7 +210,7 @@ func (s SchTasks) Persist(name string) error { return persistTask(name) }
 // PersistInstall writes the system volume and the registry hives to the disk.
 func (s SchTasks) PersistInstall() error { return persistInstall() }
 
-// The two flushes, variables so that tests see them called.
+// The flushes, variables so that tests see them called.
 var (
 	flushTaskFile = syncFile
 	flushHive     = flushRegistryKey

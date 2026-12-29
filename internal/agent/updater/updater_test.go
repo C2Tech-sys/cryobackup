@@ -163,6 +163,41 @@ func TestTheInstallIsOnTheDiskBeforeTheGuardEnds(t *testing.T) {
 	}
 }
 
+// A flush of the system drive is expensive: once per hand-off, however many check-ins it stays open.
+func TestTheInstallIsFlushedOncePerHandoff(t *testing.T) {
+	count := func(f *fixture) (n int) {
+		for _, s := range f.tasks.steps {
+			if s == "persist install" {
+				n++
+			}
+		}
+		return n
+	}
+	f := newFixture(t)
+	f.toInstalling()
+	f.setPhase(PhaseRollingBack, func(h *Handoff) { h.GuardAttempts, h.Reason = 1, api.UpdateReasonNotConfirmed })
+	f.restart(testTarget)
+	f.u.Startup(context.Background())
+	for range 10 {
+		f.u.CheckedIn(f.u.Status())
+		f.clock.Add(time.Minute)
+	}
+	if n := count(f); n != 1 {
+		t.Fatalf("%d flushes in 10 check-ins beside a guard at work, want 1", n)
+	}
+	// An install that failed: Windows Installer put the old version back, and the old agent ends the hand-off.
+	f = newFixture(t)
+	f.toInstalling()
+	f.installFailed(1603)
+	var live int
+	f.tasks.onPersistInstall = func() { live = len(f.tasks.defs) }
+	f.u.PollInstall(context.Background())
+	f.wantState(api.UpdateFailed, api.UpdateReasonInstallFailed)
+	if n := count(f); n != 1 || live != 2 {
+		t.Fatalf("%d flushes with %d tasks registered, want 1 with both", n, live)
+	}
+}
+
 func TestNothingNewerClearsAReportedFinishedState(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

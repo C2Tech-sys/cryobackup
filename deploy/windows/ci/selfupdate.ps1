@@ -412,6 +412,10 @@ try {
     $env:CRYO_FAKE_TOKEN = $null
     Wait-Until 'the fake console answers' 30 { try { [bool](Get-Console) } catch { $false } }
     if ($Scenario -eq 'update') { Invoke-UpdateScenario } else { Invoke-RollbackScenario }
+    # A failed flush does not stop an update, so nothing else would show it.
+    foreach ($log in @($TaskLog, (Join-Path $StateDir 'logs\agent.log'))) {
+        Check ((Test-Path -LiteralPath $log) -and -not (Test-LogHas $log 'could not be flushed to the disk')) "$(Split-Path -Leaf $log): every flush to the disk succeeded"
+    }
 } catch {
     # 'stop' has been reported where it was thrown.
     if ($_.Exception.Message -ne 'stop') { Bad "unexpected: $($_.Exception.Message) ($($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber))" }
