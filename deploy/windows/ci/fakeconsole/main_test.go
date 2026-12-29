@@ -321,6 +321,8 @@ func (r *recordedTasks) Create(_ context.Context, name string, _ updater.TaskDef
 	return nil
 }
 func (r *recordedTasks) Delete(context.Context, string) error { return nil }
+func (r *recordedTasks) Persist(string) error                 { return nil }
+func (r *recordedTasks) PersistInstall() error                { return nil }
 
 // The refusals of selfupdate.ps1 in its order, then the hand-off: each offer
 // ends in the state and reason the script waits for, in one agent that stays
