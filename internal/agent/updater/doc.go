@@ -33,7 +33,8 @@
 //     window. Right before the install the console is asked again when its
 //     last answer is a minute old: a release withdrawn while the device
 //     waited is not installed, and neither is one while the console does not
-//     answer. From the decision on, no new run starts.
+//     answer with it (asked again every 5 minutes). From the decision on, no
+//     new run starts.
 //  6. Rollback copy: update\current\ must hold an MSI of the running version
 //     (ProductVersion X.Y.Z) that passes the same Authenticode rule; without
 //     one the update does not start (failed, internal; Event Log 1038).

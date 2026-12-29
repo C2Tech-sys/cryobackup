@@ -3,6 +3,7 @@ package updater
 import (
 	"context"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -24,6 +25,11 @@ func TestAWaitingReleaseIsAskedForAgainBeforeTheInstall(t *testing.T) {
 		f.host.window = true
 		return f
 	}
+	requests := func(f *fixture) int {
+		f.console.mu.Lock()
+		defer f.console.mu.Unlock()
+		return len(f.console.releaseQ)
+	}
 	notInstalled := func(t *testing.T, f *fixture) {
 		t.Helper()
 		if fileExists(f.paths.Handoff()) || f.host.isHeld() || len(f.tasks.defs) != 0 {
@@ -44,7 +50,17 @@ func TestAWaitingReleaseIsAskedForAgainBeforeTheInstall(t *testing.T) {
 		f.console.set(func(c *fakeConsole) { c.status = http.StatusServiceUnavailable })
 		f.u.Advance(ctx)
 		notInstalled(t, f)
+		// One question every five minutes, not one per step.
+		for range 20 {
+			f.clock.Add(time.Minute)
+			f.u.Advance(ctx)
+		}
+		notInstalled(t, f)
+		if n := requests(f); n < 5 || n > 7 {
+			t.Fatalf("%d release requests in 20 minutes", n)
+		}
 		f.console.set(func(c *fakeConsole) { c.status = 0 })
+		f.clock.Add(5 * time.Minute)
 		f.u.Advance(ctx)
 		f.wantState(api.UpdateInstalling, "")
 	})
@@ -63,8 +79,64 @@ func TestAWaitingReleaseIsAskedForAgainBeforeTheInstall(t *testing.T) {
 		f := waiting(t)
 		f.u.Advance(ctx)
 		f.wantState(api.UpdateInstalling, "")
-		if n := len(f.console.releaseQ); n != 2 {
+		if f.u.st.Forced != "" {
+			t.Fatal("asking again forced the release past the window")
+		}
+		if n := requests(f); n != 2 {
 			t.Fatalf("%d release requests, want 2", n)
 		}
 	})
+	t.Run("the clock was set back", func(t *testing.T) {
+		f := waiting(t)
+		f.clock.Add(-2 * time.Hour)
+		f.console.set(func(c *fakeConsole) { c.resp = nil })
+		f.u.Advance(ctx)
+		notInstalled(t, f)
+	})
+	t.Run("the same version with another file", func(t *testing.T) {
+		f := waiting(t)
+		msi := msiBytes(t, testTarget, 200_000)
+		f.console.offer(t, f.key, manifestFor(testTarget, msi), msi)
+		f.u.Advance(ctx)
+		notInstalled(t, f)
+		f.u.Advance(ctx)
+		f.wantState(api.UpdateInstalling, "")
+		if h := f.record(); h.MSISHA256 != sha(msi) {
+			t.Fatal("installs the file that is not offered any more")
+		}
+	})
+	// What fails after the second question is recorded like any other failed
+	// attempt: a reason, one event, a backoff, no attempt per minute.
+	for name, c := range map[string]struct {
+		breakIt func(f *fixture)
+		reason  api.UpdateReason
+	}{
+		"no rollback copy": {func(f *fixture) { _ = os.RemoveAll(f.paths.CurrentDir()) }, api.UpdateReasonInternal},
+		"guard task":       {func(f *fixture) { f.tasks.failOn = TaskGuard }, api.UpdateReasonInternal},
+		"install task":     {func(f *fixture) { f.tasks.failOn = TaskInstall }, api.UpdateReasonInternal},
+		"staged MSI damaged": {func(f *fixture) {
+			if err := os.WriteFile(f.paths.Staged(testMSIName), []byte("damaged"), 0o600); err != nil {
+				f.t.Fatal(err)
+			}
+		}, api.UpdateReasonHashMismatch},
+	} {
+		t.Run("a failed hand-off: "+name, func(t *testing.T) {
+			f := waiting(t)
+			c.breakIt(f)
+			for range 10 {
+				f.u.Advance(ctx)
+				f.clock.Add(time.Minute)
+			}
+			f.wantState(api.UpdateFailed, c.reason)
+			f.u.mu.Lock()
+			next := f.u.st.NextAttempt
+			f.u.mu.Unlock()
+			if n := requests(f); n != 2 || f.ev.count(EventFailed) != 1 || next.IsZero() {
+				t.Fatalf("%d release requests, events %v, next attempt %v", n, f.ev.ids(), next)
+			}
+			if f.host.isHeld() {
+				t.Fatal("backups are still held")
+			}
+		})
+	}
 }
