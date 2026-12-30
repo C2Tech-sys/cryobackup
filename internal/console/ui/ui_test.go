@@ -938,6 +938,10 @@ func TestHubPingChangeAndRefreshCadence(t *testing.T) {
 	ft.send(t, 30*time.Second)
 	recv(t, a, "fleet.state")
 	recv(t, a, "freshness")
+	// The views render in any order: read the other one up to its refresh before counting.
+	recv(t, other, "freshness")
+	recv(t, other, "ping")
+	recv(t, other, "fleet.state")
 	if n := renders.Load(); n != 4 {
 		t.Fatalf("refresh renders: %d", n)
 	}
