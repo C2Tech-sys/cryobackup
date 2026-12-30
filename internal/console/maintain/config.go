@@ -48,7 +48,11 @@ type Timeouts struct {
 	// from a directory (default 11h55m, under adminpath.DumpTimeout: the stream
 	// runs at the technician's download speed, ADR 0008).
 	Dump time.Duration
-	// Stats bounds one stats run (default 110s).
+	// Stats bounds one stats run (default 9m, under the client's 10m). It reads
+	// every tree of every snapshot without a cache, so it grows with the
+	// repository: 110s was too short for 13 GB in 178,000 blobs. The slot wait
+	// plus this must stay under the shortest device lease (leaseTTL, 10m), or
+	// retention could start on a repository that is still being read.
 	Stats time.Duration
 	// Unlock bounds one unlock (default 55s).
 	Unlock time.Duration
@@ -75,7 +79,7 @@ func (t Timeouts) withDefaults() Timeouts {
 	d(&t.Find, 110*time.Second)
 	d(&t.Snapshots, 110*time.Second)
 	d(&t.Dump, 11*time.Hour+55*time.Minute)
-	d(&t.Stats, 110*time.Second)
+	d(&t.Stats, 9*time.Minute)
 	d(&t.Unlock, 55*time.Second)
 	d(&t.Forget, 9*time.Minute+50*time.Second)
 	d(&t.Prune, 5*time.Hour+55*time.Minute)

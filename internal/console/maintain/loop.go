@@ -78,8 +78,9 @@ type CycleReport struct {
 	// them when the verifier cannot run (no master key).
 	EscrowDeferred int
 	// UsageDeferred is the number of due usage refreshes left for a later pass by
-	// the per-pass bound (usageRefreshPerPass, usageRefreshBudget) or because no
-	// concurrency slot came free within schedulerSlotWait.
+	// the per-pass bound (usageRefreshPerPass, usageRefreshBudget), because no
+	// concurrency slot came free within schedulerSlotWait, or because the device's
+	// last stats run timed out a short while ago (delayUsage).
 	UsageDeferred int
 	// LeaseLost is set when the scheduler lease could not be renewed during the
 	// pass (another process took it): the pass stopped and wrote no job_state row.
@@ -484,7 +485,7 @@ func (w *Worker) candidates(ctx context.Context) ([]candidate, error) {
 // step applies steps 1, 2 and 8 to one candidate and counts it in RetentionDue
 // when a forget, prune or check is due (the retention step runs those).
 // allowUsage is false once the pass's usage bound is reached: a due refresh is
-// then deferred to a later pass. It reports whether it started a
+// then deferred to a later pass, as it is for a while after a timeout. It reports whether it started a
 // usage refresh (a stats run), which is what the bound counts.
 func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classes restic.ErrorCounts, allowUsage bool) bool {
 	now := w.clock()
@@ -496,7 +497,7 @@ func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classe
 	if !usageDue {
 		return false
 	}
-	if !allowUsage {
+	if !allowUsage || w.usageDelayed(c.deviceID, now) {
 		rep.UsageDeferred++
 		return false
 	}
@@ -552,6 +553,11 @@ func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classe
 	default:
 		class := restic.ClassUnknown
 		if errors.As(err, &ae) {
+			if ae.Code == adminpath.CodeTimeout {
+				// It used its whole time: starting over on the next pass would keep
+				// a slot and the storage busy without end. Quick failures retry at once.
+				w.delayUsage(c.deviceID, w.clock())
+			}
 			switch {
 			case ae.Code == adminpath.CodeCustodyCustomerHeld:
 				return true // the key is the customer's: not a failure (step 0 already filters these)
@@ -617,6 +623,21 @@ func (w *Worker) deferredByPreflight(ctx context.Context, deviceID string, now t
 		w.mu.Unlock()
 	}
 	return busy
+}
+
+// delayUsage keeps the usage refresh off a device for 15 to 60 minutes after a
+// stats run that timed out. It is apart from retryAfter, which also holds back
+// the device's retention. In memory only.
+func (w *Worker) delayUsage(deviceID string, now time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.usageAfter[deviceID] = now.Add(preflightMin + jitter(deviceID, now, preflightSpan))
+}
+
+func (w *Worker) usageDelayed(deviceID string, now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return now.Before(w.usageAfter[deviceID])
 }
 
 // jitter is a stable pseudo-random duration in [0, span) from the device id and
