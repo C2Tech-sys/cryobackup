@@ -78,9 +78,15 @@ type CycleReport struct {
 	// them when the verifier cannot run (no master key).
 	EscrowDeferred int
 	// UsageDeferred is the number of due usage refreshes left for a later pass by
-	// the per-pass bound (usageRefreshPerPass, usageRefreshBudget) or because no
-	// concurrency slot came free within schedulerSlotWait.
+	// the per-pass bound (usageRefreshPerPass, usageRefreshBudget), because no
+	// concurrency slot came free within schedulerSlotWait, or because the device's
+	// last stats run timed out a short while ago (delayUsage).
 	UsageDeferred int
+	// UsageTimedOut is the number of devices due for a usage refresh whose last
+	// stats run timed out and that this pass did not measure, for whatever reason
+	// (the delay, a running backup, a lease, a lock, no slot). With one of them
+	// the pass is recorded as an error.
+	UsageTimedOut int
 	// LeaseLost is set when the scheduler lease could not be renewed during the
 	// pass (another process took it): the pass stopped and wrote no job_state row.
 	LeaseLost bool
@@ -375,6 +381,8 @@ func (w *Worker) RunOnce(ctx context.Context) (CycleReport, error) {
 	status, class := "ok", ""
 	if rep.Failed > 0 {
 		status, class = "error", string(rep.ErrorClass)
+	} else if rep.UsageTimedOut > 0 {
+		status, class = "error", string(restic.ClassInternal) // the class the timeout itself was recorded with
 	}
 	w.recordJob(ctx, status, class, start)
 	return rep, outer.Err()
@@ -484,7 +492,7 @@ func (w *Worker) candidates(ctx context.Context) ([]candidate, error) {
 // step applies steps 1, 2 and 8 to one candidate and counts it in RetentionDue
 // when a forget, prune or check is due (the retention step runs those).
 // allowUsage is false once the pass's usage bound is reached: a due refresh is
-// then deferred to a later pass. It reports whether it started a
+// then deferred to a later pass, as it is for a while after a timeout. It reports whether it started a
 // usage refresh (a stats run), which is what the bound counts.
 func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classes restic.ErrorCounts, allowUsage bool) bool {
 	now := w.clock()
@@ -494,6 +502,14 @@ func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classe
 	}
 	usageDue := !c.lastUsageSample.Valid || now.Sub(time.UnixMilli(c.lastUsageSample.Int64)) >= w.cfg.UsageInterval
 	if !usageDue {
+		return false
+	}
+	timedOut, delayed := w.usageTimedOut(c.deviceID, now)
+	if timedOut {
+		rep.UsageTimedOut++ // taken back below when a run ends in something other than a timeout
+	}
+	if delayed {
+		rep.UsageDeferred++
 		return false
 	}
 	if !allowUsage {
@@ -516,15 +532,20 @@ func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classe
 
 	// Step 8: usage refresh. Step 2: a lock (exit 11) is a deferral, never a failure.
 	// The call waits at most schedulerSlotWait for a concurrency slot before its own timeout.
-	cctx, cancel := context.WithTimeout(ctx, schedulerSlotWait+w.cfg.Timeouts.Stats)
-	defer cancel()
-	stats, err := w.Stats(cctx, adminpath.StatsRequest{
+	stats, err := w.statsSlot(ctx, adminpath.StatsRequest{
 		DeviceRequest: adminpath.DeviceRequest{DeviceID: c.deviceID, RequestID: w.schedulerRequestID()},
 		Mode:          restic.StatsRawData,
-	})
+	}, schedulerSlotWait)
 	var ae *adminpath.Error
+	ended := func() { // the run ended by itself: an earlier timeout is over
+		if timedOut {
+			rep.UsageTimedOut--
+			w.clearUsageTimeout(c.deviceID)
+		}
+	}
 	switch {
 	case err == nil:
+		ended()
 		if err := w.recordUsage(ctx, c.deviceID, stats); err != nil {
 			rep.Failed++
 			classes.Add(restic.ErrorEvent{Class: restic.ClassInternal})
@@ -546,12 +567,19 @@ func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classe
 		}
 	case ctx.Err() != nil:
 		return true
-	case errors.Is(err, context.DeadlineExceeded) && cctx.Err() != nil:
-		rep.UsageDeferred++ // no slot came free in time (or the run hit the outer bound): next pass
+	case errors.As(err, &ae) && ae.Code == adminpath.CodeBusy:
+		rep.UsageDeferred++ // no slot came free in time: next pass
 		return true
 	default:
 		class := restic.ClassUnknown
 		if errors.As(err, &ae) {
+			if ae.Code == adminpath.CodeTimeout {
+				// It used its whole time: starting over on the next pass would keep
+				// a slot and the storage busy without end. Quick failures retry at once.
+				w.delayUsage(c.deviceID, w.clock())
+			} else {
+				ended()
+			}
 			switch {
 			case ae.Code == adminpath.CodeCustodyCustomerHeld:
 				return true // the key is the customer's: not a failure (step 0 already filters these)
@@ -617,6 +645,30 @@ func (w *Worker) deferredByPreflight(ctx context.Context, deviceID string, now t
 		w.mu.Unlock()
 	}
 	return busy
+}
+
+// delayUsage keeps the usage refresh off a device for 15 to 60 minutes after a
+// stats run that timed out. It is apart from retryAfter, which also holds back
+// the device's retention. In memory only.
+func (w *Worker) delayUsage(deviceID string, now time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.usageAfter[deviceID] = now.Add(preflightMin + jitter(deviceID, now, preflightSpan))
+}
+
+// usageTimedOut reports whether the device's last stats run timed out, and
+// whether it is still in the delay after that. The mark outlives the delay.
+func (w *Worker) usageTimedOut(deviceID string, now time.Time) (timedOut, delayed bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	until, ok := w.usageAfter[deviceID]
+	return ok, now.Before(until)
+}
+
+func (w *Worker) clearUsageTimeout(deviceID string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.usageAfter, deviceID)
 }
 
 // jitter is a stable pseudo-random duration in [0, span) from the device id and

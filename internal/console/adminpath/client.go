@@ -30,7 +30,7 @@ func DefaultTimeouts() map[string]time.Duration {
 		MethodLs:        120 * time.Second,
 		MethodFind:      120 * time.Second,
 		MethodSnapshots: 120 * time.Second,
-		MethodStats:     120 * time.Second,
+		MethodStats:     10 * time.Minute,
 		MethodInit:      120 * time.Second,
 		MethodDump:      DumpTimeout,
 		MethodUnlock:    60 * time.Second,
