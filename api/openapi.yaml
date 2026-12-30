@@ -1630,8 +1630,8 @@ paths:
       tags: [releases]
       summary: A release's rollout
       description: |
-        Every device the release applies to (its target, a device that reported about it, or one
-        it rolled back on), by hostname, with ring, pin, running version, update state and reason
+        Every device the release applies to (its target, a device that reported about it, one it
+        rolled back on, or one that runs it), by hostname, with ring, pin, running version, update state and reason
         in words, attempt, since and when it last reported; `not_seen` when the device
         reports nothing about this release. 404 for a version that is not registered. Admin role, all
         customers.
@@ -4766,10 +4766,10 @@ components:
         restic_version: {type: string}
         min_windows_build: {type: string}
         notes: {type: string}
-        running: {type: integer}
+        running: {type: integer, description: Devices that run this version.}
         states:
           type: object
-          description: Devices of the rollout by update state; every state is present.
+          description: Devices of the rollout by update state, without those that only run the version; every state is present.
           additionalProperties: {type: integer}
     ReleasesResponse:
       type: object

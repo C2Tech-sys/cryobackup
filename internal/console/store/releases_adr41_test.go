@@ -571,6 +571,28 @@ func TestListReleasesAndRollout(t *testing.T) {
 	}
 }
 
+// After a withdrawal the operator asks who still runs the release: every device that does is
+// counted and listed, although it is no longer its target and it reported no update about it.
+func TestAWithdrawnReleaseStillShowsWhoRunsIt(t *testing.T) {
+	w := seed(t)
+	registerRelease(t, w, "0.5.0", ReleaseChannelStable)
+	ok(t, w.s.AgentUpsertPresence(w.ctx, w.devA.ID, Presence{ReceivedAt: w.clk.Now(), ServiceState: "idle", AgentVersion: "0.5.0"}))
+	if _, _, err := w.s.WithdrawRelease(w.ctx, ScopeAll(), "0.5.0", AuditActor{Username: "test", Method: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	list := must[[]ReleaseSummary](t)(w.s.ListReleases(w.ctx, ScopeAll()))
+	if len(list) != 1 || list[0].Running != 1 || len(list[0].States) != 0 {
+		t.Fatalf("list = %+v, want one device running it and no update states", list)
+	}
+	roll := must[[]RolloutDevice](t)(w.s.ReleaseRollout(w.ctx, ScopeAll(), "0.5.0"))
+	if len(roll) != 1 || roll[0].DeviceID != w.devA.ID || !roll[0].Running || roll[0].Target || roll[0].Status.State != UpdateNotSeen {
+		t.Fatalf("rollout = %+v", roll)
+	}
+	if l := must[[]ReleaseSummary](t)(w.s.ListReleases(w.ctx, ScopeOf(w.custB.ID))); l[0].Running != 0 {
+		t.Fatalf("customer B's operator counts %d of customer A's devices", l[0].Running)
+	}
+}
+
 // ---- the scope matrix (scope_test.go matrix(), globalMethods) ----
 
 // matrixRelease registers a fresh stable release, so every device of the matrix has a target.

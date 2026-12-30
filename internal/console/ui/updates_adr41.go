@@ -721,7 +721,7 @@ func (s *Service) rolloutView(ctx context.Context, version string, fleet health.
 		v.Rows = append(v.Rows, row)
 	}
 	if len(v.Rows) == 0 {
-		v.Empty = &EmptyView{Kind: "neutral", Title: "No device yet", Body: "No device has this release as its target or has reported about it. A pilot release reaches the pilot ring; Promote to stable offers it to every stable device."}
+		v.Empty = &EmptyView{Kind: "neutral", Title: "No device yet", Body: "No device runs this release, has it as its target or has reported about it. A pilot release reaches the pilot ring; Promote to stable offers it to every stable device."}
 	}
 	return v
 }

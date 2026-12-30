@@ -3,6 +3,7 @@ package adminapi
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -184,6 +185,18 @@ func TestReleaseListAndRollout(t *testing.T) {
 	}
 	if !seen || ro.Release.States["not_seen"] != 1 {
 		t.Fatalf("pinned device not in the rollout: %+v", ro)
+	}
+	// Withdrawn, and one device runs it without a word about it: it is listed and counted as
+	// running, not by state, and both routes count alike.
+	e.pin(e.dev.ID, "")
+	if err := e.st.AgentUpsertPresence(context.Background(), e.dev.ID, store.Presence{ReceivedAt: e.clk.Now(), ServiceState: "idle", AgentVersion: "1.5.0"}); err != nil {
+		t.Fatal(err)
+	}
+	e.wantStatus("PATCH", "/api/v1/releases/1.5.0", owner, map[string]any{"withdrawn": true}, 200)
+	ro = decode[RolloutResponse](t, e.wantStatus("GET", "/api/v1/releases/1.5.0/rollout", owner, nil, 200))
+	r = decode[ReleasesResponse](t, e.wantStatus("GET", "/api/v1/releases", owner, nil, 200)).Releases[0]
+	if len(ro.Devices) != 2 || ro.Release.Running != 1 || r.Running != 1 || ro.Release.States["not_seen"] != 0 || !maps.Equal(ro.Release.States, r.States) {
+		t.Fatalf("a device that only runs it: rollout %+v, list %+v", ro, r)
 	}
 }
 

@@ -92,8 +92,8 @@ type ReleaseCheckJSON struct {
 }
 
 // ReleaseJSON is one registered release. States counts the devices of its rollout by update
-// state (every state of state.UpdateStates, zeros included); Running counts the devices that run
-// it.
+// state (every state of state.UpdateStates, zeros included), without those that only run it;
+// Running counts every device that runs it.
 type ReleaseJSON struct {
 	Version         string         `json:"version"`
 	Channel         string         `json:"channel"`
@@ -400,7 +400,9 @@ func (s *Service) releaseRollout(w http.ResponseWriter, r *http.Request) {
 	counts := map[string]int{}
 	for _, d := range devs {
 		resp.Devices = append(resp.Devices, rolloutJSON(d))
-		counts[d.Status.State]++
+		if d.CountsByState() {
+			counts[d.Status.State]++
+		}
 		if d.Running {
 			resp.Release.Running++
 		}

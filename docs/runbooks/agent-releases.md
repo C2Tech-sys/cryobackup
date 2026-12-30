@@ -168,7 +168,7 @@ The device page shows the state and its reason; the PC's Event Log (source `Cryo
 | state, reason | what it means | what to do |
 | --- | --- | --- |
 | not seen | the device reports no update state. On a self-updating agent that is normal while nothing is on offer to it, also after a release it refused was withdrawn. Otherwise: an agent without the updater (older than 0.5.0), one built without the trust anchors, or self-update off on it | nothing while no newer release is offered. With one on offer, wait an hour or press **Update now**; if it stays, run the RMM wrapper with a self-updating MSI and check `agent.log` for "self-update is off" |
-| pending | the agent knows its target and has not started | wait for its next check-in, or **Update now** |
+| pending | the agent knows its target and has not started, or it is ready to install and the console did not confirm that it still offers the release (`agent.log` says so; it asks again every 5 minutes) | wait for its next check-in, or **Update now** |
 | waiting, `busy` | a backup, restore or forget runs | nothing; it installs when the agent is idle |
 | waiting, `before_backup` | a scheduled backup is due within 30 minutes | nothing; it installs after the backup |
 | waiting, `window` | outside the policy's update window | wait, or **Update now** |
