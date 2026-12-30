@@ -18,7 +18,7 @@ const (
 	EventFailed      = 1035 // warning: the attempt failed; the old version still runs
 	EventRolledBack  = 1036 // warning: the new version was removed and the old one put back
 	EventOff         = 1037 // warning: self-update is off because the build is misbuilt
-	EventNoRollback  = 1038 // warning: no verified rollback copy of the running version; the update does not start
+	EventNoRollback  = 1038 // warning: no verified rollback copy of the running version; no update starts
 	EventGuardFailed = 1039 // error: the guard could not put the previous version back
 )
 
@@ -57,6 +57,11 @@ func msgRolledBack(to, from string, why api.UpdateReason) string {
 func msgNoRollback(to, running string) string {
 	return "self-update: release " + to + " not started: no verified rollback copy of the running version " + running +
 		" in the update\\current folder (run the RMM installer once on this device to provide it)"
+}
+
+func msgCopyLost(running string) string {
+	return "self-update: no verified rollback copy of the running version " + running + " in the update\\current folder, so this agent cannot update itself; " +
+		"run the RMM installer once on this device to provide it (checked about every hour, this warning at most hourly)"
 }
 
 func msgRollbackCopyPending(to string) string {

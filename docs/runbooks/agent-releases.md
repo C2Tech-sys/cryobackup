@@ -182,6 +182,7 @@ The device page shows the state and its reason; the PC's Event Log (source `Cryo
 | failed, `unsupported_os` | the PC's Windows build is below the manifest's minimum | upgrade Windows, or pin the device to the release it runs |
 | failed, `disk_full` | no room to stage the MSI and the rollback copy | free space on the system drive; it is tried again |
 | failed, `install_failed` | msiexec failed (exit code on the device page and in Event 1035); the old version still runs | read `update-install-<version>.log`; **Update now** after fixing the cause |
+| failed, with the version the device already runs | nothing failed to install: the rollback copy of that version is missing (Event Log 1038), so the device cannot take the next update | run the RMM wrapper once on it, see below (right after an update the agent also fetches the copy itself, every hour) |
 | failed, `internal` | anything else; often a missing rollback copy (Event Log 1038) | see below; otherwise `agent.log` has the detail |
 | rolled back, `not_confirmed` | the new version did not check in within 30 minutes; the guard put the old one back | find why the new build could not reach the console (service start, TLS, the network); fix, then **Retry update** |
 | rolled back, `install_failed` | Windows Installer's own rollback undid the install | read the install log; fix, then **Retry update** |
@@ -189,7 +190,10 @@ The device page shows the state and its reason; the PC's Event Log (source `Cryo
 **The rollback copy.** Before an update the agent needs a signed MSI of the version it runs in
 `C:\ProgramData\CryoBackup\update\current\`. Without one it does not start the update: `failed`, `internal`, Event Log 1038,
 "run the RMM installer once on this device". Run the RMM wrapper (`deploy/windows/rmm/install-cryobackup.ps1`) with the MSI of
-the installed version, or a newer one: it places the copy. After a confirmed update the agent keeps the new MSI there itself;
+the installed version, or a newer one: it places the copy. The agent does not wait for the next update to find out: every check
+that finds nothing newer (about hourly) also looks for the copy. One that is missing at a second look 10 minutes later is
+reported (a file that cannot be read or checked at the moment is not): the device page and the daily digest say so (`failed`, `internal`, with the running version as the release) and Event 1038 comes at most hourly. Once the copy is
+back, the next check drops the report. A console with updates off does not show it. After a confirmed update the agent keeps the new MSI there itself;
 if that copy is missing, it fetches it again from the console every hour (Event 1038 at most hourly) and starts no further
 update until it is in place. **An agent that lost its rollback copy cannot download a running version that was withdrawn**
 (the console serves only releases it offers): it reports `failed` every hour until the RMM wrapper runs again on that PC.

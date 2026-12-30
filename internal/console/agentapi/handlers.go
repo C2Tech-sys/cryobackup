@@ -131,7 +131,7 @@ func (s *Service) handleHeartbeat(w http.ResponseWriter, r *http.Request, d devi
 			s.Log.Error("heartbeat: ack failed", logx.ID("device_id", d.ID), logx.Err(err))
 		}
 	}
-	s.recordUpdate(r, d.ID, req.Update) // ADR 0041; absent: nothing to report any more
+	s.recordUpdate(r, d.ID, s.updateReport(req)) // ADR 0041; absent: nothing to report any more
 	s.noteFingerprint(ctx, d.ID, req.HWFingerprint, httpx.ClientIP(r))
 	s.renewLease(ctx, d.ID, req, now)
 	resp := api.HeartbeatResponse{ServerTime: now, ClockOffsetMS: offset, CommandsPending: s.commandsPending(ctx, d.ID, now)}

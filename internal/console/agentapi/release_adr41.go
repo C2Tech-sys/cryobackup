@@ -13,6 +13,7 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/console/store"
 	"github.com/c2tech-sys/cryobackup/internal/logx"
 	"github.com/c2tech-sys/cryobackup/internal/release"
+	"github.com/c2tech-sys/cryobackup/internal/state"
 )
 
 // The two release routes of ADR 0041 decision 7. Both answer "nothing to offer" while updates
@@ -184,6 +185,16 @@ func (s *Service) releaseTarget(r *http.Request, deviceID string) string {
 		return ""
 	}
 	return rel.Version
+}
+
+// updateReport is the update state of a heartbeat. With updates off on this console no device is
+// ever offered a release, so an agent that only misses its rollback copy (state.UpdateCopyLost) has
+// nothing to say: it would stay a warning in every digest for no reason.
+func (s *Service) updateReport(req api.HeartbeatRequest) *api.UpdateStatus {
+	if u := req.Update; u != nil && s.ReleasesDir == "" && state.UpdateCopyLost(string(u.State), string(u.Reason), u.TargetVersion, req.AgentVersion) {
+		return nil
+	}
+	return req.Update
 }
 
 // recordUpdate stores the heartbeat's update state (ADR 0041 decision 6). A failure is logged at

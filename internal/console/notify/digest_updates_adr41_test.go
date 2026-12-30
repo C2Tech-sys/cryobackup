@@ -27,11 +27,20 @@ func TestDigestListsAgentUpdateWarnings(t *testing.T) {
 	}
 	failed := "[UPDATE FAILED] SUMMIT-PC-01: the update to 1.5.0 failed: the downloaded MSI is not the file that was signed (its SHA-256 differs)."
 	rolled := "[ROLLED BACK] SUMMIT-PC-02: the update to 1.5.0 was rolled back: the new version never checked in, so it was removed and the previous version reinstalled. It is not offered to this device again until Retry update is pressed on the device page (shown there if already pressed)."
-	for _, want := range []string{"\nAgent updates\n  Summit Eye Care\n", failed, rolled, "Agent updates: 2 failed or rolled back.",
+	for _, want := range []string{"\nAgent updates\n  Summit Eye Care\n", failed, rolled, "Agent updates: 2 need attention.",
 		"3 of 3 devices backed up. 2 agent updates need attention."} {
 		if !strings.Contains(c.Text, want) {
 			t.Errorf("text part lacks %q:\n%s", want, c.Text)
 		}
+	}
+	// Failed about the version the device runs is a missing rollback copy, not a failed install.
+	v.Devices[0].Detail.AgentVersion, v.Devices[0].Detail.UpdateReason = "1.5.0", "internal"
+	lost, err := RenderDigest(v, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[CANNOT UPDATE] SUMMIT-PC-01: 1.5.0 runs, but its rollback copy (the signed MSI) is missing on the device, so it cannot take another update; run the RMM installer once on it."; !strings.Contains(lost.Text, want) || strings.Contains(lost.Text, "UPDATE FAILED") {
+		t.Errorf("text part lacks %q:\n%s", want, lost.Text)
 	}
 	// The digest has no evidence of a retry, so the rolled-back line is the same true sentence for a
 	// device pinned to the blocked release (its expected version is the pin), one that follows its
