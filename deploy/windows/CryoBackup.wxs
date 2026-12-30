@@ -35,7 +35,9 @@
          something the Restart Manager cannot shut down: removing the old version then
          schedules the file for deletion at the next restart, and a skipped copy would
          leave the device without restic.exe after it. Written, the new copy is put in
-         place after that deletion (update drill, step 13). -->
+         place after that deletion. Not covered: a program that lets go of the file
+         between the removal and the copy; the deletion then stays scheduled.
+         ICE40 warns about this property in general; it is meant. -->
     <Property Id="REINSTALLMODE" Value="amus" />
 
     <MediaTemplate EmbedCab="yes" />
