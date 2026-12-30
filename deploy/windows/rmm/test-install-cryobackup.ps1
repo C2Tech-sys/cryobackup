@@ -10,7 +10,7 @@
 # download directory, the cleanup on exit, and the self-update's rollback copy in
 # update\current (placed, kept, replaced, skipped while a self-update is in flight,
 # refused in an untrusted directory: all in temp directories, never the real
-# ProgramData). Downloads come from an HttpListener on
+# ProgramData), and when a missing program file is repaired. Downloads come from an HttpListener on
 # 127.0.0.1 only, serving files generated here: nothing leaves this machine, nothing
 # is installed, and no elevation is needed. The one thing it cannot cover without a
 # certificate bound to a local port is a real TLS handshake; the https gate itself is
@@ -37,7 +37,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -
 if ($errors.Count -gt 0) { Say "$Wrapper does not parse: $($errors[0].Message)"; exit 2 }
 $want = 'Remove-CryoDownloadDir', 'Get-CryoSourceKind', 'Test-CryoUrl', 'Get-CryoSha256FromText', 'Get-CryoSubjectValues',
         'Test-CryoSignature', 'Set-CryoTls', 'Test-CryoRedirectTarget', 'Save-CryoUrl', 'New-CryoRestrictedDir', 'Test-CryoDirTrust', 'New-CryoDownloadDir',
-        'Resolve-CryoMsi', 'Invoke-Com', 'Get-CryoMsiVersion', 'Get-CryoMsiAction', 'Set-CryoRollbackCopy', 'Assert-CryoDirTrusted', 'Done', 'Say'
+        'Resolve-CryoMsi', 'Invoke-Com', 'Get-CryoMsiProperty', 'Get-CryoMsiVersion', 'Get-CryoMsiAction', 'Get-CryoRepairPlan', 'Get-CryoRepairProps', 'Invoke-CryoMsi', 'Set-CryoRollbackCopy', 'Assert-CryoDirTrusted', 'Done', 'Say'
 $funcs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
 foreach ($name in $want) {
     if (-not ($funcs | Where-Object { $_.Name -eq $name })) { Say "$name is not defined in $Wrapper"; exit 2 }
@@ -305,6 +305,14 @@ try {
     Check ($null -eq (Get-CryoMsiVersion $junk)) 'an unreadable package (not an MSI) gives a null version'
     Check ($null -eq (Get-CryoMsiVersion (Join-Path $root 'nope.msi'))) 'a missing file gives a null version'
     Check ($null -eq (Get-CryoMsiVersion $null)) 'a null path gives a null version'
+    foreach ($c in @(@('current', 0, $false, ''), @('current', 0, $true, ''), @('downgrade', 0, $false, ''), @('install', 2, $false, ''), @('upgrade', 1, $false, ''), @('upgrade', 1, $true, ''),
+                     @('current', 1, $false, 'repair'), @('current', 2, $false, 'repair'), @('current', 1, $true, 'wait'), @('downgrade', 1, $true, 'wait'), @('downgrade', 1, $false, 'other-msi'))) {
+        $gone = @('restic.exe', 'cryo-agent.exe' | Select-Object -First $c[1])
+        $got = Get-CryoRepairPlan $c[0] $gone $c[2]
+        Check ($got -eq $c[3]) "repair plan: $($c[0]), $($c[1]) file(s) missing, in flight $($c[2]) -> '$got'"
+    }
+    Check ((Get-CryoRepairProps '{A}' '{A}') -match 'REINSTALL=ALL REINSTALLMODE=vamus$') 'repair: the installed product is reinstalled, every file written'
+    Check ((Get-CryoRepairProps '{A}' '{B}') -notmatch 'REINSTALL' -and (Get-CryoRepairProps $null $null) -notmatch 'REINSTALL') 'repair: another build of the version is a plain install, which replaces it'
     Check ((Get-CryoMsiAction $null $null) -eq 'unreadable' -and (Get-CryoMsiAction $null ([version]'0.4.0')) -eq 'unreadable') 'a null package version is "unreadable", never "downgrade"'
 
     # the whole wrapper, unelevated (elevation check cut out of a copy), on an unreadable MSI: exit 2

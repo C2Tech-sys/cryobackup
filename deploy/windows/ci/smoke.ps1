@@ -309,6 +309,24 @@ try {
     $w = Invoke-Wrapper '06b-wrapper-again'
     $out = $w.Out; $code = $w.Code
     Check ($code -eq 0 -and ($out -join ' ') -match 'nothing to do') "RMM wrapper is idempotent (exit $code)"
+
+    # restic.exe is gone. While a self-update is in flight the wrapper leaves it...
+    $restic = Join-Path $InstallDir 'restic.exe'
+    $handoff = Join-Path $StateDir 'update\handoff.json'
+    Remove-Item -LiteralPath $restic -Force
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $handoff) | Out-Null
+    Set-Content -LiteralPath $handoff -Value '{}'
+    $w = Invoke-Wrapper '06c-wrapper-in-flight'
+    Remove-Item -LiteralPath $handoff -Force
+    Check ($w.Code -eq 0 -and ($w.Out -join ' ') -match 'restic\.exe missing, and a self-update is in flight') "RMM wrapper repairs nothing while a self-update is in flight, and says so (exit $($w.Code))"
+    Check (-not (Test-Path -LiteralPath $restic)) 'restic.exe was left to the self-update'
+    # ...and otherwise puts it back.
+    $env:CRYO_MSI_LOG = Join-Path $Logs '06d-wrapper-repair.log'
+    $w = Invoke-Wrapper '06d-wrapper-repair'
+    Check ($w.Code -eq 0 -and ($w.Out -join ' ') -match 'repair applied') "RMM wrapper repairs a missing restic.exe (exit $($w.Code))"
+    Check ((Test-Path -LiteralPath $restic) -and (Get-Sha256 $restic) -eq $pin.exe_sha256) 'the repaired restic.exe matches the pin'
+    Check (WaitRunning 60) 'service running after the repair'
+    Check ((Status).Contains('01JB0000000000000000000M51')) 'device identity kept by the repair'
     $env:CRYO_MSI_PATH = $null; $env:CRYO_MSI_LOG = $null; $env:CRYO_INSECURE_LAB = $null
 
     # ---- 7: upgrade in place: service restarted, identity and state kept -----------
@@ -328,6 +346,18 @@ try {
     $v = Installed
     Check ($v.Count -eq 1 -and $v[0] -eq '0.0.2') "0.0.2 still installed (have: $($v -join ', '))"
     Check (WaitRunning 30) 'service still running'
+    # The older package cannot repair 0.0.2 either: the wrapper fails and says which can.
+    Remove-Item -LiteralPath $restic -Force
+    $env:CRYO_INSECURE_LAB = '1'
+    $env:CRYO_MSI_PATH = $Msi1
+    $w = Invoke-Wrapper '08b-wrapper-older'
+    Check ($w.Code -eq 4 -and ($w.Out -join ' ') -match 'the installed version \(0\.0\.2(\.0)?\)') "RMM wrapper with an older MSI fails on a missing restic.exe and names the version (exit $($w.Code))"
+    $env:CRYO_MSI_PATH = $Msi2
+    $env:CRYO_MSI_LOG = Join-Path $Logs '08c-wrapper-repair.log'
+    $w = Invoke-Wrapper '08c-wrapper-repair'
+    $env:CRYO_MSI_PATH = $null; $env:CRYO_MSI_LOG = $null; $env:CRYO_INSECURE_LAB = $null
+    Check ($w.Code -eq 0 -and (Test-Path -LiteralPath $restic)) "RMM wrapper with the MSI of the installed version repairs it (exit $($w.Code))"
+    Check (WaitRunning 60) 'service running after the second repair'
 
     # ---- 9: uninstall a running, enrolled agent ------------------------------------
     $r = Invoke-Msi '09-uninstall' "/x `"$Msi2`""

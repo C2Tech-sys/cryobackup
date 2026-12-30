@@ -2,8 +2,9 @@
 #
 # Runs as SYSTEM (or an elevated administrator). Idempotent: run it as often as
 # you like; it installs when the agent is missing, upgrades when the package is
-# newer, enrolls when a token is given and the device is not enrolled yet, and
-# otherwise only reports. After an install or upgrade, and when the installed
+# newer, repairs when the installed version is the package's but restic.exe or
+# cryo-agent.exe is gone, enrolls when a token is given and the device is not
+# enrolled yet, and otherwise only reports. After an install or upgrade, and when the installed
 # version is the package's, it leaves the MSI where the agent's self-update
 # looks for its rollback copy (below).
 #
@@ -45,6 +46,12 @@
 #   - A copy that fails, an untrusted directory, or an MSI whose signature is
 #     not Valid (a lab build) is a warning line, never a failed run: the agent
 #     reports the missing copy until a later run places it.
+#   - Repair. A missing restic.exe or cryo-agent.exe (a file deleted at a restart,
+#     or by hand) is put back by Windows Installer from the package, when its
+#     version is the installed one. While update\handoff.json is present the files
+#     are the updater's to place: the run says so, repairs nothing and does not
+#     fail for a missing restic.exe. A package older than the installed version
+#     cannot repair it: exit 4, naming the version that can.
 #   - A URL must be https://. Plain http:// is refused unless InsecureLab is '1'
 #     (the same rule as ServerUrl). It must carry no credentials, query or
 #     fragment. Redirects are followed one hop at a time (at most 4) and every
@@ -104,7 +111,7 @@
 #                                    unsigned MSI, lab only
 #   $LogPath      CRYO_MSI_LOG       verbose MSI log (default %windir%\Temp\cryobackup-install.log)
 #
-# Exit codes: 0 done (installed, upgraded, enrolled or already current; a
+# Exit codes: 0 done (installed, upgraded, repaired, enrolled or already current; a
 # rollback copy that could not be placed is a warning, not a failure),
 # 1 not elevated or not 64-bit Windows, 2 bad input (an MSI path that is not
 # there, a refused URL, a download or sidecar that fails, a hash mismatch, an
@@ -126,6 +133,7 @@ $ServiceName = 'CryoBackup'
 # The 64-bit Program Files also from a 32-bit RMM host (Program Files is not
 # redirected for file access; only its name in $env:ProgramFiles differs).
 $AgentExe    = Join-Path $env:ProgramW6432 'CryoBackup\cryo-agent.exe'
+$ResticExe   = Join-Path $env:ProgramW6432 'CryoBackup\restic.exe'
 # The agent's state directory (the service runs with --state-dir C:\ProgramData\CryoBackup).
 $StateRoot   = Join-Path $env:ProgramData 'CryoBackup'
 
@@ -346,23 +354,23 @@ function Test-CryoSignature($sig, $publisher, $lab) {
 
 function Invoke-Com($obj, $name, $kind, $argv) { return $obj.GetType().InvokeMember($name, $kind, $null, $obj, $argv) }
 
-# The ProductVersion of an MSI as a [version], or $null when it cannot be read
-# (not a Windows Installer package, no such file, no version). The path goes to
+# One value of an MSI's Property table, or $null when it cannot be read (not a
+# Windows Installer package, no such file, no such property). The path goes to
 # COM as a plain [string]: a PSObject-wrapped string (what Join-Path and a
 # property of a result object can hand over) is DISP_E_TYPEMISMATCH. Every COM
 # object is released before this returns, so the caller may delete the file.
-function Get-CryoMsiVersion($path) {
+function Get-CryoMsiProperty($path, $name) {
     $installer = $null; $db = $null; $view = $null; $rec = $null
     try {
         $installer = New-Object -ComObject WindowsInstaller.Installer
         $db = Invoke-Com $installer 'OpenDatabase' 'InvokeMethod' @([string]$path, 0)
-        $view = Invoke-Com $db 'OpenView' 'InvokeMethod' @("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
+        $view = Invoke-Com $db 'OpenView' 'InvokeMethod' @("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = '$name'")
         Invoke-Com $view 'Execute' 'InvokeMethod' $null | Out-Null
         $rec = Invoke-Com $view 'Fetch' 'InvokeMethod' $null
         if (-not $rec) { return $null }
         $text = [string](Invoke-Com $rec 'StringData' 'GetProperty' @(1))
         Invoke-Com $view 'Close' 'InvokeMethod' $null | Out-Null
-        return [version]$text
+        return $text
     } catch {
         return $null
     } finally {
@@ -371,6 +379,13 @@ function Get-CryoMsiVersion($path) {
         }
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
+}
+
+# The ProductVersion of an MSI as a [version], or $null when it cannot be read.
+function Get-CryoMsiVersion($path) {
+    $text = Get-CryoMsiProperty $path 'ProductVersion'
+    if (-not $text) { return $null }
+    try { return [version]$text } catch { return $null }
 }
 
 # TLS 1.2 (and 1.3 where this .NET has it) only, for Windows PowerShell 5.1,
@@ -715,9 +730,10 @@ if (-not $pkgVersion) { Done 2 'cannot read the ProductVersion of the MSI: it is
 $installer = New-Object -ComObject WindowsInstaller.Installer
 
 $installed = $null
+$installedCode = $null
 foreach ($pc in (Invoke-Com $installer 'RelatedProducts' 'GetProperty' @($UpgradeCode))) {
     $v = [version](Invoke-Com $installer 'ProductInfo' 'GetProperty' @($pc, 'VersionString'))
-    if (-not $installed -or $v -gt $installed) { $installed = $v }
+    if (-not $installed -or $v -gt $installed) { $installed = $v; $installedCode = [string]$pc }
 }
 $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 
@@ -745,6 +761,44 @@ function Get-CryoMsiAction($pkg, $inst) {
     if ($p -lt $i) { return 'downgrade' }
     return 'current'
 }
+
+# What to do about program files that are gone. '' nothing (none is, or the MSI is
+# about to run and brings them); 'repair' put them back from this package; 'wait'
+# a self-update is in flight and places them itself; 'other-msi' this package is
+# not the installed version.
+function Get-CryoRepairPlan($action, $missing, $inFlight) {
+    if (@($missing).Count -eq 0 -or $action -eq 'install' -or $action -eq 'upgrade') { return '' }
+    if ($inFlight) { return 'wait' }
+    if ($action -eq 'current') { return 'repair' }
+    return 'other-msi'
+}
+
+# The MSI properties of a repair. The installed product itself is reinstalled from
+# this file (v), every file and all registration written (amus). Another build of the
+# same version is another product to Windows Installer: a plain install replaces it.
+function Get-CryoRepairProps($packageCode, $installedCode) {
+    if ($packageCode -and $packageCode -eq $installedCode) { return 'REBOOT=ReallySuppress REINSTALL=ALL REINSTALLMODE=vamus' }
+    return 'REBOOT=ReallySuppress'
+}
+
+# Runs the package through the Windows Installer API, silently, with a verbose log.
+function Invoke-CryoMsi($path, $props) {
+    if (-not ('CryoMsi' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CryoMsi {
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] public static extern int MsiSetInternalUI(int level, IntPtr window);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] public static extern uint MsiEnableLog(uint mode, string file, uint attributes);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] public static extern uint MsiInstallProduct(string package, string properties);
+}
+'@
+    }
+    [CryoMsi]::MsiSetInternalUI(2, [IntPtr]::Zero) | Out-Null          # INSTALLUILEVEL_NONE
+    [CryoMsi]::MsiEnableLog(0x1FFF, $LogPath, 0) | Out-Null            # verbose; TOKEN is a hidden property
+    return [CryoMsi]::MsiInstallProduct([string]$path, $props)
+}
+
 $action = Get-CryoMsiAction $pkgVersion $installed
 if ($action -eq 'unreadable') { Done 2 'cannot read the ProductVersion of the MSI' }
 $needMsi = $action -eq 'install' -or $action -eq 'upgrade'
@@ -755,26 +809,27 @@ if ($action -eq 'downgrade') {
     Say "a newer version ($installed) is installed; this package ($pkgVersion) is not applied (no downgrade)"
 }
 
-if ($needMsi) {
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class CryoMsi {
-    [DllImport("msi.dll", CharSet = CharSet.Unicode)] public static extern int MsiSetInternalUI(int level, IntPtr window);
-    [DllImport("msi.dll", CharSet = CharSet.Unicode)] public static extern uint MsiEnableLog(uint mode, string file, uint attributes);
-    [DllImport("msi.dll", CharSet = CharSet.Unicode)] public static extern uint MsiInstallProduct(string package, string properties);
+$missing = @(@($AgentExe, $ResticExe) | Where-Object { -not (Test-Path -LiteralPath $_) } | ForEach-Object { Split-Path -Leaf $_ })
+$repair = Get-CryoRepairPlan $action $missing (Test-Path -LiteralPath (Join-Path $StateRoot 'update\handoff.json'))
+if ($repair -eq 'wait') {
+    Say "warning: $($missing -join ' and ') missing, and a self-update is in flight (update\handoff.json): nothing is repaired this run; run this script again when it has finished"
+} elseif ($repair -eq 'repair') {
+    Say "$($missing -join ' and ') missing: repairing CryoBackup $installed from this package (log: $LogPath)"
+    $rc = Invoke-CryoMsi $MsiPath (Get-CryoRepairProps (Get-CryoMsiProperty $MsiPath 'ProductCode') $installedCode)
+    if ($rc -eq 3010) { Say 'the MSI asks for a reboot (suppressed)' }
+    elseif ($rc -ne 0) { Done 3 "the repair failed with $rc; the reason is in $LogPath (search for 'Return value 3')" }
+    Say 'repair applied'
 }
-'@
+
+if ($needMsi) {
     $props = 'REBOOT=ReallySuppress'
     $enrolledBefore = Test-Enrolled
     if ($EnrollToken -and -not $enrolledBefore) {
         $props += ' SERVER="' + $ServerUrl + '" TOKEN="' + $EnrollToken + '"'
         if ($InsecureLab -eq '1') { $props += ' CRYO_INSECURE_LAB=1' }
     }
-    [CryoMsi]::MsiSetInternalUI(2, [IntPtr]::Zero) | Out-Null          # INSTALLUILEVEL_NONE
-    [CryoMsi]::MsiEnableLog(0x1FFF, $LogPath, 0) | Out-Null            # verbose; TOKEN is a hidden property
     Say "running the MSI (log: $LogPath)"
-    $rc = [CryoMsi]::MsiInstallProduct([string]$MsiPath, $props)
+    $rc = Invoke-CryoMsi $MsiPath $props
     $props = $null
     if ($rc -eq 3010) { Say 'the MSI asks for a reboot (suppressed)' }
     elseif ($rc -ne 0) { Done 3 "the MSI failed with $rc; the reason is in $LogPath (search for 'CryoBackup:' and 'Return value 3')" }
@@ -806,7 +861,7 @@ public static class CryoMsi {
     & $AgentExe msi-commit | Out-Null
     if ($code -ne 0) { Done 5 "enrollment failed (cryo-agent exit $code)" }
     Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
-} else {
+} elseif (-not $repair) {
     Say 'already installed and current; nothing to do'
 }
 
@@ -826,6 +881,10 @@ if ($action -eq 'downgrade') {
 $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 if (-not $svc) { Done 4 "the $ServiceName service is missing after the run" }
 if (-not (Test-Path -LiteralPath $AgentExe)) { Done 4 "$AgentExe is missing after the run" }
+if (-not (Test-Path -LiteralPath $ResticExe) -and $repair -ne 'wait') {
+    if ($repair -eq 'other-msi') { Done 4 "$ResticExe is missing, so this device cannot back up; run this with the MSI of the installed version ($installed) or a newer one to repair it" }
+    Done 4 "$ResticExe is missing after the run, so this device cannot back up"
+}
 $enrolled = Test-Enrolled
 if ($enrolled) {
     if ($svc.Status -ne 'Running') { Start-Service -Name $ServiceName -ErrorAction SilentlyContinue }
