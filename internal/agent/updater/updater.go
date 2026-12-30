@@ -164,8 +164,11 @@ type Updater struct {
 	// (State.CopyPending); repairCopy gets it back.
 	copyWait bool
 	// copyGoneAt: when a check first found no rollback copy of the running
-	// version (zero: the last look found one, or there was none to take).
+	// version (zero: the last look found one, could not tell, or was not
+	// taken). copyLook: the second look, copyGrace later, is still to be
+	// planned.
 	copyGoneAt time.Time
+	copyLook   bool
 	badStatus  bool // a status that does not validate (logged once)
 
 	kick        chan struct{}
@@ -463,10 +466,7 @@ func (u *Updater) Run(ctx context.Context) {
 		}
 		if kicked || !now.Before(nextCheck) {
 			u.Check(ctx, forced)
-			nextCheck = u.o.Clock().Add(u.jittered())
-			if u.copySuspect() {
-				nextCheck = u.o.Clock().Add(copyGrace)
-			}
+			nextCheck = u.o.Clock().Add(u.untilNextCheck())
 		}
 		if ctx.Err() != nil {
 			return
@@ -581,6 +581,9 @@ func (u *Updater) check(ctx context.Context, forced bool) error {
 			u.copyGoneAt = time.Time{}
 			u.nothingNewerLocked()
 		case errors.Is(cerr, errCopyUnchecked) || !u.copyGoneLocked():
+			if errors.Is(cerr, errCopyUnchecked) {
+				u.copyGoneAt = time.Time{}
+			}
 			// Not known, or not for long enough: a standing report stays, and
 			// none is made.
 			if u.copyReportStandsLocked() {
@@ -752,17 +755,24 @@ func (u *Updater) copyReportStandsLocked() bool {
 func (u *Updater) copyGoneLocked() bool {
 	now := u.now()
 	if u.copyGoneAt.IsZero() || now.Before(u.copyGoneAt) {
-		u.copyGoneAt = now
+		u.copyGoneAt, u.copyLook = now, true
 		u.o.Log.Info("self-update: no rollback copy of the running version in update\\current; looking again before it is reported", "again_after_s", int(copyGrace/time.Second))
 	}
 	return u.copyReportStandsLocked() || now.Sub(u.copyGoneAt) >= copyGrace
 }
 
-// copySuspect: the last check found no copy and has not reported it yet.
-func (u *Updater) copySuspect() bool {
+// untilNextCheck is the time to the next check: about CheckEvery, or copyGrace,
+// once, after a check that first found no rollback copy. Once only: with the
+// console unreachable then, the look after that is the next normal check.
+func (u *Updater) untilNextCheck() time.Duration {
 	u.mu.Lock()
-	defer u.mu.Unlock()
-	return !u.copyGoneAt.IsZero() && !u.st.CopyLost
+	look := u.copyLook && !u.copyGoneAt.IsZero() && !u.copyReportStandsLocked()
+	u.copyLook = false
+	u.mu.Unlock()
+	if look {
+		return copyGrace
+	}
+	return u.jittered()
 }
 
 // copyLostLocked handles a 204 on a device without a rollback copy of the

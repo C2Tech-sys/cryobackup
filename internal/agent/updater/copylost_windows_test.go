@@ -21,7 +21,7 @@ func TestAHeldRollbackCopyIsNotLost(t *testing.T) {
 	}
 	defer windows.CloseHandle(h)
 	f.checkTwice()
-	if s := f.status(); s != nil || f.ev.count(EventNoRollback) != 0 || f.u.copySuspect() {
+	if s := f.status(); s != nil || f.ev.count(EventNoRollback) != 0 {
 		t.Fatalf("status %+v, events %v", s, f.ev.ids())
 	}
 }

@@ -39,13 +39,17 @@ func TestALostRollbackCopyIsReportedAtTheNextCheck(t *testing.T) {
 
 	_ = emptyDir(f.paths.CurrentDir())
 	f.u.Check(ctx, false)
-	if s := f.status(); s != nil || f.ev.count(EventNoRollback) != 0 || !f.u.copySuspect() {
-		t.Fatalf("at the first look: status %+v, events %v, look again soon %v", s, f.ev.ids(), f.u.copySuspect())
+	if s := f.status(); s != nil || f.ev.count(EventNoRollback) != 0 {
+		t.Fatalf("at the first look: status %+v, events %v", s, f.ev.ids())
+	}
+	// The second look is early, and only one is.
+	if d, after := f.u.untilNextCheck(), f.u.untilNextCheck(); d != copyGrace || after != DefaultCheckEvery {
+		t.Fatalf("next checks after %s and %s", d, after)
 	}
 	f.clock.Add(copyGrace)
 	f.u.Check(ctx, false)
-	if f.u.copySuspect() {
-		t.Fatal("reported, and still looked for every few minutes")
+	if d := f.u.untilNextCheck(); d != DefaultCheckEvery {
+		t.Fatalf("reported, and the next check comes after %s", d)
 	}
 	s := f.wantState(api.UpdateFailed, api.UpdateReasonInternal)
 	if s.TargetVersion != testRunning || s.Attempt != 1 || f.ev.count(EventNoRollback) != 1 || f.ev.count(EventFailed) != 0 {
@@ -166,7 +170,7 @@ func TestTheCopyPlacedAfterTheServiceStartsIsNotReported(t *testing.T) {
 	f.putRollbackCopy(testTarget)
 	f.clock.Add(copyGrace)
 	f.u.Check(ctx, false)
-	if s := f.status(); s != nil || f.ev.count(EventNoRollback) != events || f.u.copySuspect() {
+	if s := f.status(); s != nil || f.ev.count(EventNoRollback) != events {
 		t.Fatalf("status %+v, events %v", s, f.ev.ids())
 	}
 }
@@ -186,6 +190,43 @@ func TestACopyThatCannotBeCheckedChangesNothing(t *testing.T) {
 	f.u.Check(ctx, false)
 	if again := f.wantState(api.UpdateFailed, api.UpdateReasonInternal); !again.Since.Equal(s.Since) || f.ev.count(EventNoRollback) != 1 {
 		t.Fatalf("status %+v (was %+v), events %v", *again, *s, f.ev.ids())
+	}
+}
+
+// Only a copy missing at two looks in a row is lost: a look that could not
+// tell, or a check that found a release, starts over, however long ago the
+// first one was.
+func TestTwoLooksInARowMakeALostCopy(t *testing.T) {
+	ctx := context.Background()
+	name := "cryobackup-agent-" + testRunning + ".msi"
+	for what, between := range map[string]func(f *fixture, offer func()){
+		"unchecked": func(f *fixture, _ func()) {
+			f.putRollbackCopy(testRunning)
+			f.auth.set(name, ErrAuthenticodeIncomplete)
+		},
+		"a release": func(_ *fixture, offer func()) { offer() },
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := newFixture(t)
+			resp := f.console.resp
+			f.console.set(func(c *fakeConsole) { c.resp = nil })
+			_ = emptyDir(f.paths.CurrentDir())
+			f.u.Check(ctx, false)
+			f.u.untilNextCheck()
+			between(f, func() { f.console.set(func(c *fakeConsole) { c.resp = resp }) })
+			f.clock.Add(copyGrace)
+			f.u.Check(ctx, false)
+			if d := f.u.untilNextCheck(); d != DefaultCheckEvery {
+				t.Fatalf("the next check comes after %s", d)
+			}
+			f.console.set(func(c *fakeConsole) { c.resp = nil })
+			_ = emptyDir(f.paths.CurrentDir())
+			f.clock.Add(time.Hour)
+			f.u.Check(ctx, false)
+			if s := f.status(); s != nil || f.ev.count(EventNoRollback) != 0 {
+				t.Fatalf("reported at a first look: %+v, events %v", s, f.ev.ids())
+			}
+		})
 	}
 }
 
