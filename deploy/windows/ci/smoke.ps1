@@ -84,6 +84,18 @@ function Get-ToolOutput($step, $file, $argLine) {
     return $r.Out
 }
 function LogHas($r, $text) { return [bool](Select-String -LiteralPath $r.Log -SimpleMatch $text -Quiet) }
+# One value from the Property table of an MSI file; $null when it has none.
+function Get-MsiProperty($path, $name) {
+    $inst = New-Object -ComObject WindowsInstaller.Installer
+    $db = $inst.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $inst, @([string]$path, 0))   # 0: read only
+    $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = '$name'"))
+    $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+    $rec = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+    $value = $null
+    if ($rec) { $value = $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @(1)) }
+    foreach ($o in @($rec, $view, $db, $inst)) { if ($o) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($o) } }
+    return $value
+}
 function Svc { return Get-Service -Name $ServiceName -ErrorAction SilentlyContinue }
 function Installed {
     $inst = New-Object -ComObject WindowsInstaller.Installer
@@ -197,6 +209,14 @@ Check ($LASTEXITCODE -eq 0) 'the signing step returns true only for a signer tha
 # wrapper's Get-CryoMsiAction; steps 6 and 14 run the wrapper for real.
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'wrapper-version.ps1') | ForEach-Object { Say $_ }
 Check ($LASTEXITCODE -eq 0) 'the RMM wrapper applies a higher four-part version, refuses a lower one and treats an equal one as current (wrapper-version.ps1)'
+
+# ---- 0c: an upgrade writes every file ---------------------------------------------
+# What it prevents (restic.exe deleted at the restart after an upgrade that found it
+# held open) shows only after a restart, which CI cannot do.
+foreach ($m in @($Msi1, $Msi2)) {
+    $mode = Get-MsiProperty $m 'REINSTALLMODE'
+    Check ($mode -ceq 'amus') "$(Split-Path -Leaf (Split-Path -Parent $m)): the package sets REINSTALLMODE to amus (has: $mode)"
+}
 
 # ---- 1: enrollment failure on a clean machine rolls everything back -----------
 $r = Invoke-MsiOneEnrollAttempt '01-enroll-fails' "/i `"$Msi1`" TOKEN=$BadToken SERVER=https://127.0.0.1:9"
