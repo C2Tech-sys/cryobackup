@@ -197,7 +197,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install-cryobackup.ps1
 - **Signature, for URL and path alike.** The MSI's Authenticode signature must be `Valid`, else exit 2. This also applies to local and UNC paths, which were not checked before: an unsigned or untrusted MSI now needs `CRYO_INSECURE_LAB=1` (lab builds only; the output says so). `MsiPublisher` (`CRYO_MSI_PUBLISHER`), when set, is the signer certificate's subject CN or O, which must match exactly (case-insensitive), else exit 2. The wrapper reads the certificate's name from its DER encoding, not from a text rendering: only values of the CN and O attributes count, a value containing a control, format (soft hyphen, zero-width joiner, right-to-left override, BOM), line or paragraph separator character, an unpaired surrogate or U+FFFD never matches, and a name that is not plain DER matches nothing. The comparison is ordinal and case-insensitive, with no culture rules; with it set, an MSI without a signer certificate is refused even in a lab. Set it: a signature from any trusted CA is `Valid`.
 - A download that fails is exit 2, like any other bad input. So is an MSI whose `ProductVersion` cannot be read: the wrapper never guesses a version.
 
-The wrapper installs when the agent is missing, upgrades when the package is newer, and enrolls an installed but unenrolled device. Otherwise it reports and exits 0.
+The wrapper installs when the agent is missing, upgrades when the package is newer, repairs when a program file is gone, and enrolls an installed but unenrolled device. Otherwise it reports and exits 0.
+
+**Repair.** When `restic.exe` or `cryo-agent.exe` is missing and the installed version is the package's, the wrapper has Windows Installer put the files back from the package (what `msiexec /fvamus` does), then checks that they are there. While `update\handoff.json` exists a self-update is in flight and places the files itself: the wrapper repairs nothing, says so, and a missing `restic.exe` does not fail that run. A record over three hours old, on a PC that has been up that long, no longer counts (the updater gives up on a rollback after 2 h 10 min). A package older than the installed version cannot repair it: exit 4, with the version that can.
 
 **The rollback copy.** After an install or an upgrade, and when the installed version equals the package's, the wrapper leaves the MSI it verified in `%ProgramData%\CryoBackup\update\current\`, where the agent's self-update looks for its rollback copy (see **Self-update**), and says what it did:
 
@@ -213,11 +215,11 @@ Wrapper exit codes:
 
 | Code | Meaning |
 |---|---|
-| 0 | done (a rollback copy that could not be placed is a warning, not a failure) |
+| 0 | done (a missing file repaired, too; a rollback copy that could not be placed is a warning, not a failure) |
 | 1 | not elevated, or not 64-bit Windows |
 | 2 | bad input: a missing MSI path, a refused URL, a failed download or sidecar, a hash mismatch, or a refused signature or publisher |
 | 3 | the MSI failed |
-| 4 | the result did not verify |
+| 4 | the result did not verify, or `restic.exe` or `cryo-agent.exe` is missing and this run could not put it back |
 | 5 | enrollment failed |
 
 **Logs.**
@@ -264,7 +266,7 @@ To add an id: add it to `eventlog/messages.mc` and to `EventIDs` in `internal/ag
    An already enrolled device keeps its identity. A TOKEN given to an enrolled device is ignored, and the log says so.
 4. **Start.** It starts the service. An unenrolled device's service stops again at once: it refuses to run until it is enrolled, says so in its log and the Event Log, and does the same at every boot until it is enrolled.
 
-**Upgrade.** A newer MSI removes the old version inside the same transaction (`MajorUpgrade` `afterInstallInitialize`). That stops the service, replaces both binaries, installs the service again and starts it. The state directory, and so the configuration, identity and journal, is not touched. A failed upgrade rolls back to the old version. An older MSI is refused: "Downgrading is refused". The package sets `REINSTALLMODE=amus`, so an upgrade writes every file, also an identical one. If another program holds `restic.exe` open and Windows cannot close it, the upgrade ends with 3010 and the restart puts the new copy in place; with the default (`omus`) an identical `restic.exe` would be skipped, and that restart would delete the file. One case is left: if the program lets go of the file in the moment between the removal of the old version and the copy of the new one, the deletion stays scheduled. The agent then says so after the restart (Event Log 1001, **FAILED** in the console), and `msiexec /fvamus <the installed MSI> /qn` puts the file back.
+**Upgrade.** A newer MSI removes the old version inside the same transaction (`MajorUpgrade` `afterInstallInitialize`). That stops the service, replaces both binaries, installs the service again and starts it. The state directory, and so the configuration, identity and journal, is not touched. A failed upgrade rolls back to the old version. An older MSI is refused: "Downgrading is refused". The package sets `REINSTALLMODE=amus`, so an upgrade writes every file, also an identical one. If another program holds `restic.exe` open and Windows cannot close it, the upgrade ends with 3010 and the restart puts the new copy in place; with the default (`omus`) an identical `restic.exe` would be skipped, and that restart would delete the file. One case is left: if the program lets go of the file in the moment between the removal of the old version and the copy of the new one, the deletion stays scheduled. The agent then says so after the restart (Event Log 1001, **FAILED** in the console), and the RMM wrapper puts the file back at its next run with the MSI of that version (by hand: `msiexec /fvamus <that MSI> /qn`).
 
 **Uninstall.** It stops the service, waits for it, and removes the service, the Event Log source and `C:\Program Files\CryoBackup\`. It keeps `C:\ProgramData\CryoBackup`, so a later install picks up the same device (r231). To forget the device completely, delete that folder after uninstalling, from an elevated prompt.
 
