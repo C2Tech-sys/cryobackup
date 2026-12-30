@@ -199,7 +199,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install-cryobackup.ps1
 
 The wrapper installs when the agent is missing, upgrades when the package is newer, repairs when a program file is gone, and enrolls an installed but unenrolled device. Otherwise it reports and exits 0.
 
-**Repair.** When `restic.exe` or `cryo-agent.exe` is missing and the installed version is the package's, the wrapper has Windows Installer put the files back from the package (what `msiexec /fvamus` does), then checks that they are there. While `update\handoff.json` exists a self-update is in flight and places the files itself: the wrapper repairs nothing, says so, and a missing `restic.exe` does not fail that run. A package older than the installed version cannot repair it: exit 4, with the version that can.
+**Repair.** When `restic.exe` or `cryo-agent.exe` is missing and the installed version is the package's, the wrapper has Windows Installer put the files back from the package (what `msiexec /fvamus` does), then checks that they are there. While `update\handoff.json` exists a self-update is in flight and places the files itself: the wrapper repairs nothing, says so, and a missing `restic.exe` does not fail that run. A record over two hours old, on a PC that has been up that long, no longer counts (the guard has 30 minutes). A package older than the installed version cannot repair it: exit 4, with the version that can.
 
 **The rollback copy.** After an install or an upgrade, and when the installed version equals the package's, the wrapper leaves the MSI it verified in `%ProgramData%\CryoBackup\update\current\`, where the agent's self-update looks for its rollback copy (see **Self-update**), and says what it did:
 
@@ -219,7 +219,7 @@ Wrapper exit codes:
 | 1 | not elevated, or not 64-bit Windows |
 | 2 | bad input: a missing MSI path, a refused URL, a failed download or sidecar, a hash mismatch, or a refused signature or publisher |
 | 3 | the MSI failed |
-| 4 | the result did not verify, or `restic.exe` is missing and this package cannot repair it |
+| 4 | the result did not verify, or `restic.exe` or `cryo-agent.exe` is missing and this run could not put it back |
 | 5 | enrollment failed |
 
 **Logs.**

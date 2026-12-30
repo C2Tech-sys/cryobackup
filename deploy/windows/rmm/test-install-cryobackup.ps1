@@ -37,7 +37,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -
 if ($errors.Count -gt 0) { Say "$Wrapper does not parse: $($errors[0].Message)"; exit 2 }
 $want = 'Remove-CryoDownloadDir', 'Get-CryoSourceKind', 'Test-CryoUrl', 'Get-CryoSha256FromText', 'Get-CryoSubjectValues',
         'Test-CryoSignature', 'Set-CryoTls', 'Test-CryoRedirectTarget', 'Save-CryoUrl', 'New-CryoRestrictedDir', 'Test-CryoDirTrust', 'New-CryoDownloadDir',
-        'Resolve-CryoMsi', 'Invoke-Com', 'Get-CryoMsiProperty', 'Get-CryoMsiVersion', 'Get-CryoMsiAction', 'Get-CryoRepairPlan', 'Get-CryoRepairProps', 'Invoke-CryoMsi', 'Set-CryoRollbackCopy', 'Assert-CryoDirTrusted', 'Done', 'Say'
+        'Resolve-CryoMsi', 'Invoke-Com', 'Get-CryoMsiProperty', 'Get-CryoMsiVersion', 'Get-CryoMsiAction', 'Get-CryoRepairPlan', 'Test-CryoHandoffActive', 'Get-CryoRepairProps', 'Invoke-CryoMsi', 'Set-CryoRollbackCopy', 'Assert-CryoDirTrusted', 'Done', 'Say'
 $funcs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
 foreach ($name in $want) {
     if (-not ($funcs | Where-Object { $_.Name -eq $name })) { Say "$name is not defined in $Wrapper"; exit 2 }
@@ -311,6 +311,15 @@ try {
         $got = Get-CryoRepairPlan $c[0] $gone $c[2]
         Check ($got -eq $c[3]) "repair plan: $($c[0]), $($c[1]) file(s) missing, in flight $($c[2]) -> '$got'"
     }
+    $hf = Join-Path $root 'handoff.json'
+    $t = [DateTime]::UtcNow
+    Check (-not (Test-CryoHandoffActive $hf $t $t)) 'hand-off: no record, nothing in flight'
+    Set-Content -LiteralPath $hf -Value '{}'
+    foreach ($c in @(@(0, 100, $true), @(1, 100, $true), @(3, 100, $false), @(50, 1, $true), @(50, 3, $false))) {
+        (Get-Item -LiteralPath $hf).LastWriteTimeUtc = $t.AddHours(-$c[0])
+        Check ((Test-CryoHandoffActive $hf $t $t.AddHours(-$c[1])) -eq $c[2]) "hand-off: a record $($c[0]) h old, PC up $($c[1]) h -> in flight $($c[2])"
+    }
+    Remove-Item -LiteralPath $hf
     Check ((Get-CryoRepairProps '{A}' '{A}') -match 'REINSTALL=ALL REINSTALLMODE=vamus$') 'repair: the installed product is reinstalled, every file written'
     Check ((Get-CryoRepairProps '{A}' '{B}') -notmatch 'REINSTALL' -and (Get-CryoRepairProps $null $null) -notmatch 'REINSTALL') 'repair: another build of the version is a plain install, which replaces it'
     Check ((Get-CryoMsiAction $null $null) -eq 'unreadable' -and (Get-CryoMsiAction $null ([version]'0.4.0')) -eq 'unreadable') 'a null package version is "unreadable", never "downgrade"'

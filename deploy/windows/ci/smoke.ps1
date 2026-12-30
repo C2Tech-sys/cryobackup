@@ -413,6 +413,14 @@ try {
     Check (($out -join ' ') -match 'agent: state directory exists: configuration, identity and journal are kept') 'the wrapper ran msi-configure: it kept the installed state directory'
     Check (-not (Test-Path -LiteralPath (Join-Path $Logs '14-wrapper-enroll-later.log'))) 'the enroll-later path ran no MSI'
     Check (WaitRunning 60) 'service running after the enroll-later path'
+    # Both program files gone (the service must be down to delete its own).
+    Stop-Service -Name $ServiceName -Force
+    Remove-Item -LiteralPath $AgentExe, $restic -Force
+    $env:CRYO_MSI_PATH = $Msi2; $env:CRYO_INSECURE_LAB = '1'; $env:CRYO_MSI_LOG = Join-Path $Logs '14c-wrapper-repair-both.log'
+    $w = Invoke-Wrapper '14c-wrapper-repair-both'
+    $env:CRYO_MSI_PATH = $null; $env:CRYO_INSECURE_LAB = $null; $env:CRYO_MSI_LOG = $null
+    Check ($w.Code -eq 0 -and (Test-Path -LiteralPath $AgentExe) -and (Test-Path -LiteralPath $restic)) "RMM wrapper puts both missing program files back (exit $($w.Code))"
+    Check (WaitRunning 60) 'service running after both files were repaired'
     $r = Invoke-Msi '14b-uninstall' "/x `"$Msi2`""
     Check ($r.Code -eq 0) "uninstall after the enroll-later path (got $($r.Code))"
     CheckRemoved 'uninstall after the enroll-later path'

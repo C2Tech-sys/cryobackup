@@ -50,7 +50,9 @@
 #     or by hand) is put back by Windows Installer from the package, when its
 #     version is the installed one. While update\handoff.json is present the files
 #     are the updater's to place: the run says so, repairs nothing and does not
-#     fail for a missing restic.exe. A package older than the installed version
+#     fail for a missing restic.exe. That ends when the record is over two hours
+#     old and the PC has been up that long: the updater's guard has 30 minutes, so
+#     nothing is in flight any more. A package older than the installed version
 #     cannot repair it: exit 4, naming the version that can.
 #   - A URL must be https://. Plain http:// is refused unless InsecureLab is '1'
 #     (the same rule as ServerUrl). It must carry no credentials, query or
@@ -116,7 +118,8 @@
 # 1 not elevated or not 64-bit Windows, 2 bad input (an MSI path that is not
 # there, a refused URL, a download or sidecar that fails, a hash mismatch, an
 # MSI whose signature or publisher is refused), 3 the MSI failed, 4 the result
-# did not verify, 5 enrollment failed.
+# did not verify (also: restic.exe or cryo-agent.exe is missing and this run could
+# not put it back), 5 enrollment failed.
 
 if (-not $MsiPath)     { $MsiPath     = $env:CRYO_MSI_PATH }
 if (-not $MsiSha256)   { $MsiSha256   = $env:CRYO_MSI_SHA256 }
@@ -773,6 +776,17 @@ function Get-CryoRepairPlan($action, $missing, $inFlight) {
     return 'other-msi'
 }
 
+# Whether update\handoff.json means a self-update in flight. The updater's guard rolls
+# back at 30 minutes, or soon after the next boot; a record that is still there after
+# two hours of a running PC is left over (without cryo-agent.exe nothing clears it).
+function Test-CryoHandoffActive($path, $now, $boot) {
+    $f = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $f) { return $false }
+    $since = $f.LastWriteTimeUtc
+    if ($boot -gt $since) { $since = $boot }
+    return ($now - $since).TotalHours -lt 2
+}
+
 # The MSI properties of a repair. The installed product itself is reinstalled from
 # this file (v), every file and all registration written (amus). Another build of the
 # same version is another product to Windows Installer: a plain install replaces it.
@@ -810,7 +824,14 @@ if ($action -eq 'downgrade') {
 }
 
 $missing = @(@($AgentExe, $ResticExe) | Where-Object { -not (Test-Path -LiteralPath $_) } | ForEach-Object { Split-Path -Leaf $_ })
-$repair = Get-CryoRepairPlan $action $missing (Test-Path -LiteralPath (Join-Path $StateRoot 'update\handoff.json'))
+$inFlight = $false
+if ($missing.Count -gt 0) {
+    $now = [DateTime]::UtcNow
+    $boot = $now   # unreadable: as if just started, so a record counts as active
+    try { $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime() } catch { }
+    $inFlight = Test-CryoHandoffActive (Join-Path $StateRoot 'update\handoff.json') $now $boot
+}
+$repair = Get-CryoRepairPlan $action $missing $inFlight
 if ($repair -eq 'wait') {
     Say "warning: $($missing -join ' and ') missing, and a self-update is in flight (update\handoff.json): nothing is repaired this run; run this script again when it has finished"
 } elseif ($repair -eq 'repair') {
@@ -834,7 +855,7 @@ if ($needMsi) {
     if ($rc -eq 3010) { Say 'the MSI asks for a reboot (suppressed)' }
     elseif ($rc -ne 0) { Done 3 "the MSI failed with $rc; the reason is in $LogPath (search for 'CryoBackup:' and 'Return value 3')" }
     Say 'MSI applied'
-} elseif ($EnrollToken -and -not (Test-Enrolled)) {
+} elseif ($EnrollToken -and (Test-Path -LiteralPath $AgentExe) -and -not (Test-Enrolled)) {
     # Installed and current but not enrolled: enroll now, the way the MSI does
     # (cryo-agent msi-configure, the request and the token on its stdin only;
     # it prepares the state directory and the service as "install" does).
@@ -880,10 +901,11 @@ if ($action -eq 'downgrade') {
 # ---- verify ------------------------------------------------------------------
 $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 if (-not $svc) { Done 4 "the $ServiceName service is missing after the run" }
-if (-not (Test-Path -LiteralPath $AgentExe)) { Done 4 "$AgentExe is missing after the run" }
-if (-not (Test-Path -LiteralPath $ResticExe) -and $repair -ne 'wait') {
-    if ($repair -eq 'other-msi') { Done 4 "$ResticExe is missing, so this device cannot back up; run this with the MSI of the installed version ($installed) or a newer one to repair it" }
-    Done 4 "$ResticExe is missing after the run, so this device cannot back up"
+foreach ($f in @($AgentExe, $ResticExe)) {
+    if (Test-Path -LiteralPath $f) { continue }
+    if ($repair -eq 'other-msi') { Done 4 "$f is missing, so this device cannot back up; run this with the MSI of the installed version ($installed) or a newer one to repair it" }
+    if ($repair -eq 'wait' -and $f -eq $ResticExe) { continue }   # said above; the self-update places it
+    Done 4 "$f is missing after the run, so this device cannot back up"
 }
 $enrolled = Test-Enrolled
 if ($enrolled) {
