@@ -82,6 +82,9 @@ type CycleReport struct {
 	// concurrency slot came free within schedulerSlotWait, or because the device's
 	// last stats run timed out a short while ago (delayUsage).
 	UsageDeferred int
+	// UsageTimedOut is how many of UsageDeferred wait after a timeout. While one
+	// does, the pass is recorded as an error: its size is not being measured.
+	UsageTimedOut int
 	// LeaseLost is set when the scheduler lease could not be renewed during the
 	// pass (another process took it): the pass stopped and wrote no job_state row.
 	LeaseLost bool
@@ -376,6 +379,8 @@ func (w *Worker) RunOnce(ctx context.Context) (CycleReport, error) {
 	status, class := "ok", ""
 	if rep.Failed > 0 {
 		status, class = "error", string(rep.ErrorClass)
+	} else if rep.UsageTimedOut > 0 {
+		status, class = "error", string(restic.ClassInternal) // the class the timeout itself was recorded with
 	}
 	w.recordJob(ctx, status, class, start)
 	return rep, outer.Err()
@@ -497,7 +502,12 @@ func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classe
 	if !usageDue {
 		return false
 	}
-	if !allowUsage || w.usageDelayed(c.deviceID, now) {
+	if w.usageDelayed(c.deviceID, now) {
+		rep.UsageDeferred++
+		rep.UsageTimedOut++
+		return false
+	}
+	if !allowUsage {
 		rep.UsageDeferred++
 		return false
 	}
@@ -517,12 +527,10 @@ func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classe
 
 	// Step 8: usage refresh. Step 2: a lock (exit 11) is a deferral, never a failure.
 	// The call waits at most schedulerSlotWait for a concurrency slot before its own timeout.
-	cctx, cancel := context.WithTimeout(ctx, schedulerSlotWait+w.cfg.Timeouts.Stats)
-	defer cancel()
-	stats, err := w.Stats(cctx, adminpath.StatsRequest{
+	stats, err := w.statsSlot(ctx, adminpath.StatsRequest{
 		DeviceRequest: adminpath.DeviceRequest{DeviceID: c.deviceID, RequestID: w.schedulerRequestID()},
 		Mode:          restic.StatsRawData,
-	})
+	}, schedulerSlotWait)
 	var ae *adminpath.Error
 	switch {
 	case err == nil:
@@ -547,8 +555,8 @@ func (w *Worker) step(ctx context.Context, c candidate, rep *CycleReport, classe
 		}
 	case ctx.Err() != nil:
 		return true
-	case errors.Is(err, context.DeadlineExceeded) && cctx.Err() != nil:
-		rep.UsageDeferred++ // no slot came free in time (or the run hit the outer bound): next pass
+	case errors.As(err, &ae) && ae.Code == adminpath.CodeBusy:
+		rep.UsageDeferred++ // no slot came free in time: next pass
 		return true
 	default:
 		class := restic.ClassUnknown

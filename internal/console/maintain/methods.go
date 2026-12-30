@@ -37,6 +37,12 @@ func (w *Worker) Ping(ctx context.Context) (adminpath.PingResult, error) {
 // error model. build may return an error for an option the builder rejects.
 func (w *Worker) readCall(ctx context.Context, deviceID string, timeout time.Duration,
 	build func(restic.Common) (restic.Command, error), onStdout func(io.Reader) error) (execResult, error) {
+	return w.readCallSlot(ctx, deviceID, timeout, 0, build, onStdout)
+}
+
+// readCallSlot is readCall with a bounded wait for the concurrency slot (execSlot).
+func (w *Worker) readCallSlot(ctx context.Context, deviceID string, timeout, slotWait time.Duration,
+	build func(restic.Common) (restic.Command, error), onStdout func(io.Reader) error) (execResult, error) {
 	t, err := w.prepare(ctx, deviceID)
 	if err != nil {
 		return execResult{}, err
@@ -46,7 +52,7 @@ func (w *Worker) readCall(ctx context.Context, deviceID string, timeout time.Dur
 	if err != nil {
 		return execResult{}, adminpath.NewError(adminpath.CodeInvalidRequest, "")
 	}
-	res, err := w.exec(ctx, t, cmd, timeout, onStdout)
+	res, err := w.execSlot(ctx, t, cmd, timeout, slotWait, onStdout)
 	if err != nil {
 		return execResult{}, err
 	}
@@ -284,8 +290,14 @@ func (w *Worker) Snapshots(ctx context.Context, req adminpath.DeviceRequest) ([]
 // raw-data feeds usage_samples (architecture §7.3 step 8); "debug" is not
 // accepted (internal/restic does not offer it).
 func (w *Worker) Stats(ctx context.Context, req adminpath.StatsRequest) (restic.StatsResult, error) {
+	return w.statsSlot(ctx, req, 0)
+}
+
+// statsSlot is Stats with a bounded wait for the concurrency slot (execSlot).
+// Timeouts.Stats starts when the slot is held, so a wait never shortens the run.
+func (w *Worker) statsSlot(ctx context.Context, req adminpath.StatsRequest, slotWait time.Duration) (restic.StatsResult, error) {
 	var stats restic.StatsResult
-	_, err := w.readCall(ctx, req.DeviceID, w.cfg.Timeouts.Stats,
+	_, err := w.readCallSlot(ctx, req.DeviceID, w.cfg.Timeouts.Stats, slotWait,
 		func(c restic.Common) (restic.Command, error) { return restic.Stats(req.Mode, "", c) },
 		func(r io.Reader) error {
 			var derr error

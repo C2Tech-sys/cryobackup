@@ -353,7 +353,7 @@ func TestBodyCap(t *testing.T) {
 func TestDefaultTimeoutsAndOptions(t *testing.T) {
 	want := map[string]time.Duration{
 		MethodPing: 5 * time.Second, MethodCatConfig: time.Minute,
-		MethodLs: 2 * time.Minute, MethodFind: 2 * time.Minute, MethodSnapshots: 2 * time.Minute, MethodStats: 2 * time.Minute,
+		MethodLs: 2 * time.Minute, MethodFind: 2 * time.Minute, MethodSnapshots: 2 * time.Minute, MethodStats: 10 * time.Minute,
 		MethodInit: 2 * time.Minute, MethodDump: 12 * time.Hour, MethodUnlock: time.Minute,
 		MethodForget: 10 * time.Minute, MethodPrune: 6 * time.Hour, MethodCheck: 6 * time.Hour,
 		MethodPurgeRepo: 2 * time.Hour,

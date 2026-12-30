@@ -282,7 +282,8 @@
 //	        locks only) runs and is recorded
 //	step 8  usage refresh: stats --mode raw-data into usage_samples, one row per
 //	        device per hour bucket, when Config.UsageInterval has passed
-//	        (a run that times out is tried again after 15 to 60 minutes)
+//	        (a run that times out is tried again after 15 to 60 minutes;
+//	        the job stays "error" until then)
 //
 // and, before those steps, an escrow phase (M2-FIX-B1, ADR 0014): a candidate
 // whose active escrowed key has never been verified (verified_at NULL, a device

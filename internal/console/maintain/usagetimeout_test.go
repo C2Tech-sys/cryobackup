@@ -11,7 +11,10 @@ import (
 // alone, and end before the RPC client gives up.
 func TestStatsTimeoutFitsTheBounds(t *testing.T) {
 	stats := Timeouts{}.withDefaults().Stats
-	if lease := (&Worker{}).leaseTTL(); schedulerSlotWait+stats >= lease {
+	if stats < 5*time.Minute {
+		t.Errorf("stats timeout %v: real repositories of 13 to 33 GB needed up to 110 s, and grow", stats)
+	}
+	if lease := (&Worker{}).leaseTTL(); schedulerSlotWait+stats+runnerWaitDelay >= lease {
 		t.Errorf("slot wait %v + stats %v outlives the shortest device lease %v", schedulerSlotWait, stats, lease)
 	}
 	if usageRefreshBudget+schedulerSlotWait+stats >= 30*time.Minute {
@@ -35,11 +38,12 @@ func TestTimedOutUsageRefreshWaitsBeforeTheNextTry(t *testing.T) {
 		if err != nil || rep.Failed != failed || rep.UsageDeferred != waiting || rep.Sampled != 0 {
 			t.Fatalf("%s: report = %+v, %v; want failed %d, waiting %d", step, rep, err, failed, waiting)
 		}
+		// The job stays an error while the device waits, not only in the pass that timed out.
+		if js, err := e.st.GetJobState(e.ctx, SchedulerJob); err != nil || js.LastStatus != "error" || js.LastErrorClass != "internal" {
+			t.Fatalf("%s: job state = %+v, %v", step, js, err)
+		}
 	}
 	pass("first try", 1, 0)
-	if js, err := e.st.GetJobState(e.ctx, SchedulerJob); err != nil || js.LastStatus != "error" {
-		t.Fatalf("the timeout is not in the job state: %+v, %v", js, err)
-	}
 	e.clk.Advance(preflightMin - time.Minute)
 	pass("before the delay is over", 0, 1)
 	if w := e.w; w.deferredByPreflight(e.ctx, e.esc, e.clk.Now()) {
@@ -57,5 +61,40 @@ func TestQuickUsageFailureRetriesOnTheNextPass(t *testing.T) {
 		if rep, err := e.w.RunOnce(e.ctx); err != nil || rep.Failed != 1 || rep.UsageDeferred != 0 {
 			t.Fatalf("pass %d: %+v, %v", i, rep, err)
 		}
+	}
+}
+
+// The wait for a slot is bounded by itself and never cuts the run: a refresh
+// that gets no slot is deferred without a delay, and one that gets it late
+// still has its whole time, so running over it is a timeout, not a deferral.
+func TestUsageRefreshSlotWaitIsApartFromTheRun(t *testing.T) {
+	old := schedulerSlotWait
+	schedulerSlotWait = 600 * time.Millisecond
+	t.Cleanup(func() { schedulerSlotWait = old })
+	e := newTenv(t, []fakeRule{{Cmd: "stats", SleepMS: 20000, Stdout: "stats_raw_data.json"}}, func(c *Config) {
+		c.Timeouts.Stats = 700 * time.Millisecond
+	})
+	e.onlyDevice(e.esc)
+	e.stampAll()
+	fill := func() {
+		for len(e.w.sem) < cap(e.w.sem) {
+			e.w.sem <- struct{}{}
+		}
+	}
+	fill()
+	if rep, err := e.w.RunOnce(e.ctx); err != nil || rep.UsageDeferred != 1 || rep.UsageTimedOut != 0 || rep.Failed != 0 {
+		t.Fatalf("no slot: %+v, %v", rep, err)
+	}
+	if e.w.usageDelayed(e.esc, e.clk.Now()) {
+		t.Fatal("a refresh that got no slot is delayed as if it had timed out")
+	}
+	go func() { time.Sleep(400 * time.Millisecond); <-e.w.sem }()
+	start := time.Now()
+	rep, err := e.w.RunOnce(e.ctx)
+	if err != nil || rep.Failed != 1 || rep.UsageDeferred != 0 || !e.w.usageDelayed(e.esc, e.clk.Now()) {
+		t.Fatalf("a late slot: %+v, %v", rep, err)
+	}
+	if d := time.Since(start); d < 1100*time.Millisecond {
+		t.Fatalf("the slot wait came out of the run's own time: %v", d)
 	}
 }
