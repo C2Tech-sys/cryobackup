@@ -50,9 +50,9 @@
 #     or by hand) is put back by Windows Installer from the package, when its
 #     version is the installed one. While update\handoff.json is present the files
 #     are the updater's to place: the run says so, repairs nothing and does not
-#     fail for a missing restic.exe. That ends when the record is over two hours
-#     old and the PC has been up that long: the updater's guard has 30 minutes, so
-#     nothing is in flight any more. A package older than the installed version
+#     fail for a missing restic.exe. That ends when the record is over three
+#     hours old and the PC has been up that long: the updater gives up on a rollback
+#     after 2 h 10 min, so such a record is taken as left over. A package older than the installed version
 #     cannot repair it: exit 4, naming the version that can.
 #   - A URL must be https://. Plain http:// is refused unless InsecureLab is '1'
 #     (the same rule as ServerUrl). It must carry no credentials, query or
@@ -777,14 +777,15 @@ function Get-CryoRepairPlan($action, $missing, $inFlight) {
 }
 
 # Whether update\handoff.json means a self-update in flight. The updater's guard rolls
-# back at 30 minutes, or soon after the next boot; a record that is still there after
-# two hours of a running PC is left over (without cryo-agent.exe nothing clears it).
+# back at 30 minutes, or soon after the next boot, and a rollback is given up after
+# 2 h 10 min; a record still there after three hours of a running PC is left over
+# (without cryo-agent.exe nothing clears it).
 function Test-CryoHandoffActive($path, $now, $boot) {
     $f = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
     if (-not $f) { return $false }
     $since = $f.LastWriteTimeUtc
     if ($boot -gt $since) { $since = $boot }
-    return ($now - $since).TotalHours -lt 2
+    return ($now - $since).TotalHours -lt 3
 }
 
 # The MSI properties of a repair. The installed product itself is reinstalled from

@@ -315,7 +315,7 @@ try {
     $t = [DateTime]::UtcNow
     Check (-not (Test-CryoHandoffActive $hf $t $t)) 'hand-off: no record, nothing in flight'
     Set-Content -LiteralPath $hf -Value '{}'
-    foreach ($c in @(@(0, 100, $true), @(1, 100, $true), @(3, 100, $false), @(50, 1, $true), @(50, 3, $false))) {
+    foreach ($c in @(@(0, 100, $true), @(2.5, 100, $true), @(4, 100, $false), @(50, 2.5, $true), @(50, 4, $false))) {
         (Get-Item -LiteralPath $hf).LastWriteTimeUtc = $t.AddHours(-$c[0])
         Check ((Test-CryoHandoffActive $hf $t $t.AddHours(-$c[1])) -eq $c[2]) "hand-off: a record $($c[0]) h old, PC up $($c[1]) h -> in flight $($c[2])"
     }
