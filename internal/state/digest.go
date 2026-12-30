@@ -228,7 +228,7 @@ func DigestOf(v FleetView, now time.Time) DigestView {
 		}
 		out.Updates = append(out.Updates, DigestUpdateLine{CustomerID: d.CustomerID, CustomerName: names[d.CustomerID],
 			DeviceID: d.ID, Hostname: d.Hostname, Version: d.Detail.UpdateTargetVersion, State: d.Detail.UpdateState,
-			Reason: d.Detail.UpdateReason, CopyLost: UpdateCopyLost(d.Detail.UpdateState, d.Detail.UpdateTargetVersion, d.Detail.AgentVersion), Muted: muted[d.CustomerID]})
+			Reason: d.Detail.UpdateReason, CopyLost: UpdateCopyLost(d.Detail.UpdateState, d.Detail.UpdateReason, d.Detail.UpdateTargetVersion, d.Detail.AgentVersion), Muted: muted[d.CustomerID]})
 	}
 	sort.SliceStable(out.Updates, func(i, j int) bool {
 		a, b := &out.Updates[i], &out.Updates[j]

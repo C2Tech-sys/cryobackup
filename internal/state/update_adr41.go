@@ -93,12 +93,12 @@ func UpdateReasonWordsExit(code string, exit *int) string {
 	return w
 }
 
-// UpdateCopyLost reports whether a failed update state is about the version the device already
-// runs. That is no failed attempt: the agent runs that version, but the signed MSI it would roll
+// UpdateCopyLost reports whether a failed update state (reason internal) is about the version the
+// device already runs. That is no failed attempt: the agent runs that version, but the signed MSI it would roll
 // back to is not on the device, so it cannot take another update (the agent reports it at its
 // hourly check; the wire has no reason of its own for it, which an older console would refuse).
-func UpdateCopyLost(stateCode, target, running string) bool {
-	return stateCode == UpdateStateFailed && target != "" && target == running
+func UpdateCopyLost(stateCode, reason, target, running string) bool {
+	return stateCode == UpdateStateFailed && reason == "internal" && target != "" && target == running
 }
 
 // UpdateCopyLostWords says what UpdateCopyLost means and what to do, after the name of the version.

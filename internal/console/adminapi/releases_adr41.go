@@ -330,7 +330,7 @@ func stateCounts(m map[string]int) map[string]int {
 
 // updateReasonText words why an update waits, failed or rolled back, for a device that runs running.
 func updateReasonText(u store.UpdateStatus, running string) string {
-	if state.UpdateCopyLost(u.State, u.TargetVersion, running) {
+	if state.UpdateCopyLost(u.State, u.Reason, u.TargetVersion, running) {
 		return state.UpdateCopyLostWords
 	}
 	return state.UpdateReasonWordsExit(u.Reason, u.InstallExitCode)

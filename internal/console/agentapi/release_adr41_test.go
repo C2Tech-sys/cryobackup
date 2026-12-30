@@ -237,6 +237,26 @@ func TestHeartbeatStoresTheUpdateStateAndBlocksARollback(t *testing.T) {
 			t.Fatalf("%s, then a heartbeat without update: %q, want %q", tc.state, info.Status.State, tc.want)
 		}
 	}
+	// A missing rollback copy (failed about the version that runs) is stored while updates are on. With updates off
+	// it says nothing, and drops what was stored; another failure is stored either way.
+	running, dir := hbReq(e.harness).AgentVersion, e.svc.ReleasesDir
+	lost := &api.UpdateStatus{TargetVersion: running, State: api.UpdateFailed, Reason: api.UpdateReasonInternal, Since: since, Attempt: 1}
+	for _, tc := range []struct {
+		dir    string
+		report *api.UpdateStatus
+		want   string
+	}{
+		{dir, lost, "failed"},
+		{"", lost, store.UpdateNotSeen},
+		{"", &api.UpdateStatus{TargetVersion: "0.5.0", State: api.UpdateFailed, Reason: api.UpdateReasonInternal, Since: since, Attempt: 1}, "failed"},
+	} {
+		e.svc.ReleasesDir = tc.dir
+		beat(tc.report)
+		if info, _ = e.st.DeviceUpdateStatus(ctx, store.ScopeAll(), e.dev); info.Status.State != tc.want {
+			t.Fatalf("updates off %v, failed about %s: %q, want %q", tc.dir == "", tc.report.TargetVersion, info.Status.State, tc.want)
+		}
+	}
+	e.svc.ReleasesDir = dir
 	// An invalid update status is refused by the api type before anything is stored.
 	e.clk.Advance(time.Minute)
 	bad := hbReq(e.harness)

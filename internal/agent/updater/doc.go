@@ -38,9 +38,9 @@
 //  6. Rollback copy: update\current\ must hold an MSI of the running version
 //     (ProductVersion X.Y.Z) that passes the same Authenticode rule; without
 //     one the update does not start (failed, internal; Event Log 1038). Every
-//     check that finds nothing newer looks for it too: a lost copy is reported
-//     then (failed, internal, the running version as the target), not at the
-//     next update.
+//     check that finds nothing newer looks for it too: a copy still missing
+//     at a second look 10 minutes later is reported then (failed, internal,
+//     the running version as the target), not at the next update.
 //  7. Hand-off: copy the running executable to update\guard\
 //     cryo-agent-guard.exe, write update\handoff.json (phase installing, a
 //     fresh random id), register the guard task (at the deadline, handoff +

@@ -96,6 +96,10 @@ func TestDigestListsFailedAndRolledBackUpdates(t *testing.T) {
 	}
 	// Failed about the version it runs: its rollback copy is missing (UpdateCopyLost).
 	v.Devices[0].Detail.AgentVersion = "1.5.0"
+	if by := DigestOf(v, t0); by.Updates[1].CopyLost { // a failed release that was installed by hand later
+		t.Errorf("copy lost for %s: %+v", v.Devices[0].Detail.UpdateReason, by.Updates[1])
+	}
+	v.Devices[0].Detail.UpdateReason = "internal"
 	if lost := DigestOf(v, t0); !lost.Updates[1].CopyLost || lost.Updates[0].CopyLost || d.Updates[1].CopyLost {
 		t.Errorf("copy lost: %+v (before %+v)", lost.Updates, d.Updates)
 	}

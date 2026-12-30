@@ -3,6 +3,7 @@ package updater
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,14 @@ func noOffer(t *testing.T) *fixture {
 	f := newFixture(t)
 	f.console.set(func(c *fakeConsole) { c.resp = nil })
 	return f
+}
+
+// checkTwice is two checks a grace period apart: a missing copy is reported at
+// the second.
+func (f *fixture) checkTwice() {
+	f.u.Check(context.Background(), false)
+	f.clock.Add(copyGrace)
+	f.u.Check(context.Background(), false)
 }
 
 // The rollback copy can be lost long after the update that placed it (a manual
@@ -30,6 +39,14 @@ func TestALostRollbackCopyIsReportedAtTheNextCheck(t *testing.T) {
 
 	_ = emptyDir(f.paths.CurrentDir())
 	f.u.Check(ctx, false)
+	if s := f.status(); s != nil || f.ev.count(EventNoRollback) != 0 || !f.u.copySuspect() {
+		t.Fatalf("at the first look: status %+v, events %v, look again soon %v", s, f.ev.ids(), f.u.copySuspect())
+	}
+	f.clock.Add(copyGrace)
+	f.u.Check(ctx, false)
+	if f.u.copySuspect() {
+		t.Fatal("reported, and still looked for every few minutes")
+	}
 	s := f.wantState(api.UpdateFailed, api.UpdateReasonInternal)
 	if s.TargetVersion != testRunning || s.Attempt != 1 || f.ev.count(EventNoRollback) != 1 || f.ev.count(EventFailed) != 0 {
 		t.Fatalf("status %+v, events %v", *s, f.ev.ids())
@@ -58,7 +75,7 @@ func TestALostRollbackCopyIsReportedAtTheNextCheck(t *testing.T) {
 		t.Fatalf("status %+v with the copy back", *s)
 	}
 	_ = emptyDir(f.paths.CurrentDir())
-	f.u.Check(ctx, false)
+	f.checkTwice()
 	f.wantState(api.UpdateFailed, api.UpdateReasonInternal)
 	if f.ev.count(EventNoRollback) != 3 {
 		t.Fatalf("the second loss is silent: %v", f.ev.ids())
@@ -90,7 +107,7 @@ func TestWhichRollbackCopiesCountAsLost(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			f := noOffer(t)
 			c.prepare(f)
-			f.u.Check(context.Background(), false)
+			f.checkTwice()
 			if got := f.status() != nil; got != c.lost {
 				t.Fatalf("status %+v, want lost %v", f.status(), c.lost)
 			}
@@ -113,7 +130,7 @@ func TestALostRollbackCopyWaitsForAnUnreportedResult(t *testing.T) {
 	f.u.Check(ctx, false)
 	f.wantState(api.UpdateFailed, api.UpdateReasonPublisherMismatch)
 	f.u.CheckedIn(f.u.Status())
-	f.u.Check(ctx, false)
+	f.checkTwice()
 	if s := f.wantState(api.UpdateFailed, api.UpdateReasonInternal); s.TargetVersion != testRunning {
 		t.Fatalf("status %+v", *s)
 	}
@@ -127,5 +144,63 @@ func TestALostRollbackCopyWaitsForAnUnreportedResult(t *testing.T) {
 	f.u.Advance(ctx)
 	if s := f.wantState(api.UpdateFailed, api.UpdateReasonInternal); s.TargetVersion != testTarget || fileExists(f.paths.Handoff()) {
 		t.Fatalf("status %+v", *s)
+	}
+}
+
+// An install by the RMM: the service starts, and checks, before the installer
+// has placed the copy. The old version's report ends, and none is made.
+func TestTheCopyPlacedAfterTheServiceStartsIsNotReported(t *testing.T) {
+	ctx := context.Background()
+	f := noOffer(t)
+	_ = emptyDir(f.paths.CurrentDir())
+	f.checkTwice()
+	f.wantState(api.UpdateFailed, api.UpdateReasonInternal)
+	events := f.ev.count(EventNoRollback)
+	f.clock.Add(24 * time.Hour)
+	f.restart(testTarget)
+	f.u.Startup(ctx)
+	f.u.Check(ctx, false)
+	if s := f.status(); s != nil {
+		t.Fatalf("status %+v", *s)
+	}
+	f.putRollbackCopy(testTarget)
+	f.clock.Add(copyGrace)
+	f.u.Check(ctx, false)
+	if s := f.status(); s != nil || f.ev.count(EventNoRollback) != events || f.u.copySuspect() {
+		t.Fatalf("status %+v, events %v", s, f.ev.ids())
+	}
+}
+
+// A check that cannot tell neither reports a lost copy nor ends the report.
+func TestACopyThatCannotBeCheckedChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	name := "cryobackup-agent-" + testRunning + ".msi"
+	f := noOffer(t)
+	f.auth.set(name, ErrAuthenticodeInvalid)
+	f.checkTwice()
+	s := f.wantState(api.UpdateFailed, api.UpdateReasonInternal)
+	f.u.CheckedIn(f.u.Status())
+	f.auth.set(name, ErrAuthenticodeIncomplete)
+	f.u.Check(ctx, false)
+	f.auth.set(name, ErrAuthenticodeInvalid)
+	f.u.Check(ctx, false)
+	if again := f.wantState(api.UpdateFailed, api.UpdateReasonInternal); !again.Since.Equal(s.Since) || f.ev.count(EventNoRollback) != 1 {
+		t.Fatalf("status %+v (was %+v), events %v", *again, *s, f.ev.ids())
+	}
+}
+
+// A release that does not verify is shown in place of the lost copy's report.
+func TestAnUnverifiedReleaseReplacesTheLostCopyReport(t *testing.T) {
+	f := newFixture(t)
+	offer := f.console.resp
+	f.console.set(func(c *fakeConsole) { c.resp = nil })
+	_ = emptyDir(f.paths.CurrentDir())
+	f.checkTwice()
+	bad := *offer
+	bad.Signature = strings.Replace(bad.Signature, ":", ":0", 1)
+	f.console.set(func(c *fakeConsole) { c.resp = &bad })
+	f.u.Check(context.Background(), false)
+	if s := f.status(); s == nil || s.State != api.UpdateFailed || s.TargetVersion != testTarget {
+		t.Fatalf("status %+v", s)
 	}
 }

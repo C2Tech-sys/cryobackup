@@ -231,7 +231,7 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 		v.StateText = "The agent reports no update state: it has had nothing to update, or it is an agent without self-update."
 	} else {
 		v.StateText = "Release " + u.TargetVersion + ", attempt " + strconv.Itoa(u.Attempt)
-		if state.UpdateCopyLost(u.State, u.TargetVersion, info.AgentVersion) {
+		if state.UpdateCopyLost(u.State, u.Reason, u.TargetVersion, info.AgentVersion) {
 			v.StateText = "Release " + u.TargetVersion + " " + state.UpdateCopyLostWords
 		} else if why := state.UpdateReasonWordsExit(u.Reason, u.InstallExitCode); why != "" {
 			v.StateText += ": " + why
@@ -700,7 +700,7 @@ func (s *Service) rolloutView(ctx context.Context, version string, fleet health.
 		u := d.Status
 		row := RolloutRow{Host: d.Hostname, Href: "/devices/" + d.DeviceID + "/settings", Friendly: d.FriendlyName, Customer: names[d.CustomerID],
 			Ring: capFirst(d.Ring), Pin: d.Pin, State: updateChip("", u.State), Reason: state.UpdateReasonWordsExit(u.Reason, u.InstallExitCode)}
-		if state.UpdateCopyLost(u.State, u.TargetVersion, d.AgentVersion) {
+		if state.UpdateCopyLost(u.State, u.Reason, u.TargetVersion, d.AgentVersion) {
 			row.Reason = state.UpdateCopyLostWords
 		}
 		if row.Customer == "" {

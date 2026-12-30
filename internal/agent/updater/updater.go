@@ -162,8 +162,11 @@ type Updater struct {
 	aheadSince time.Time
 	// copyWait: a confirmed hand-off waits for its rollback copy
 	// (State.CopyPending); repairCopy gets it back.
-	copyWait  bool
-	badStatus bool // a status that does not validate (logged once)
+	copyWait bool
+	// copyGoneAt: when a check first found no rollback copy of the running
+	// version (zero: the last look found one, or there was none to take).
+	copyGoneAt time.Time
+	badStatus  bool // a status that does not validate (logged once)
 
 	kick        chan struct{}
 	kickForced  bool
@@ -461,6 +464,9 @@ func (u *Updater) Run(ctx context.Context) {
 		if kicked || !now.Before(nextCheck) {
 			u.Check(ctx, forced)
 			nextCheck = u.o.Clock().Add(u.jittered())
+			if u.copySuspect() {
+				nextCheck = u.o.Clock().Add(copyGrace)
+			}
 		}
 		if ctx.Err() != nil {
 			return
@@ -560,24 +566,34 @@ func (u *Updater) check(ctx context.Context, forced bool) error {
 		}
 		return err
 	}
-	lost := false
+	var cerr error
 	if !ok {
 		// Before the lock: it hashes the MSI and checks its signature.
-		_, _, cerr := u.rollbackCopy()
-		lost = cerr != nil && !errors.Is(cerr, errCopyUnchecked)
+		_, _, cerr = u.rollbackCopy()
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.routeGone = false
 	u.offered, u.offeredAt = "", u.now()
 	if !ok {
-		if lost {
-			u.copyLostLocked()
-		} else {
+		switch {
+		case cerr == nil:
+			u.copyGoneAt = time.Time{}
 			u.nothingNewerLocked()
+		case errors.Is(cerr, errCopyUnchecked) || !u.copyGoneLocked():
+			// Not known, or not for long enough: a standing report stays, and
+			// none is made.
+			if u.copyReportStandsLocked() {
+				u.target = nil
+			} else {
+				u.nothingNewerLocked()
+			}
+		default:
+			u.copyLostLocked()
 		}
 		return nil
 	}
+	u.copyGoneAt = time.Time{} // looked at by the hand-off
 	m, verr := release.Verify(u.o.Trust.Keys, resp.Manifest, resp.Signature)
 	if verr != nil {
 		u.unverifiedLocked(resp.Version, api.ReleaseFailureReason(verr), forced)
@@ -634,14 +650,15 @@ const unverifiedVersion = "unknown"
 // backoff (one hour doubling to a day; update_agent logs it again at once).
 // The status says failed at once, also inside the log's backoff, when no other
 // attempt is left to report: there is no status, or it is a final result the
-// console has (updated, rolled_back), or it is another refusal like this one.
+// console has (updated, rolled_back), or it is another refusal like this one or
+// the report of a missing rollback copy.
 // An unfinished or failed attempt of a verified release stays.
 func (u *Updater) unverifiedLocked(raw string, reason api.UpdateReason, forced bool) {
 	v := raw
 	if !release.IsRelease(v) {
 		v = unverifiedVersion
 	}
-	if cur := u.st.Status; u.target == nil && v != unverifiedVersion && (cur == nil || u.st.Unverified || cur.TargetVersion != v && u.st.Reported &&
+	if cur := u.st.Status; u.target == nil && v != unverifiedVersion && (cur == nil || u.st.Unverified || u.st.CopyLost || cur.TargetVersion != v && u.st.Reported &&
 		(cur.State == api.UpdateUpdated || cur.State == api.UpdateRolledBack)) {
 		if cur == nil || cur.TargetVersion != v || cur.Reason != reason || !u.st.Unverified {
 			u.setLocked(v, api.UpdateFailed, reason, 1, nil)
@@ -703,8 +720,9 @@ func (u *Updater) nothingNewerLocked() {
 		return
 	}
 	if u.st.CopyLost {
-		// It is there again: dropped at once, and a later loss is alarmed at once.
-		u.o.Log.Info("self-update: the rollback copy of the running version is back", "running", u.o.Trust.Version)
+		// The copy is there again, or the report is about a version that no
+		// longer runs: dropped at once, and a later loss has its own event.
+		u.o.Log.Info("self-update: the report of a missing rollback copy ends", "reported", cur.TargetVersion, "running", u.o.Trust.Version)
 		u.st.CopyAlarmAt = time.Time{}
 	} else if finished(cur.State) && !u.st.Reported {
 		return
@@ -716,6 +734,35 @@ func (u *Updater) nothingNewerLocked() {
 // finished: the state is a result, which a heartbeat has to carry once.
 func finished(s api.UpdateState) bool {
 	return s == api.UpdateUpdated || s == api.UpdateRolledBack || s == api.UpdateFailed
+}
+
+// copyGrace is how long the rollback copy has to be missing before it is
+// reported, and when it is looked for again. An install by the RMM starts the
+// service before the installer places the copy, and a virus scanner can hold
+// the file for a moment: neither is a lost copy.
+const copyGrace = 10 * time.Minute
+
+// copyReportStandsLocked: the status is the report about the running version.
+func (u *Updater) copyReportStandsLocked() bool {
+	return u.st.CopyLost && u.st.Status != nil && u.st.Status.TargetVersion == u.o.Trust.Version
+}
+
+// copyGoneLocked notes a look that found no copy and says whether it counts as
+// lost: it has been missing for copyGrace, or that is already reported.
+func (u *Updater) copyGoneLocked() bool {
+	now := u.now()
+	if u.copyGoneAt.IsZero() || now.Before(u.copyGoneAt) {
+		u.copyGoneAt = now
+		u.o.Log.Info("self-update: no rollback copy of the running version in update\\current; looking again before it is reported", "again_after_s", int(copyGrace/time.Second))
+	}
+	return u.copyReportStandsLocked() || now.Sub(u.copyGoneAt) >= copyGrace
+}
+
+// copySuspect: the last check found no copy and has not reported it yet.
+func (u *Updater) copySuspect() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return !u.copyGoneAt.IsZero() && !u.st.CopyLost
 }
 
 // copyLostLocked handles a 204 on a device without a rollback copy of the
@@ -1027,9 +1074,11 @@ func failReason(err error) api.UpdateReason {
 // passes the Authenticode + publisher check.
 var errNoRollbackCopy = errors.New("updater: no verified rollback copy of the running version")
 
-// errCopyUnchecked: there is one, but its Authenticode check could not complete
-// (revocation unreachable). Not good enough for a hand-off, and no lost copy.
-var errCopyUnchecked = errors.New("updater: the rollback copy's signature could not be checked")
+// errCopyUnchecked: nobody can say now whether there is one. A file could not be
+// read (another program holds it), or its Authenticode check could not complete
+// (revocation unreachable). Not good enough for a hand-off, and no proof of a
+// lost copy.
+var errCopyUnchecked = errors.New("updater: the rollback copy could not be checked")
 
 // rollbackCopy finds the running version's MSI in update\current: the first
 // *.msi whose ProductVersion (X.Y.Z, a fourth field ignored) is the running
@@ -1038,8 +1087,12 @@ var errCopyUnchecked = errors.New("updater: the rollback copy's signature could 
 // errCopyUnchecked.
 func (u *Updater) rollbackCopy() (string, string, error) {
 	entries, err := os.ReadDir(u.o.Paths.CurrentDir())
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return "", "", errNoRollbackCopy
+	}
+	if err != nil {
+		u.o.Log.Warn("self-update: update\\current could not be read", "err", err.Error())
+		return "", "", errCopyUnchecked
 	}
 	run, err := release.ParseVersion(u.o.Trust.Version)
 	if err != nil {
@@ -1051,6 +1104,15 @@ func (u *Updater) rollbackCopy() (string, string, error) {
 			continue
 		}
 		path := filepath.Join(u.o.Paths.CurrentDir(), e.Name())
+		// Windows Installer calls a file that another program holds no
+		// readable package: whether it can be opened is asked first.
+		if f, err := os.Open(path); err != nil {
+			u.o.Log.Warn("self-update: a file in update\\current could not be opened", "err", err.Error())
+			none = errCopyUnchecked
+			continue
+		} else {
+			_ = f.Close()
+		}
 		pv, err := u.o.MSIVersion(path)
 		if err != nil {
 			u.o.Log.Warn("self-update: a file in update\\current is not a readable MSI", "err", err.Error())
