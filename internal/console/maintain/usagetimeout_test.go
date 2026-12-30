@@ -85,16 +85,57 @@ func TestUsageRefreshSlotWaitIsApartFromTheRun(t *testing.T) {
 	if rep, err := e.w.RunOnce(e.ctx); err != nil || rep.UsageDeferred != 1 || rep.UsageTimedOut != 0 || rep.Failed != 0 {
 		t.Fatalf("no slot: %+v, %v", rep, err)
 	}
-	if e.w.usageDelayed(e.esc, e.clk.Now()) {
+	if timedOut, _ := e.w.usageTimedOut(e.esc, e.clk.Now()); timedOut {
 		t.Fatal("a refresh that got no slot is delayed as if it had timed out")
 	}
 	go func() { time.Sleep(400 * time.Millisecond); <-e.w.sem }()
 	start := time.Now()
 	rep, err := e.w.RunOnce(e.ctx)
-	if err != nil || rep.Failed != 1 || rep.UsageDeferred != 0 || !e.w.usageDelayed(e.esc, e.clk.Now()) {
+	if _, delayed := e.w.usageTimedOut(e.esc, e.clk.Now()); err != nil || rep.Failed != 1 || rep.UsageDeferred != 0 || !delayed {
 		t.Fatalf("a late slot: %+v, %v", rep, err)
 	}
 	if d := time.Since(start); d < 1100*time.Millisecond {
 		t.Fatalf("the slot wait came out of the run's own time: %v", d)
 	}
+}
+
+// The error outlives the delay: while something else keeps the retry from
+// running (a lease, no slot, the pass's bound), the device is still unmeasured.
+// A run that ends in time clears it.
+func TestTimedOutUsageRefreshStaysAnErrorUntilMeasured(t *testing.T) {
+	old := schedulerSlotWait
+	schedulerSlotWait = 200 * time.Millisecond
+	t.Cleanup(func() { schedulerSlotWait = old })
+	e := newTenv(t, []fakeRule{{Cmd: "stats", Stdout: "stats_raw_data.json"}}, nil)
+	e.onlyDevice(e.esc)
+	e.stampAll()
+	e.w.delayUsage(e.esc, e.clk.Now()) // as after a timeout
+	e.clk.Advance(preflightMin + preflightSpan)
+	pass := func(step, status string, timedOut, sampled int) {
+		t.Helper()
+		rep, err := e.w.RunOnce(e.ctx)
+		js, jerr := e.st.GetJobState(e.ctx, SchedulerJob)
+		if err != nil || jerr != nil || js.LastStatus != status || rep.UsageTimedOut != timedOut || rep.Sampled != sampled {
+			t.Fatalf("%s: job %q, report %+v, %v, %v", step, js.LastStatus, rep, err, jerr)
+		}
+	}
+	if ok, err := e.w.leaseDeviceAs(e.ctx, e.esc, "another-holder", e.clk.Now()); err != nil || !ok {
+		t.Fatal("lease:", ok, err)
+	}
+	pass("retention holds the device", "error", 1, 0)
+	e.w.releaseDeviceAs(e.ctx, e.esc, "another-holder")
+	e.w.mu.Lock()
+	e.w.retryAfter[e.esc] = e.clk.Now().Add(time.Minute)
+	e.w.mu.Unlock()
+	pass("a backup is running", "error", 1, 0)
+	e.clk.Advance(2 * time.Minute)
+	for len(e.w.sem) < cap(e.w.sem) {
+		e.w.sem <- struct{}{}
+	}
+	pass("no slot", "error", 1, 0)
+	for len(e.w.sem) > 0 {
+		<-e.w.sem
+	}
+	pass("measured", "ok", 0, 1)
+	pass("afterwards", "ok", 0, 0)
 }

@@ -73,7 +73,7 @@
 //	find        120s     FindRequest       []restic.FindResult      capped (DefaultFindLimit 1000)
 //	snapshots   120s     DeviceRequest     []restic.Snapshot
 //	dump        12h      DumpRequest       zip stream + DumpResult  the zip is the body, the result a trailer; Path, or up to MaxDumpPaths (50) Paths in one zip (ADR 0008, 0028)
-//	stats       120s     StatsRequest      restic.StatsResult       mode raw-data for usage sampling
+//	stats       10m      StatsRequest      restic.StatsResult       mode raw-data for usage sampling
 //	unlock      60s      UnlockRequest     UnlockResult             RemoveAll only with Quiesced, else invalid_request (architecture §6.3)
 //	forget      10m      ForgetRequest     ForgetResult             never --prune; KeepWithin required; DryRun first (architecture §7.3)
 //	prune       6h       PruneRequest      PruneResult              no JSON from restic: parsed numbers only

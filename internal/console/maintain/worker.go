@@ -73,7 +73,7 @@ type Worker struct {
 
 	mu         sync.Mutex
 	retryAfter map[string]time.Time // step 1 reschedule, per device
-	usageAfter map[string]time.Time // step 8 only: no usage refresh before this, after a timeout
+	usageAfter map[string]time.Time // step 8 only: the last stats run timed out, and none starts before this
 
 	// The downloads in flight (dump_multi.go): what Drain stops at shutdown, and the
 	// devices whose download a shutdown cut, whose restic lock Drain then removes.
