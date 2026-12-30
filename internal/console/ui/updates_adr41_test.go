@@ -274,6 +274,21 @@ func TestReleasesPagePosts(t *testing.T) {
 	}
 }
 
+func TestDeviceWithoutItsRollbackCopy(t *testing.T) {
+	t.Parallel()
+	e, _ := updatesEnv(t, nil, nil)
+	ctx, id := context.Background(), e.dev["LEGAL-PC-01"]
+	if err := e.st.AgentUpsertPresence(ctx, id, store.Presence{ReceivedAt: e.now, ServiceState: "idle", AgentVersion: "1.4.2"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.AgentRecordUpdateStatus(ctx, id, store.UpdateReport{TargetVersion: "1.4.2", State: "failed", Reason: "internal", Attempt: 1, Since: e.now}); err != nil {
+		t.Fatal(err)
+	}
+	e.login()
+	const want = "1.4.2 runs, but its rollback copy (the signed MSI) is missing on the device"
+	mustContain(t, "device page", e.page("/devices/"+id+"/settings", 200), "FAILED", "Release "+want, "run the RMM installer once on it")
+}
+
 func TestDeviceAgentUpdatesBlock(t *testing.T) {
 	t.Parallel()
 	e, _ := updatesEnv(t, nil, nil)

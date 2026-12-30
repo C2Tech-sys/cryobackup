@@ -93,6 +93,17 @@ func UpdateReasonWordsExit(code string, exit *int) string {
 	return w
 }
 
+// UpdateCopyLost reports whether a failed update state is about the version the device already
+// runs. That is no failed attempt: the agent runs that version, but the signed MSI it would roll
+// back to is not on the device, so it cannot take another update (the agent reports it at its
+// hourly check; the wire has no reason of its own for it, which an older console would refuse).
+func UpdateCopyLost(stateCode, target, running string) bool {
+	return stateCode == UpdateStateFailed && target != "" && target == running
+}
+
+// UpdateCopyLostWords says what UpdateCopyLost means and what to do, after the name of the version.
+const UpdateCopyLostWords = "runs, but its rollback copy (the signed MSI) is missing on the device, so it cannot take another update; run the RMM installer once on it"
+
 // UpdateNeedsAttention reports whether an update state is one the operator is told about in the
 // daily digest (ADR 0041 decision 6): failed or rolled back. Both leave a working agent behind,
 // so neither is an e-mail alarm.

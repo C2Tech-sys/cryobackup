@@ -328,11 +328,19 @@ func stateCounts(m map[string]int) map[string]int {
 	return out
 }
 
+// updateReasonText words why an update waits, failed or rolled back, for a device that runs running.
+func updateReasonText(u store.UpdateStatus, running string) string {
+	if state.UpdateCopyLost(u.State, u.TargetVersion, running) {
+		return state.UpdateCopyLostWords
+	}
+	return state.UpdateReasonWordsExit(u.Reason, u.InstallExitCode)
+}
+
 func rolloutJSON(d store.RolloutDevice) RolloutDeviceJSON {
 	u := d.Status
 	return RolloutDeviceJSON{DeviceID: d.DeviceID, CustomerID: d.CustomerID, Hostname: d.Hostname, FriendlyName: d.FriendlyName,
 		Ring: d.Ring, Pin: d.Pin, AgentVersion: d.AgentVersion, Target: d.Target, Running: d.Running, Blocked: d.Blocked,
-		State: u.State, StateText: state.UpdateStateWord(u.State), Reason: u.Reason, ReasonText: state.UpdateReasonWordsExit(u.Reason, u.InstallExitCode),
+		State: u.State, StateText: state.UpdateStateWord(u.State), Reason: u.Reason, ReasonText: updateReasonText(u, d.AgentVersion),
 		Attempt: u.Attempt, InstallExitCode: u.InstallExitCode, Since: utcPtr(u.Since), LastReportedAt: utcPtr(u.ReportedAt),
 		NotSeen: u.State == store.UpdateNotSeen}
 }
@@ -504,7 +512,7 @@ func (s *Service) deviceUpdate(w http.ResponseWriter, r *http.Request) {
 	u := info.Status
 	resp := DeviceUpdateResponse{ComputedAt: s.now(), UpdatesEnabled: s.releases() != nil, DeviceID: info.DeviceID, Ring: info.Ring, Pin: info.Pin,
 		AgentVersion: info.AgentVersion, Target: info.Target, Held: info.Held, HeldText: HeldText(info.Held, info.Pin), TargetVersion: u.TargetVersion,
-		State: u.State, StateText: state.UpdateStateWord(u.State), Reason: u.Reason, ReasonText: state.UpdateReasonWordsExit(u.Reason, u.InstallExitCode),
+		State: u.State, StateText: state.UpdateStateWord(u.State), Reason: u.Reason, ReasonText: updateReasonText(u, info.AgentVersion),
 		Attempt: u.Attempt, InstallExitCode: u.InstallExitCode, Since: utcPtr(u.Since), LastReportedAt: utcPtr(u.ReportedAt), Blocked: []UpdateBlockJSON{}}
 	for _, b := range info.Blocks {
 		resp.Blocked = append(resp.Blocked, UpdateBlockJSON{Version: b.Version, Reason: b.Reason, ReasonText: state.UpdateReasonWords(b.Reason), BlockedAt: b.BlockedAt.UTC()})

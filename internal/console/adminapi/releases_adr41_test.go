@@ -14,6 +14,7 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/console/jobs"
 	"github.com/c2tech-sys/cryobackup/internal/console/releases"
 	"github.com/c2tech-sys/cryobackup/internal/console/store"
+	"github.com/c2tech-sys/cryobackup/internal/state"
 )
 
 // ADR 0041: the admin API of agent updates. LoadFixtures registers one pilot release, 1.5.0, and
@@ -386,5 +387,14 @@ func TestDeviceUpdateReasonWords(t *testing.T) {
 	u := decode[DeviceUpdateResponse](t, e.wantStatus("GET", "/api/v1/devices/"+e.dev.ID+"/update", owner, nil, 200))
 	if u.State != "failed" || u.Attempt != 2 || u.InstallExitCode == nil || !strings.HasSuffix(u.ReasonText, "(exit code 1603)") || u.TargetVersion != "1.5.0" {
 		t.Fatalf("failed update %+v", u)
+	}
+	// Failed about the version it runs: its rollback copy is missing.
+	if _, err := e.st.AgentRecordUpdateStatus(context.Background(), e.dev.ID, store.UpdateReport{TargetVersion: u.AgentVersion, State: "failed",
+		Reason: "internal", Attempt: 1, Since: e.clk.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	u = decode[DeviceUpdateResponse](t, e.wantStatus("GET", "/api/v1/devices/"+e.dev.ID+"/update", owner, nil, 200))
+	if u.State != "failed" || u.ReasonText != state.UpdateCopyLostWords {
+		t.Fatalf("lost rollback copy %+v", u)
 	}
 }

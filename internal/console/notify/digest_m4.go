@@ -147,7 +147,9 @@ func updateDigestLines(ls []state.DigestUpdateLine) []digestUpdateGroup {
 		if l.State == state.UpdateStateRolledBack {
 			u.Word, u.Text = "ROLLED BACK", "the update to "+version+" was rolled back"
 		}
-		if why := state.UpdateReasonWords(l.Reason); why != "" {
+		if l.CopyLost {
+			u.Word, u.Text = "CANNOT UPDATE", version+" "+state.UpdateCopyLostWords
+		} else if why := state.UpdateReasonWords(l.Reason); why != "" {
 			u.Text += ": " + why
 		}
 		u.Text += "."
@@ -573,7 +575,7 @@ func RenderDigest(v state.FleetView, acks []store.Ack, o Options) (Content, erro
 		p.Totals += " " + upperFirst(strings.Join(left, ", ")) + "."
 	}
 	if n := len(d.Updates); n > 0 {
-		p.Totals += " Agent updates: " + strconv.Itoa(n) + " failed or rolled back."
+		p.Totals += " Agent updates: " + count(n, "needs", "need") + " attention."
 	}
 	// The tiles are the totals line again, from the same variables: backed up and devices are its
 	// first two numbers, attention is its critical and warning device counts together (the device
