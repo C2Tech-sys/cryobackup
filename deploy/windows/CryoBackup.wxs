@@ -30,6 +30,14 @@
                   AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of [ProductName] is already installed. Downgrading is refused: uninstall the newer version first (the device state in ProgramData is kept), then install this one." />
 
+    <!-- a: every file is written, also when an identical one is there (the default,
+         "omus", skips it). It matters when restic.exe is held open during an upgrade by
+         something the Restart Manager cannot shut down: removing the old version then
+         schedules the file for deletion at the next restart, and a skipped copy would
+         leave the device without restic.exe after it. Written, the new copy is put in
+         place after that deletion (update drill, step 13). -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Public properties. TOKEN is hidden: Windows Installer writes ********** in
