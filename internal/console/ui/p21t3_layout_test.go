@@ -1,9 +1,13 @@
 package ui
 
 import (
+	"io/fs"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/c2tech-sys/cryobackup/web"
 )
 
 // P21-T3 (ADR 0023), measured with the house fonts (set D):
@@ -11,7 +15,7 @@ import (
 //     middle of a line-height: 1 box; the roles trade line height for top padding);
 //   - the big numbers do not jitter: the role is the body face with tabular figures, so "111" and
 //     "000" are equally wide, which the display face's digits are not;
-//   - no element draws the data face's contextual ligatures.
+//   - no element draws contextual ligatures, and only code is monospace (ADR 0045).
 
 const p21t3Probe = `
 function vc(el) { // capitals' centre minus the box's centre, px (negative: the capitals sit high)
@@ -58,7 +62,7 @@ func TestP21T3_DisplayCapsCentredBigNumbersTabularNoLigatures(t *testing.T) {
 		{"device", e, "/devices/" + e.dev["FRONTDESK-01"], 1280}, {"system", e, "/system", 1280}, {"releases", e, "/releases", 1280}, {"runs", e, "/runs", 1280},
 		{"activity", e, "/activity", 1280}, {"audit", e, "/audit", 1280}, {"policies", e, "/policies", 1280}, {"enroll", e, "/enroll", 1280},
 		{"downloads", e, "/downloads", 1280}, {"customers", e, "/customers", 1280}, {"settings", e, "/settings", 1280}, {"email", e, "/settings/email", 1280},
-		{"accounts", e, "/settings/accounts", 1280}, {"account", e, "/account", 1280}, {"unseen", e, "/fleet/unseen", 1280}, {"overdue", e, "/fleet/overdue", 1280}} {
+		{"accounts", e, "/settings/accounts", 1280}, {"account", e, "/account", 1280}, {"audit", e, "/audit", 390}, {"runs", e, "/runs", 390}, {"unseen", e, "/fleet/unseen", 1280}, {"overdue", e, "/fleet/overdue", 1280}} {
 		got := c.e.layout(t, layoutOpts{Path: c.path, CSS: base + fonts, W: c.w, H: 900, Probe: p21t3Probe})
 		if got["display"] != 1 {
 			t.Fatalf("%s %d: the display face did not load: the check would measure a fallback", c.name, c.w)
@@ -97,5 +101,39 @@ func TestP21T3_DisplayCapsCentredBigNumbersTabularNoLigatures(t *testing.T) {
 	}
 	if got := e.layout(t, layoutOpts{Path: "/", CSS: base + fonts + ` table.fleet th { font-family: var(--font-mono); }`, W: 1280, H: 900, Probe: p21t3Probe}); got["mono"] == 0 || math.IsNaN(got["mono"]) {
 		t.Errorf("monospace table headers are not noticed: the check cannot fail")
+	}
+}
+
+// Every field that takes a one-time or recovery code is monospace, and nothing else is; the plain-text
+// part of a mail is prose (ADR 0045). The browser test above covers the styles, this one who carries them.
+func TestCodeFieldsAndOnlyTheyAreMonospace(t *testing.T) {
+	t.Parallel()
+	codes, prose := 0, 0
+	err := fs.WalkDir(web.Templates, "templates", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(web.Templates, p)
+		if err != nil {
+			return err
+		}
+		prose += strings.Count(string(b), `<pre class="code prose" tabindex="0">{{.Text}}</pre>`)
+		for _, in := range regexp.MustCompile(`<input[^>]*>`).FindAllString(string(b), -1) {
+			takesCode := regexp.MustCompile(`name="(code|current_code)"`).MatchString(in) && !strings.Contains(in, `type="hidden"`)
+			styled := regexp.MustCompile(`class="input( lg)? (otp|code)"`).MatchString(in)
+			if takesCode != styled {
+				t.Errorf("%s: a field that takes a code: %v, styled as one: %v: %s", p, takesCode, styled, in)
+			}
+			if takesCode {
+				codes++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if codes < 8 || prose != 1 {
+		t.Errorf("%d code fields (want at least 8), %d plain-text mail previews (want 1)", codes, prose)
 	}
 }

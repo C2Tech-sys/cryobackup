@@ -21,7 +21,8 @@ whole sentences were monospace beside pages set in Open Sans, which read as a le
 3. JetBrains Mono stays second in the other two stacks as the symbol fallback (ADR 0023, decision 4), so its files stay.
 4. The classes `meta-mono` and `label-mono` are now `meta-text` and `label-text`, and the class `mono` is gone.
 
-A browser test fails when an element outside those blocks uses the monospace face, or when one of them does not.
+A browser test fails when an element outside those blocks uses the monospace face, or when the style of one of them does
+not; a second test reads the templates and fails when a field that takes a code does not carry that style.
 
 This supersedes ADR 0023 where it gives JetBrains Mono the data role. The other decisions there stand. E-mails are
 not changed.
@@ -29,5 +30,5 @@ not changed.
 ## Consequences
 
 - Hostnames that differ only in `0`/`O` or `1`/`l` are harder to tell apart in a list than before.
-- Open Sans is narrower than JetBrains Mono at the same size, so most small text needs less room; a date field is a few
-  pixels wider than it was, because the monospace fields were set half a pixel smaller.
+- Lower-case text and digits are narrower in Open Sans than in JetBrains Mono at the same size, so most small text needs
+  less room. Words of wide capitals (a hostname such as WORKSTATION-WWW) and the date fields are a little wider.
