@@ -675,7 +675,7 @@ func TestMinioLabIsBuiltFromPinnedModules(t *testing.T) {
 	}
 	args := asMap(t, build["args"], "minio build args")
 	wantArgs := map[string]string{
-		"GO_IMAGE":             "${GO_IMAGE:-golang:1.26.10-bookworm}",
+		"GO_IMAGE":             "${GO_IMAGE:-golang:1.27.5-bookworm}",
 		"RUNTIME_IMAGE":        "${RUNTIME_IMAGE:-debian:12.11-slim}",
 		"MINIO_MODULE_VERSION": "${MINIO_MODULE_VERSION:-" + minioVer + "}",
 		"MC_MODULE_VERSION":    "${MC_MODULE_VERSION:-" + mcVer + "}",

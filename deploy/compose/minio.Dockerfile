@@ -17,7 +17,7 @@
 # applied). Build context is deploy/compose (see docker-compose.yml); nothing is copied
 # in. A maintained lab target is an M5 decision.
 
-ARG GO_IMAGE=golang:1.26.10-bookworm
+ARG GO_IMAGE=golang:1.27.5-bookworm
 ARG RUNTIME_IMAGE=debian:12.11-slim
 
 # ---- build minio and mc (static, no cgo) -------------------------------------

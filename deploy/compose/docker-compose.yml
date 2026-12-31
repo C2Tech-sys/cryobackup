@@ -35,7 +35,7 @@ services:
       context: ../..
       dockerfile: deploy/compose/console.Dockerfile
       args:
-        GO_IMAGE: ${GO_IMAGE:-golang:1.26.10-bookworm}
+        GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-bookworm}
         RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:12.11-slim}
         RESTIC_VERSION: ${RESTIC_VERSION:-0.19.1}
         RESTIC_SHA256: ${RESTIC_SHA256:?set RESTIC_SHA256 in .env (see .env.example)}
@@ -155,7 +155,7 @@ services:
       context: ../..
       dockerfile: deploy/compose/console.Dockerfile
       args:
-        GO_IMAGE: ${GO_IMAGE:-golang:1.26.10-bookworm}
+        GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-bookworm}
         RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:12.11-slim}
         RESTIC_VERSION: ${RESTIC_VERSION:-0.19.1}
         RESTIC_SHA256: ${RESTIC_SHA256:?set RESTIC_SHA256 in .env (see .env.example)}
@@ -226,7 +226,7 @@ services:
       context: .
       dockerfile: minio.Dockerfile
       args:
-        GO_IMAGE: ${GO_IMAGE:-golang:1.26.10-bookworm}
+        GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-bookworm}
         RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:12.11-slim}
         MINIO_MODULE_VERSION: ${MINIO_MODULE_VERSION:-v0.0.0-20250907161309-07c3a429bfed}
         MC_MODULE_VERSION: ${MC_MODULE_VERSION:-v0.0.0-20250813083541-7394ce0dd2a8}
