@@ -559,7 +559,7 @@ func TestM3T5B_Ruling1_ActionHintsAreTooltipsOnTheirButtons(t *testing.T) {
 	e := newEnv(t)
 	e.login()
 	page := e.page("/devices/"+e.dev["FRONTDESK-01"], 200)
-	if strings.Contains(page, `class="meta-mono act-note"`) {
+	if strings.Contains(page, `class="meta-text act-note"`) {
 		t.Error("an action hint is still a line under its button")
 	}
 	mustContain(t, "tooltips", page, `aria-describedby="act-backup-now-hint"`, `class="tip" role="tooltip" id="act-backup-now-hint"`, `class="tip" role="tooltip" id="act-park-hint"`)

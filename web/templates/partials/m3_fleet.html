@@ -4,13 +4,13 @@
   <div class="field"><label for="fl-customer">Customer</label><select class="input" id="fl-customer" name="customer">{{range .Customers}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
   {{if ne .Size 50}}<input type="hidden" name="size" value="{{.Size}}">{{end}}
   <button class="btn sm" type="submit">Apply</button>
-  {{if .ListErr}}<span class="meta-mono" role="status"><i class="g g-warn" aria-hidden="true"></i> The customer list could not be loaded in full.</span>{{end}}
+  {{if .ListErr}}<span class="meta-text" role="status"><i class="g g-warn" aria-hidden="true"></i> The customer list could not be loaded in full.</span>{{end}}
 </form>{{end}}
 
 {{define "m3_pager"}}<nav class="pager" aria-label="Pagination"><span class="pg-text" role="status">{{.Text}}</span>
-{{if .Clamp}}<span class="meta-mono">{{.Clamp}}</span>{{end}}
+{{if .Clamp}}<span class="meta-text">{{.Clamp}}</span>{{end}}
 {{if gt .Pages 1}}<ul>{{range .Links}}<li>{{if .Disabled}}<span class="pg disabled" aria-disabled="true" aria-label="{{.Aria}}">{{.Label}}</span>{{else}}<a class="pg{{if .Current}} current{{end}}" href="{{.Href}}" aria-label="{{.Aria}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</li>{{end}}</ul>{{end}}
-{{if .Sizes}}<span class="pg-size"><span class="meta-mono">Per page</span>{{range .Sizes}}<a class="pg{{if .Current}} current{{end}}" href="{{.Href}}" aria-label="{{.Aria}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</span>{{end}}
+{{if .Sizes}}<span class="pg-size"><span class="meta-text">Per page</span>{{range .Sizes}}<a class="pg{{if .Current}} current{{end}}" href="{{.Href}}" aria-label="{{.Aria}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</span>{{end}}
 </nav>{{end}}
 
 {{/* act_block: one day block of the activity grid (components 4.2). Every kind has its own shape, so colour is never the only carrier. */}}

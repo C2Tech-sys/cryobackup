@@ -758,7 +758,7 @@ func (s *Service) renderEnrollToken(w http.ResponseWriter, r *http.Request, p *a
 			}
 			return ""
 		}()},
-		{Key: "Token ID", Value: row.ID, Mono: true},
+		{Key: "Token ID", Value: row.ID},
 	}
 	if row.RevokedAt != nil {
 		pg.Facts = append(pg.Facts, Fact{Key: "Revoked", Value: c.dateClock(*row.RevokedAt)})

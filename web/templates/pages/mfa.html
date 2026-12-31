@@ -46,7 +46,7 @@
         <form method="post" action="/login/mfa/recovery" autocomplete="off">
           <input type="hidden" name="csrf_token" value="{{.CSRF}}">
           <div class="field"><label for="rcode">Recovery code</label>
-            <input class="input mono" id="rcode" name="code" type="text" autocapitalize="none" spellcheck="false" placeholder="xxxxx-xxxxx" maxlength="16" required>
+            <input class="input" id="rcode" name="code" type="text" autocapitalize="none" spellcheck="false" placeholder="xxxxx-xxxxx" maxlength="16" required>
             <span class="help">Each recovery code works once. If you have none left, ask an owner to reset your MFA.</span></div>
           <button class="btn" type="submit">Sign in with a recovery code</button>
         </form>

@@ -39,11 +39,11 @@
     <h4 class="h-label">Built-in</h4>
     <ul class="vlist">{{range .Builtins}}{{template "view_row" (viewrow . $)}}{{end}}</ul>
     <h4 class="h-label">Your views</h4>
-    {{if .Mine}}<ul class="vlist">{{range .Mine}}{{template "view_row" (viewrow . $)}}{{end}}</ul>{{else if not .Err}}<p class="meta-mono">No saved views yet. Save the current filters to reuse them.</p>{{end}}
+    {{if .Mine}}<ul class="vlist">{{range .Mine}}{{template "view_row" (viewrow . $)}}{{end}}</ul>{{else if not .Err}}<p class="meta-text">No saved views yet. Save the current filters to reuse them.</p>{{end}}
     {{if .Shared}}<h4 class="h-label">Shared with you</h4><ul class="vlist">{{range .Shared}}{{template "view_row" (viewrow . $)}}{{end}}</ul>{{end}}
     <form method="post" action="/ui/views" class="vsave stack"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="entity" value="{{.Entity}}">{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
       <h4 class="h-label">Save the current filters as a view</h4>
-      {{if not .SaveOK}}<p class="meta-mono" role="status">{{.SaveWhy}}</p>{{end}}
+      {{if not .SaveOK}}<p class="meta-text" role="status">{{.SaveWhy}}</p>{{end}}
       <div class="field"><label for="vs-name-{{.Entity}}">Name</label><input class="input" id="vs-name-{{.Entity}}" name="name" type="text" maxlength="100" required autocomplete="off"{{if not .SaveOK}} disabled{{end}}></div>
       <fieldset class="plain stack"{{if not .SaveOK}} disabled{{end}}><label class="check"><input type="checkbox" name="shared" value="1"> Share with other admins</label>
         <div class="vaud"><span class="help">Who sees it. Your choice is explicit: nobody gets a view by guessing at its filters.</span>

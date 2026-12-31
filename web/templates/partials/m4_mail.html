@@ -10,13 +10,13 @@
 {{define "m4_status"}}{{if .Err}}{{template "panel_state" .Err}}{{else}}
 <div class="mailhead"><h3 id="h-status">Delivery</h3>{{template "chipbtn" .Chip}}</div>
 {{with .Problem}}{{template "acct_note" .}}{{end}}
-<dl class="kv mailkv">{{range .Facts}}<dt>{{.Key}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{.Value}}</dd>{{end}}
+<dl class="kv mailkv">{{range .Facts}}<dt>{{.Key}}</dt><dd>{{.Value}}</dd>{{end}}
 <dt>Last send</dt><dd>{{if .LastErr}}<span class="age bad"><i class="g g-crit" aria-hidden="true"></i>could not be read</span>{{else if .Last}}<span class="lastsend">{{template "chip" .Last.Chip}} <span>{{.Last.Kind}}</span> <time datetime="{{.Last.When.ISO}}" title="{{.Last.When.Text}}">{{.Last.When.Short}}</time>{{if .Last.Class}} <code class="cls">{{.Last.Class}}</code>{{end}}</span>{{with .Last.Hint}}<small class="hint">{{.}}</small>{{end}}{{else}}<span class="muted">nothing sent yet</span>{{end}}</dd></dl>
 <p class="fixednote"><svg width="13" height="13" aria-hidden="true"><use href="#i-file"/></svg><span>The relay, its port and security, the sender address and the sign-in live in the <code>smtp</code> block of <code>config.json</code>, and the password in the file <code>smtp.password_file</code> names. The console never accepts a password in a form.</span></p>
 {{end}}{{end}}
 
 {{define "m4_test_result"}}<div class="testres {{if .Sent}}ok{{else}}crit{{end}}" role="status" aria-live="polite">
-<div class="row">{{template "chip" .Chip}}<span class="mono addr">{{.To}}</span></div>
+<div class="row">{{template "chip" .Chip}}<span class="addr">{{.To}}</span></div>
 {{if .Sent}}<p>The relay accepted the message. If it does not arrive within a few minutes, look in the recipient's spam folder and at the relay's own log.</p>{{if .NoRecipient}}
 <p>This address is not one of the recipients, so the test does not show that alerts reach them. To check that, and to clear a banner about alert e-mail, send the test to a recipient's address.</p>{{end}}
 {{else}}<dl class="kv compact"><dt>Stage</dt><dd>{{.StageLabel}}{{if .Stage}} <code class="cls">{{.Stage}}</code>{{end}}</dd><dt>Class</dt><dd><code class="cls">{{.Class}}</code>{{if .Temporary}} <span class="muted">· temporary</span>{{end}}</dd></dl>
@@ -30,18 +30,18 @@
 <form method="post" action="/ui/settings/email/test" class="stack testform" novalidate>
   <input type="hidden" name="csrf_token" value="{{.CSRF}}">
   <div class="field"><label for="test-to">Send to</label>
-    <input class="input mono" id="test-to" name="to" type="email" value="{{.To}}" maxlength="254" autocomplete="off" spellcheck="false"{{if not .Enabled}} readonly aria-readonly="true"{{end}}{{if .ToErr}} aria-invalid="true" aria-describedby="test-to-help test-to-err"{{else}} aria-describedby="test-to-help"{{end}}>
+    <input class="input" id="test-to" name="to" type="email" value="{{.To}}" maxlength="254" autocomplete="off" spellcheck="false"{{if not .Enabled}} readonly aria-readonly="true"{{end}}{{if .ToErr}} aria-invalid="true" aria-describedby="test-to-help test-to-err"{{else}} aria-describedby="test-to-help"{{end}}>
     {{with .ToErr}}<span class="err" id="test-to-err">{{.}}</span>{{end}}
     <span class="help" id="test-to-help">{{if .Own}}Your own address is filled in. {{end}}{{if .Enabled}}Use "Use for test" beside a recipient to fill in theirs.{{end}}</span></div>
   <div class="actions">{{if .Enabled}}<button class="btn primary" type="submit">Send test mail</button>{{else}}<span class="btn" role="button" aria-disabled="true" aria-describedby="test-why">Send test mail</span>{{end}}</div>
-  {{if not .Enabled}}<p class="meta-mono why" id="test-why">{{.Why}}</p>{{end}}
+  {{if not .Enabled}}<p class="meta-text why" id="test-why">{{.Why}}</p>{{end}}
 </form>{{end}}
 
 {{define "m4_rcpt_fields"}}{{/* the fields of a recipient form; .P is the id prefix */}}
 {{with .F.Err}}{{template "acct_note" .}}{{end}}
 <div class="frow">
   <div class="field"><label for="{{.P}}-name">Name</label><input class="input" id="{{.P}}-name" name="name" type="text" maxlength="100" value="{{.F.Name}}" autocomplete="off" required{{if .F.NameErr}} aria-invalid="true" aria-describedby="{{.P}}-name-err"{{end}}>{{with .F.NameErr}}<span class="err" id="{{$.P}}-name-err">{{.}}</span>{{end}}</div>
-  <div class="field"><label for="{{.P}}-addr">Address</label><input class="input mono" id="{{.P}}-addr" name="address" type="email" maxlength="254" value="{{.F.Address}}" autocomplete="off" spellcheck="false" required{{if .F.AddrErr}} aria-invalid="true" aria-describedby="{{.P}}-addr-err"{{end}}>{{with .F.AddrErr}}<span class="err" id="{{$.P}}-addr-err">{{.}}</span>{{end}}</div>
+  <div class="field"><label for="{{.P}}-addr">Address</label><input class="input" id="{{.P}}-addr" name="address" type="email" maxlength="254" value="{{.F.Address}}" autocomplete="off" spellcheck="false" required{{if .F.AddrErr}} aria-invalid="true" aria-describedby="{{.P}}-addr-err"{{end}}>{{with .F.AddrErr}}<span class="err" id="{{$.P}}-addr-err">{{.}}</span>{{end}}</div>
 </div>
 <fieldset class="plain switches"><legend class="h-label">Receives</legend>
   <label class="switch"><input type="checkbox" role="switch" name="alerts" value="1"{{if .F.Alerts}} checked{{end}}><span>Alerts</span><span class="onoff" aria-hidden="true"></span></label>
@@ -49,7 +49,7 @@
   <label class="switch"><input type="checkbox" role="switch" name="digest" value="1"{{if .F.Digest}} checked{{end}}><span>Daily digest</span><span class="onoff" aria-hidden="true"></span></label>
 </fieldset>{{end}}
 
-{{define "m4_recipients"}}<div class="mailhead"><h3 id="h-rcpt" class="h-label">Recipients{{if not .Err}} <span class="count">{{len .Rows}}</span>{{end}}</h3>{{with .Counts}}<span class="meta-mono">{{.}}</span>{{end}}</div>
+{{define "m4_recipients"}}<div class="mailhead"><h3 id="h-rcpt" class="h-label">Recipients{{if not .Err}} <span class="count">{{len .Rows}}</span>{{end}}</h3>{{with .Counts}}<span class="meta-text">{{.}}</span>{{end}}</div>
 {{if .Err}}{{template "panel_state" .Err}}{{else}}
 {{with .Notice}}{{template "acct_note" .}}{{end}}
 {{with .Empty}}{{template "panel_state" .}}{{end}}
@@ -58,7 +58,7 @@
 <caption>Mail recipients, by name, with what each one receives</caption>
 <thead><tr><th scope="col">Recipient</th><th scope="col">Alerts</th><th scope="col">Recoveries</th><th scope="col">Digest</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
 <tbody>{{range .Rows}}<tr id="rcpt-{{.ID}}" class="rcpt">
-<td class="rcpt-cell"><b class="rname">{{.Name}}</b><span class="raddr mono">{{.Address}}</span><small>{{.Since}}</small></td>
+<td class="rcpt-cell"><b class="rname">{{.Name}}</b><span class="raddr">{{.Address}}</span><small>{{.Since}}</small></td>
 <td class="sw-cell" data-label="Alerts">{{template "m4_onoff" .Alerts}}</td>
 <td class="sw-cell" data-label="Recoveries">{{template "m4_onoff" .Recoveries}}</td>
 <td class="sw-cell" data-label="Digest">{{template "m4_onoff" .Digest}}</td>
@@ -81,12 +81,12 @@
     <p class="ui muted">Alerts are one message per evaluator pass for everything that became critical; a recovery is one notice when an alarm ends; the digest goes out every day, also on all-green days.</p>
     <div class="actions"><button class="btn primary" type="submit">Add recipient</button></div>
   </form></details>
-{{else}}<p class="meta-mono why">{{.Why}}</p>{{end}}
+{{else}}<p class="meta-text why">{{.Why}}</p>{{end}}
 {{end}}{{end}}
 
 {{define "m4_preview"}}<div class="dpreview" id="digest-preview">
-<div class="mailhead"><h4 class="h-label">Preview <span class="meta-mono">as it would go out now; nothing was sent</span></h4></div>
-<p class="subject"><span class="label-mono">Subject</span> <b>{{.Subject}}</b></p>
+<div class="mailhead"><h4 class="h-label">Preview <span class="meta-text">as it would go out now; nothing was sent</span></h4></div>
+<p class="subject"><span class="label-text">Subject</span> <b>{{.Subject}}</b></p>
 <div class="frame"><span class="ribbon" aria-hidden="true">PREVIEW</span><iframe title="Digest preview: the HTML part" sandbox="" referrerpolicy="no-referrer" srcdoc="{{.HTML}}"></iframe></div>
 <details class="textpart"><summary class="h-label">The plain-text part</summary><pre class="code" tabindex="0">{{.Text}}</pre></details>
 </div>{{end}}
@@ -103,11 +103,11 @@
   <fieldset class="plain stack"{{if not .CanEdit}} disabled{{end}}>
     <label class="switch"><input type="checkbox" role="switch" name="digest_enabled" value="1"{{if .Enabled}} checked{{end}}><span>Send the daily digest</span><span class="onoff" aria-hidden="true"></span></label>
     <div class="field"><label for="dg-time">Time of day</label>
-      <div class="timezone"><input class="input mono" id="dg-time" name="digest_local_time" type="text" inputmode="numeric" maxlength="5" placeholder="07:00" autocomplete="off" value="{{.Time}}"{{if .TimeErr}} aria-invalid="true" aria-describedby="dg-time-help dg-time-err"{{else}} aria-describedby="dg-time-help"{{end}}><span class="zone mono">{{.Zone}}</span></div>
+      <div class="timezone"><input class="input" id="dg-time" name="digest_local_time" type="text" inputmode="numeric" maxlength="5" placeholder="07:00" autocomplete="off" value="{{.Time}}"{{if .TimeErr}} aria-invalid="true" aria-describedby="dg-time-help dg-time-err"{{else}} aria-describedby="dg-time-help"{{end}}><span class="zone">{{.Zone}}</span></div>
       {{with .TimeErr}}<span class="err" id="dg-time-err">{{.}}</span>{{end}}
       <span class="help" id="dg-time-help">24-hour clock, in the display time zone. It is now {{.ZoneNow}} there.{{if not .Time}} No time is set, so no digest is due.{{end}}</span></div>
   </fieldset>
-  {{if .CanEdit}}<div class="actions"><button class="btn primary" type="submit">Save digest settings</button></div>{{else}}<p class="meta-mono why">{{.Why}}</p>{{end}}
+  {{if .CanEdit}}<div class="actions"><button class="btn primary" type="submit">Save digest settings</button></div>{{else}}<p class="meta-text why">{{.Why}}</p>{{end}}
 </form>
 <div class="stack dsend">
   <dl class="kv compact"><dt>Recipients</dt><dd>{{plural .Recipients "recipient has" "recipients have"}} the digest switch on</dd>
@@ -122,7 +122,7 @@
         <div class="actions"><button class="btn sm primary" type="submit">Send again now</button></div>
       </form></div></details>
   {{else}}<span class="btn" role="button" aria-disabled="true" aria-describedby="dg-send-why">Send now</span>{{end}}</div>
-  {{if not .CanSend}}<p class="meta-mono why" id="dg-send-why">{{.SendWhy}}</p>{{end}}
+  {{if not .CanSend}}<p class="meta-text why" id="dg-send-why">{{.SendWhy}}</p>{{end}}
 </div>
 </div>
 {{with .PreviewErr}}{{template "acct_note" .}}{{end}}
@@ -144,7 +144,7 @@
 <thead><tr><th scope="col">When</th><th scope="col">Kind</th><th scope="col">To</th><th scope="col">Outcome</th><th scope="col">Attempt</th><th scope="col">Detail</th></tr></thead>
 <tbody>{{template "m4_log_rows" .Rows}}</tbody></table></div>{{end}}
 
-{{define "m4_log"}}<div class="mailhead"><h3 id="h-log" class="h-label">Delivery log</h3><span class="meta-mono">times in {{.Zone}}</span></div>
+{{define "m4_log"}}<div class="mailhead"><h3 id="h-log" class="h-label">Delivery log</h3><span class="meta-text">times in {{.Zone}}</span></div>
 <form class="filters" method="get" action="/settings/email#deliveries" role="search" aria-label="Filter the delivery log">
   <div class="field"><label for="dl-kind">Kind</label><select class="input" id="dl-kind" name="kind">{{range .Kinds}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
   <div class="field"><label for="dl-outcome">Outcome</label><select class="input" id="dl-outcome" name="outcome">{{range .Outcomes}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
@@ -176,7 +176,7 @@
     <label><input type="radio" name="mode" value="3d"{{if eq .Mode "3d"}} checked{{end}}><div><b>Snooze 3 days</b></div></label>
     <label><input type="radio" name="mode" value="1w"{{if eq .Mode "1w"}} checked{{end}}><div><b>Snooze 1 week</b></div></label>
     <label><input type="radio" name="mode" value="next"{{if eq .Mode "next"}} checked{{end}}><div><b>Snooze {{lower .NextLabel}}</b></div></label>
-    <label class="untilopt"><input type="radio" name="mode" value="until"{{if eq .Mode "until"}} checked{{end}}><div><b>Snooze until</b><span class="untilzone"><input class="input mono" type="datetime-local" name="until" value="{{.Until}}" min="{{.Min}}" max="{{.Max}}" aria-label="Snooze until, a date and time in {{.Zone}}"><span class="zone mono">{{.Zone}}</span></span></div></label>
+    <label class="untilopt"><input type="radio" name="mode" value="until"{{if eq .Mode "until"}} checked{{end}}><div><b>Snooze until</b><span class="untilzone"><input class="input" type="datetime-local" name="until" value="{{.Until}}" min="{{.Min}}" max="{{.Max}}" aria-label="Snooze until, a date and time in {{.Zone}}"><span class="zone">{{.Zone}}</span></span></div></label>
   </div></fieldset>
   <div class="field"><label for="{{.PopID}}-note">Note <span class="muted">(optional)</span></label><textarea class="input" id="{{.PopID}}-note" name="note" rows="2" maxlength="500">{{.Note}}</textarea>
     <span class="help">Shown on this page to everyone who can see the alarm; never mailed and never in the audit log.</span></div>
@@ -185,7 +185,7 @@
 </form></div>{{end}}
 
 {{define "m4_alarms"}}<section class="card alarms" id="alarms" aria-labelledby="h-alarms">
-<div class="mailhead"><h3 id="h-alarms" class="h-label">Open alarms <span class="count">{{len .Rows}}</span></h3><span class="meta-mono">acknowledge to mute e-mail; the state does not change</span></div>
+<div class="mailhead"><h3 id="h-alarms" class="h-label">Open alarms <span class="count">{{len .Rows}}</span></h3><span class="meta-text">acknowledge to mute e-mail; the state does not change</span></div>
 {{with .Notice}}{{template "acct_note" .}}{{end}}
 {{with .Err}}{{template "acct_note" .}}{{end}}
 {{if not .Rows}}<p class="ui muted noalarm">No open alarm here now.</p>{{end}}
@@ -194,5 +194,5 @@
   {{if and $.CanAck (or .Ack .Recorded)}}<div class="alarm-acts">{{if .Ack}}<form method="post" action="{{.Ack.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="subject_type" value="{{.Form.SubjectType}}"><input type="hidden" name="subject_id" value="{{.Form.SubjectID}}"><button class="btn sm" type="submit" aria-label="Clear the acknowledgement of {{.Form.Label}}">Clear</button></form>{{end}}
     <details class="rowmenu ackmenu"{{if .Form.Open}} open{{end}}><summary class="btn sm{{if not .Ack}} primary{{end}}" aria-label="{{if .Ack}}Change the acknowledgement of{{else}}Acknowledge{{end}} {{.Form.Label}}">{{if .Ack}}Change…{{else}}Acknowledge…{{end}}</summary>{{template "m4_ackform" (ackform .Form $.CSRF)}}</details></div>{{end}}
 </li>{{end}}</ul>
-{{if and (not .CanAck) .Rows}}<p class="meta-mono why">{{.Why}}</p>{{end}}
+{{if and (not .CanAck) .Rows}}<p class="meta-text why">{{.Why}}</p>{{end}}
 </section>{{end}}

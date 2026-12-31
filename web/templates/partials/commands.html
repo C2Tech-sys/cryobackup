@@ -64,7 +64,7 @@
         </form>
       </div>
     </details>
-  {{- else}}<span class="meta-mono">{{.Why}}</span>{{end}}
+  {{- else}}<span class="meta-text">{{.Why}}</span>{{end}}
   </div>
 </section>{{end}}
 
@@ -90,7 +90,7 @@
   <button class="btn sm" type="submit">Apply</button>
 </form>
 {{if .Chips}}<div class="chipbar" role="status"><span>{{.Summary}}</span>{{range .Chips}}<span class="fchip">{{.Label}}<a href="{{.Href}}" aria-label="Remove filter: {{.Label}}"><svg width="10" height="10" aria-hidden="true"><use href="#i-x"/></svg></a></span>{{end}}<a class="btn ghost sm" href="{{.Clear}}">Clear all</a></div>{{end}}
-{{if .Pending}}<p class="meta-mono" role="status">A command is in flight. This list refreshes every 5 seconds until it finishes.</p>{{end}}
+{{if .Pending}}<p class="meta-text" role="status">A command is in flight. This list refreshes every 5 seconds until it finishes.</p>{{end}}
 {{with .Empty}}{{template "panel_state" .}}{{end}}
 {{if .Rows}}<div class="table-wrap" role="region" aria-label="Commands" tabindex="0">
 <table class="fleet">
@@ -101,5 +101,5 @@
 <td class="act">{{if .Undo}}<form class="inl" method="post" action="{{.Undo}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn ghost sm" type="submit" aria-label="Undo {{.Label}} queued {{.When}}">Undo</button></form>{{end}}</td>
 </tr>{{end}}</tbody></table></div>
 {{template "pager" .Pager}}{{end}}
-<p class="meta-mono">A queued command waits until the device checks in or until it expires, whichever comes first. Expired commands never run. Undo works only before delivery; to stop a running backup, use Cancel run.</p>
+<p class="meta-text">A queued command waits until the device checks in or until it expires, whichever comes first. Expired commands never run. Undo works only before delivery; to stop a running backup, use Cancel run.</p>
 </div>{{end}}

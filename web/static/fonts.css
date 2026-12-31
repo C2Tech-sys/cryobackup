@@ -1,7 +1,8 @@
 /* Vendored fonts (SIL OFL 1.1, licences beside each file). No remote font is ever requested.
    Josefin Sans is the display face and is rationed to the .t-* display roles in tokens.css.
-   Open Sans is the body face; JetBrains Mono is the data face (--font-mono) and also stands behind
-   the display and body stacks as the symbol fallback for the few glyphs those two lack (ADR 0023).
+   Open Sans is the face of all text; JetBrains Mono (--font-mono) draws only what is copied or typed
+   character by character (ADR 0045), and stands behind the display and body stacks as the symbol
+   fallback for the few glyphs those two lack (ADR 0023).
    Josefin Sans and Open Sans are variable (wght axis only) and come as two subsets each, latin and
    latin-ext, declared with Fontsource's unicode-range values so a page fetches latin-ext only when
    it shows such a character. JetBrains Mono is four static faces (400, 500, 600, 700), so every

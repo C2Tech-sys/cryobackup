@@ -752,7 +752,7 @@ func reviewWith(c fmtCtx, d *RestoreData, live liveFacts) {
 			modeLabel = m.Title
 		}
 	}
-	rv.Facts = []Fact{{Key: "Device", Value: d.Host}, {Key: "Snapshot", Value: d.SnapLabel, Mono: true}, {Key: "Destination", Value: modeLabel}, {Key: "Selected", Value: items}}
+	rv.Facts = []Fact{{Key: "Device", Value: d.Host}, {Key: "Snapshot", Value: d.SnapLabel}, {Key: "Destination", Value: modeLabel}, {Key: "Selected", Value: items}}
 	d.Review = rv
 	d.CanSubmit = true
 }

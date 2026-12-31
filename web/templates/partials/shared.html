@@ -28,7 +28,7 @@
 </ul>{{end}}</section>{{end}}
 
 {{/* strip: the ten-day strip (components 4.1). Every kind has its own shape, so colour is never the only carrier. */}}
-{{define "strip"}}{{if .Cells}}<a class="strip{{if .Panel}} panel{{end}}" href="{{.Href}}" aria-label="{{.Aria}}">{{range .Cells}}{{if $.Panel}}<span>{{end}}<i class="d-{{.Kind}}{{if .Today}} today{{end}}" title="{{.Title}}"></i>{{if $.Panel}}<small aria-hidden="true">{{.Day}}</small></span>{{end}}{{end}}</a>{{if .Note}}<span class="meta-mono"> {{.Note}}</span>{{end}}{{else}}<span class="meta-mono">history unavailable</span>{{end}}{{end}}
+{{define "strip"}}{{if .Cells}}<a class="strip{{if .Panel}} panel{{end}}" href="{{.Href}}" aria-label="{{.Aria}}">{{range .Cells}}{{if $.Panel}}<span>{{end}}<i class="d-{{.Kind}}{{if .Today}} today{{end}}" title="{{.Title}}"></i>{{if $.Panel}}<small aria-hidden="true">{{.Day}}</small></span>{{end}}{{end}}</a>{{if .Note}}<span class="meta-text"> {{.Note}}</span>{{end}}{{else}}<span class="meta-text">history unavailable</span>{{end}}{{end}}
 
 {{/* panel_state: empty, no-data-alarm and partial panels (components 9.5). An empty fleet is an alarm, never a neutral blank. */}}
 {{define "panel_state"}}<section class="panel-state {{.Kind}}"{{if ne .Kind "neutral"}} role="alert"{{end}}><div>
@@ -44,7 +44,7 @@
 {{/* run_progress: live run progress (components 4.8): running, scanning, stalled, done. */}}
 {{define "run_progress"}}<div id="{{.ID}}" class="prog{{if .Stalled}} stalled{{end}}{{if .Indeterminate}} indeterminate{{end}}" data-live data-poll hx-get="{{.PollHref}}" hx-trigger="cryo:poll" hx-swap="outerHTML">
 {{if .Done}}<div class="l"><span>{{template "chip" .Outcome}} {{.Summary}}</span></div>
-{{else}}<div class="l"><span>{{.Label}}</span><span class="mono">{{if .Indeterminate}}scanning{{else}}{{.Pct}}%{{end}}</span></div>
+{{else}}<div class="l"><span>{{.Label}}</span><span>{{if .Indeterminate}}scanning{{else}}{{.Pct}}%{{end}}</span></div>
 <div class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100"{{if not .Indeterminate}} aria-valuenow="{{.Pct}}"{{end}} aria-valuetext="{{if .Indeterminate}}scanning, no total yet{{else}}{{.Pct}} percent{{range .Meta}}, {{.}}{{end}}{{end}}"><i style="width: {{.Pct}}%"></i></div>
 {{if .Meta}}<div class="meta">{{range .Meta}}<span>{{.}}</span>{{end}}</div>{{end}}
 {{if .Stalled}}<div class="meta"><span><i class="g g-warn" aria-hidden="true"></i> No progress for the stall limit</span></div>{{end}}

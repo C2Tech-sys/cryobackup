@@ -322,7 +322,6 @@ func (s *Service) customersPage(ctx context.Context, p *auth.Principal, fleet he
 type CustFact struct {
 	Key   string
 	Value string
-	Mono  bool
 	Chip  *Chip
 	Class string
 	Glyph string
@@ -534,7 +533,7 @@ func (s *Service) overview(ctx context.Context, p *auth.Principal, fleet health.
 	}
 	o.Facts = append(o.Facts, exp)
 	if row.OnboardingUntil != nil {
-		o.Facts = append(o.Facts, CustFact{Key: "Onboarding until", Value: c.dayClock(*row.OnboardingUntil) + " (" + s.zone(ctx) + ")", Mono: true})
+		o.Facts = append(o.Facts, CustFact{Key: "Onboarding until", Value: c.dayClock(*row.OnboardingUntil) + " (" + s.zone(ctx) + ")"})
 	}
 	pol := row.PolicyName
 	if pol == "" {
@@ -542,7 +541,7 @@ func (s *Service) overview(ctx context.Context, p *auth.Principal, fleet health.
 	}
 	o.Facts = append(o.Facts, CustFact{Key: "Policy", Value: pol})
 	if row.DeviceCap != nil {
-		o.Facts = append(o.Facts, CustFact{Key: "Device cap", Value: fmt.Sprintf("%d of %d used", row.Devices, *row.DeviceCap), Mono: true})
+		o.Facts = append(o.Facts, CustFact{Key: "Device cap", Value: fmt.Sprintf("%d of %d used", row.Devices, *row.DeviceCap)})
 	}
 	custody := "Escrowed with the console"
 	if row.KeyCustody == "customer_held" {
@@ -550,7 +549,7 @@ func (s *Service) overview(ctx context.Context, p *auth.Principal, fleet health.
 	}
 	o.Facts = append(o.Facts, CustFact{Key: "Key custody", Value: custody})
 	if row.DisplayTZ != "" {
-		o.Facts = append(o.Facts, CustFact{Key: "Display zone", Value: row.DisplayTZ, Mono: true})
+		o.Facts = append(o.Facts, CustFact{Key: "Display zone", Value: row.DisplayTZ})
 	}
 	if row.Notes != "" {
 		o.Facts = append(o.Facts, CustFact{Key: "Notes", Value: row.Notes})

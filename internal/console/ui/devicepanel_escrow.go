@@ -236,7 +236,7 @@ func (s *Service) escrowPanel(ctx context.Context, p *auth.Principal, id string,
 		if !classWordRE.MatchString(cls) {
 			cls = "not recognised"
 		}
-		pn.Rows = append(pn.Rows, Fact{Key: "Last failure", Value: cls, Mono: true})
+		pn.Rows = append(pn.Rows, Fact{Key: "Last failure", Value: cls})
 	}
 	if at := esc.LastVerifyAttemptAt; at != nil && (esc.VerifiedAt == nil || at.Sub(*esc.VerifiedAt) > time.Minute) {
 		v := stamp(*at)

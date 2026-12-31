@@ -448,20 +448,20 @@ func (s *Service) auditDetail(ctx context.Context, p *auth.Principal, q auditQ, 
 	if actor == "" {
 		actor = ev.ActorType
 	}
-	fact := func(k, v string, mono bool) {
+	fact := func(k, v string) {
 		if v != "" {
-			d.Facts = append(d.Facts, CustFact{Key: k, Value: v, Mono: mono})
+			d.Facts = append(d.Facts, CustFact{Key: k, Value: v})
 		}
 	}
-	fact("Actor", actor, false)
-	fact("Actor type", ev.ActorType, true)
-	fact("Actor id", ev.ActorID, true)
-	fact("Method", ev.Method, true)
-	fact("Source IP", ev.SourceIP, true)
-	fact("Object", strings.ReplaceAll(ev.ObjectType, "_", " "), false)
-	fact("Object id", ev.ObjectID, true)
-	fact("Customer id", ev.CustomerID, true)
-	fact("Event id", ev.ID, true)
+	fact("Actor", actor)
+	fact("Actor type", ev.ActorType)
+	fact("Actor id", ev.ActorID)
+	fact("Method", ev.Method)
+	fact("Source IP", ev.SourceIP)
+	fact("Object", strings.ReplaceAll(ev.ObjectType, "_", " "))
+	fact("Object id", ev.ObjectID)
+	fact("Customer id", ev.CustomerID)
+	fact("Event id", ev.ID)
 	for _, l := range store.AuditDetails(ev.Details) {
 		d.Lines = append(d.Lines, AuditDetailLine{Key: l.Key, Value: l.Value, Withheld: l.Withheld})
 	}

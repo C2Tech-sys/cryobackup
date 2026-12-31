@@ -18,6 +18,6 @@
 <td class="state-cell">{{range .Chips}}{{template "chipbtn" .}} {{end}}{{template "badges" .Badges}}</td>
 <td class="age{{if .AgeClass}} {{.AgeClass}}{{end}}">{{if .AgeGlyph}}<i class="g g-{{.AgeGlyph}}" aria-hidden="true"></i>{{end}}{{.AgeText}}{{if .AgeSub}}<small>{{.AgeSub}}</small>{{end}}</td>
 <td class="strip-cell">{{template "strip" .Strip}}</td>
-<td class="agent-cell mono">{{.Agent}}</td>
+<td class="agent-cell">{{.Agent}}</td>
 </tr>
 {{end}}{{with .Retired}}<tr class="dev retired-row"><td colspan="5">{{template "retired_fold" .}}</td></tr>{{end}}</tbody>{{end}}

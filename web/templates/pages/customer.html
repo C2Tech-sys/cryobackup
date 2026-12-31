@@ -26,10 +26,10 @@
 {{with .Empty}}{{template "panel_state" .}}{{end}}
 <div class="two">
   <section aria-labelledby="h-cfacts"><h3 class="h-label" id="h-cfacts">Facts</h3>
-    <dl class="kv">{{range .Facts}}<dt>{{.Key}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{if .Glyph}}<span class="age {{.Class}}"><i class="g g-{{.Glyph}}" aria-hidden="true"></i>{{.Value}}</span>{{else}}{{.Value}}{{end}}{{if .Sub}}<small class="meta-mono"> {{.Sub}}</small>{{end}}</dd>{{end}}</dl>
+    <dl class="kv">{{range .Facts}}<dt>{{.Key}}</dt><dd>{{if .Glyph}}<span class="age {{.Class}}"><i class="g g-{{.Glyph}}" aria-hidden="true"></i>{{.Value}}</span>{{else}}{{.Value}}{{end}}{{if .Sub}}<small class="meta-text"> {{.Sub}}</small>{{end}}</dd>{{end}}</dl>
   </section>
   <section aria-labelledby="h-ccontacts"><h3 class="h-label" id="h-ccontacts">Contacts <span class="count">{{len .Contacts}}</span></h3>
-    {{if .Contacts}}<ul class="contacts-list">{{range .Contacts}}<li><b>{{.Name}}</b>{{if .Role}} <span class="muted">{{.Role}}</span>{{end}}{{if .Email}}<br><a href="mailto:{{.Email}}">{{.Email}}</a>{{end}}{{if .Phone}}<br><span class="mono">{{.Phone}}</span>{{end}}</li>{{end}}</ul>
+    {{if .Contacts}}<ul class="contacts-list">{{range .Contacts}}<li><b>{{.Name}}</b>{{if .Role}} <span class="muted">{{.Role}}</span>{{end}}{{if .Email}}<br><a href="mailto:{{.Email}}">{{.Email}}</a>{{end}}{{if .Phone}}<br><span>{{.Phone}}</span>{{end}}</li>{{end}}</ul>
     {{else}}<p class="muted">No contacts recorded. Add some in Settings.</p>{{end}}
   </section>
 </div>
@@ -40,5 +40,5 @@
 <tbody>{{range .Attention}}<tr class="dev"><td class="dev-cell"><a class="hostname" href="/devices/{{.ID}}">{{.Host}}</a></td><td class="state-cell">{{range .Chips}}{{template "chipbtn" .}} {{end}}</td><td class="age {{.AgeCls}}"><i class="g g-{{.AgeGlyph}}" aria-hidden="true"></i>{{.Age}}</td></tr>{{end}}</tbody></table></div>
 {{if gt .AttnTotal (len .Attention)}}<p><a href="{{.DevicesURL}}">All {{.AttnTotal}} devices that need attention, in the Devices tab</a></p>{{end}}
 </section>
-{{else if .Checked}}<p class="meta-mono" role="status"><i class="g g-ok" aria-hidden="true"></i> {{.Checked}}</p>{{end}}
+{{else if .Checked}}<p class="meta-text" role="status"><i class="g g-ok" aria-hidden="true"></i> {{.Checked}}</p>{{end}}
 </div>{{end}}

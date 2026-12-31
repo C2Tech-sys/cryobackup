@@ -12,7 +12,7 @@
 {{define "purge_form"}}<form method="post" action="{{.Action}}" class="stack" data-purge{{if .Busy}} data-busy="1"{{end}} aria-describedby="{{.ID}}-lede"><input type="hidden" name="csrf_token" value="{{.CSRF}}">
   {{with .Err}}<div class="banner {{.Class}} dense purge-err" role="alert" tabindex="-1"><i class="g g-{{.Class}}" aria-hidden="true"></i><div class="b-text"><b>{{.Title}}</b> {{.Text}}</div></div>{{end}}
   {{if eq .Kind "device"}}
-  <p class="retire-lede" id="{{.ID}}-lede"><b>Purge <span class="mono">{{.Name}}</span> permanently?</b> Purge is one-way.</p>
+  <p class="retire-lede" id="{{.ID}}-lede"><b>Purge <span>{{.Name}}</span> permanently?</b> Purge is one-way.</p>
   <ul class="retire-does purge-does">
     <li>Deletes this device's backups from storage, and its escrowed repository key with them. They cannot be recovered or restored afterwards, by anyone.</li>
     <li>A storage provider with versioning, object lock or a minimum storage duration may keep, and bill, the deleted data until its own window ends. The console cannot shorten that.</li>
@@ -37,15 +37,15 @@
   </ul>
   {{end}}
   {{if .MFA.Need}}<div class="field"><label for="{{.ID}}-code">Authenticator code</label>
-    <input class="input mono" id="{{.ID}}-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required spellcheck="false" aria-describedby="{{.ID}}-code-help{{if .CodeErr}} {{.ID}}-code-err{{end}}"{{if .CodeErr}} aria-invalid="true"{{end}}{{if .Busy}} readonly{{end}}>
+    <input class="input" id="{{.ID}}-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required spellcheck="false" aria-describedby="{{.ID}}-code-help{{if .CodeErr}} {{.ID}}-code-err{{end}}"{{if .CodeErr}} aria-invalid="true"{{end}}{{if .Busy}} readonly{{end}}>
     <span class="help" id="{{.ID}}-code-help">This session's last authenticator check is older than {{.MFA.Window}} minutes. Enter the current code from your authenticator app. A recovery code is not accepted here, and a sign-in with one does not count as a check.</span>
     {{if .CodeErr}}<span class="err" id="{{.ID}}-code-err">{{.CodeErr}}</span>{{end}}</div>
   {{else}}<p class="help mfa-ok"><i class="g g-ok" aria-hidden="true"></i> Authenticator checked {{.MFA.Since}}: no code is needed until <time datetime="{{.MFA.UntilISO}}">{{.MFA.Until}}</time> ({{.MFA.Zone}}). After that the dialog asks for one and keeps what you typed.</p>{{end}}
   <div class="field"><label for="{{.ID}}-reason">Reason <span class="muted">(required, kept in the audit log)</span></label>
     <input class="input" id="{{.ID}}-reason" name="reason" type="text" maxlength="500" required autocomplete="off" value="{{.Reason}}" aria-describedby="{{.ID}}-reason-help{{if .ReasonErr}} {{.ID}}-reason-err{{end}}"{{if .ReasonErr}} aria-invalid="true"{{end}}{{if .Busy}} readonly{{end}}>
     <span class="help" id="{{.ID}}-reason-help">One line. No file paths.</span>{{if .ReasonErr}}<span class="err" id="{{.ID}}-reason-err">{{.ReasonErr}}</span>{{end}}</div>
-  <div class="field"><label for="{{.ID}}-confirm">To confirm, type <b class="mono">{{.Name}}</b></label>
-    <input class="input mono" id="{{.ID}}-confirm" name="confirm" type="text" required autocomplete="off" spellcheck="false" autocapitalize="off" value="{{.Typed}}" data-purge-name="{{.Name}}"{{if .ConfirmErr}} aria-invalid="true" aria-describedby="{{.ID}}-confirm-err"{{end}}{{if .Busy}} readonly{{end}}>
+  <div class="field"><label for="{{.ID}}-confirm">To confirm, type <b>{{.Name}}</b></label>
+    <input class="input" id="{{.ID}}-confirm" name="confirm" type="text" required autocomplete="off" spellcheck="false" autocapitalize="off" value="{{.Typed}}" data-purge-name="{{.Name}}"{{if .ConfirmErr}} aria-invalid="true" aria-describedby="{{.ID}}-confirm-err"{{end}}{{if .Busy}} readonly{{end}}>
     {{if .ConfirmErr}}<span class="err" id="{{.ID}}-confirm-err">{{.ConfirmErr}}</span>{{end}}</div>
   <div class="actions purge-actions"><button class="btn sm danger-solid" type="submit" data-purge-submit data-busy-label="{{.BusyLabel}}" aria-describedby="{{.ID}}-why"{{if .Busy}} aria-busy="true"{{end}}>{{if .Busy}}{{.BusyLabel}}{{else}}{{.Button}}{{end}}</button>
     <span class="help" id="{{.ID}}-why" data-purge-why{{if or .Busy (eq .Typed .Name)}} hidden{{end}}>Type the {{.What}} name to continue.</span></div>
@@ -58,7 +58,7 @@
       <dt>Requested</dt><dd><time datetime="{{.RequestedISO}}">{{.Requested}}</time> by {{.By}}</dd>
       {{if .Reason}}<dt>Reason</dt><dd>{{.Reason}}</dd>{{end}}
       <dt>Last attempt</dt><dd>{{if .Attempt}}<time datetime="{{.AttemptISO}}">{{.Attempt}}</time>{{else}}None finished yet.{{end}}</dd>
-      {{if .ErrorText}}<dt>Last error</dt><dd>{{.ErrorText}} <span class="meta-mono">{{.ErrorClass}}</span></dd>{{end}}
+      {{if .ErrorText}}<dt>Last error</dt><dd>{{.ErrorText}} <span class="meta-text">{{.ErrorClass}}</span></dd>{{end}}
     </dl>
     <p class="purge-retry">{{.Retry}}</p></div>
 </section>{{end}}
@@ -91,9 +91,9 @@
   <div class="actionbar" role="group" aria-label="Sample actions">{{template "dev_action" .Bar.Idle}}{{template "dev_action" .Bar.Purging}}</div></div>
 <div class="d-grid d-purge-grid">{{range .Dialogs}}<div class="card stack"><h3 class="h-label">{{.Name}}</h3><div class="rowmenu-pop purgepop d-static" role="group" aria-label="{{.Name}}">{{template "purge_form" .Form}}</div></div>{{end}}</div>
 <div class="card stack"><h3 class="h-label">After the request: the answer, then the device page while it purges</h3>
-  {{range .Notices}}<div><p class="meta-mono">{{.Name}}</p>{{template "m3_notice" .Notice}}</div>{{end}}
-  {{range .Purging}}<div><p class="meta-mono">{{.Name}}</p>{{template "purge_state" .View}}</div>{{end}}</div>
+  {{range .Notices}}<div><p class="meta-text">{{.Name}}</p>{{template "m3_notice" .Notice}}</div>{{end}}
+  {{range .Purging}}<div><p class="meta-text">{{.Name}}</p>{{template "purge_state" .View}}</div>{{end}}</div>
 <div class="card stack"><h3 class="h-label">PURGE NOT FINISHED, linking to the device it names</h3><ul class="banners">{{range .Banners}}{{template "banner_item" .}}{{end}}</ul></div>
 <div class="card stack"><h3 class="h-label">"Retired (n)" with purging rows, and with the purge state unread (open them)</h3>{{template "retired_fold" .Fold}}{{template "retired_fold" .FoldErr}}</div>
-<div class="card stack"><h3 class="h-label">Customer page: Delete customer</h3>{{range .Customer}}<div class="stack"><p class="meta-mono">{{.Name}}</p>{{template "cust_delete" .View}}</div>{{end}}</div>
+<div class="card stack"><h3 class="h-label">Customer page: Delete customer</h3>{{range .Customer}}<div class="stack"><p class="meta-text">{{.Name}}</p>{{template "cust_delete" .View}}</div>{{end}}</div>
 </section>{{end}}

@@ -208,11 +208,11 @@ func notCheckable(cs []adminapi.SystemComponentJSON) int {
 }
 
 func versionFacts(v adminapi.VersionsJSON, c fmtCtx) []Fact {
-	out := []Fact{{Key: "Console", Value: safeVersion(v.Console), Mono: true}}
+	out := []Fact{{Key: "Console", Value: safeVersion(v.Console)}}
 	if v.Commit != "" {
-		out = append(out, Fact{Key: "Build", Value: safeCommit(v.Commit) + " · " + safeBuildDate(v.BuildDate), Mono: true})
+		out = append(out, Fact{Key: "Build", Value: safeCommit(v.Commit) + " · " + safeBuildDate(v.BuildDate)})
 	}
-	out = append(out, Fact{Key: "Database schema", Value: strconv.Itoa(v.Schema), Mono: true})
+	out = append(out, Fact{Key: "Database schema", Value: strconv.Itoa(v.Schema)})
 	switch w := v.Maintain; {
 	case w == nil:
 		out = append(out, Fact{Key: "Maintenance worker", Value: "not probed: this console has no worker client"})

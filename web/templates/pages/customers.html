@@ -26,11 +26,11 @@
 <td class="state-cell">{{with .Status}}{{template "chip" .}} {{end}}{{range .Extra}}{{template "chip" .}} {{end}}{{template "roll" .Roll}}{{with .Gauge}}{{template "gauge" .}}{{end}}</td>
 <td>{{.Devices}}</td>
 <td class="age{{if .LastClass}} {{.LastClass}}{{end}}">{{if .LastGlyph}}<i class="g g-{{.LastGlyph}}" aria-hidden="true"></i>{{end}}{{.LastText}}</td>
-<td>{{if .Expected}}<span class="st info sm"><i aria-hidden="true"></i>EXPECTED</span>{{if .Onboarding}}<small class="meta-mono">onboarding until {{.Onboarding}}</small>{{end}}{{else}}<span class="muted">not expected</span>{{end}}</td>
+<td>{{if .Expected}}<span class="st info sm"><i aria-hidden="true"></i>EXPECTED</span>{{if .Onboarding}}<small class="meta-text">onboarding until {{.Onboarding}}</small>{{end}}{{else}}<span class="muted">not expected</span>{{end}}</td>
 <td>{{.Policy}}</td>
 </tr>{{end}}</tbody></table></div>
 {{template "pager" .Pager}}
-<p class="meta-mono">Computed {{.AsOf}} ({{.Zone}}). Exceptions first: missing, unknown, alarm, warning, ok, onboarding, then customers with no devices.</p>
+<p class="meta-text">Computed {{.AsOf}} ({{.Zone}}). Exceptions first: missing, unknown, alarm, warning, ok, onboarding, then customers with no devices.</p>
 {{end}}
 </section>
 {{end}}

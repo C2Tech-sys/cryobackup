@@ -248,11 +248,11 @@ func (s *Service) restoreView(ctx context.Context, p *auth.Principal, rr store.R
 				dest = "Original location, replace changed files"
 			}
 		}
-		v.Facts = []Fact{{Key: "Destination", Value: dest}, {Key: "Selected", Value: items}, {Key: "Requested", Value: c.dayClock(rr.CreatedAt), Mono: true}}
+		v.Facts = []Fact{{Key: "Destination", Value: dest}, {Key: "Selected", Value: items}, {Key: "Requested", Value: c.dayClock(rr.CreatedAt)}}
 		if rr.FinishedAt != nil {
-			v.Facts = append(v.Facts, Fact{Key: "Finished", Value: c.dayClock(*rr.FinishedAt), Mono: true})
+			v.Facts = append(v.Facts, Fact{Key: "Finished", Value: c.dayClock(*rr.FinishedAt)})
 		} else if rr.Status == "queued" || rr.Status == "running" {
-			v.Facts = append(v.Facts, Fact{Key: "Waits until", Value: c.dayClock(rr.ExpiresAt), Mono: true})
+			v.Facts = append(v.Facts, Fact{Key: "Waits until", Value: c.dayClock(rr.ExpiresAt)})
 		}
 		if rr.Status == "running" && live.Offline {
 			seen := "Never"
@@ -262,12 +262,12 @@ func (s *Service) restoreView(ctx context.Context, p *auth.Principal, rr store.R
 			v.Facts = append(v.Facts, Fact{Key: "Last seen", Value: seen})
 		}
 		if oc.Late != nil {
-			v.Facts = append(v.Facts, Fact{Key: "Late report", Value: c.dayClock(oc.Late.ReceivedAt), Mono: true})
+			v.Facts = append(v.Facts, Fact{Key: "Late report", Value: c.dayClock(oc.Late.ReceivedAt)})
 		}
 		return v
 	}
 	v.Headline = oc.Text
-	v.Facts = []Fact{{Key: "Destination", Value: "Download as a zip"}, {Key: "Selected", Value: items}, {Key: "Requested", Value: c.dayClock(rr.CreatedAt), Mono: true}}
+	v.Facts = []Fact{{Key: "Destination", Value: "Download as a zip"}, {Key: "Selected", Value: items}, {Key: "Requested", Value: c.dayClock(rr.CreatedAt)}}
 	switch rr.Status {
 	case "queued":
 		v.Status, v.Poll, v.Class = Chip{ID: "q", Label: "QUEUED", Class: ClassInfo, Pulse: true}, true, ClassInfo
@@ -316,7 +316,7 @@ func (s *Service) restoreView(ctx context.Context, p *auth.Principal, rr store.R
 	if oc.Skipped != nil && oc.Skipped.Total() > 0 {
 		v.Facts = append(v.Facts, Fact{Key: "Left out", Value: plural(oc.Skipped.Total(), "link or special entry", "links or special entries")})
 	}
-	v.Facts = append(v.Facts, Fact{Key: "Expires", Value: c.dayClock(rr.ExpiresAt), Mono: true})
+	v.Facts = append(v.Facts, Fact{Key: "Expires", Value: c.dayClock(rr.ExpiresAt)})
 	return v
 }
 

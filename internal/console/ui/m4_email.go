@@ -561,7 +561,7 @@ func (s *Service) statusView(st adminapi.SMTPStatusResponse) EmailStatusView {
 	if from == "" {
 		from = "not set"
 	}
-	v.Facts = append(v.Facts, Fact{Key: "From", Value: from, Mono: st.From != ""})
+	v.Facts = append(v.Facts, Fact{Key: "From", Value: from})
 	if !st.Fixtures {
 		signin := "no sign-in"
 		switch {

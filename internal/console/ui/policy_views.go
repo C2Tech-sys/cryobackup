@@ -149,7 +149,6 @@ type PolFieldView struct {
 	Optional       bool
 	Err            string
 	Adv            bool
-	Mono           bool
 	Ret            *PolRetention
 	UW             *PolUpdateWindow
 	Grid           *WinGrid
@@ -198,10 +197,8 @@ func buildField(f pfield, vals url.Values, errs map[string]string) PolFieldView 
 	switch f.Kind {
 	case pInt, pFloat, pRate:
 		v.Value = vals.Get(name)
-		v.Mono = true
 	case pText:
 		v.Value = vals.Get(name)
-		v.Mono = true
 	case pBool:
 		v.Checked = vals.Get(name) != ""
 	case pSelect:
@@ -214,11 +211,9 @@ func buildField(f pfield, vals url.Values, errs map[string]string) PolFieldView 
 		}
 	case pWindow:
 		v.Value = vals.Get(name)
-		v.Mono = true
 		v.Grid = windowGrid(v.Value, f.Optional)
 	case pLines, pTW:
 		v.Lines = vals.Get(name)
-		v.Mono = true
 	case pPresets:
 		have := map[string]bool{}
 		for _, p := range vals[name] {

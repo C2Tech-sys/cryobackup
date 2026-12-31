@@ -421,7 +421,7 @@ func TestW3ACopyButtonsOnSecretsAndSnippets(t *testing.T) {
 				t.Errorf("%s: the copy target #%s does not exist", name, id)
 			}
 		}
-		mustContain(t, name, body, `class="btn sm copybtn"`, `class="copyhint meta-mono">Select the text and press Ctrl+C to copy it.`, `<span class="copylabel">Copy</span>`)
+		mustContain(t, name, body, `class="btn sm copybtn"`, `class="copyhint meta-text">Select the text and press Ctrl+C to copy it.`, `<span class="copylabel">Copy</span>`)
 	}
 	summit := e.customerID("Summit Eye Care")
 	res, body := e.createToken(summit, nil)

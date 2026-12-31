@@ -297,7 +297,7 @@ func TestP22G_ReplaceNeedsTheExactHostName(t *testing.T) {
 	e.login()
 	id := e.dev["DR-OFFICE-PC"]
 	body := e.walkToReview(t, id, "/C/Users/Public/Desktop", []string{"/C/Users/Public/Desktop/Welcome.txt"}, "replace")
-	mustContain(t, "replace review", body, `name="confirm_host"`, "Type <span class=\"mono\">DR-OFFICE-PC</span> to confirm", "replacing changed files")
+	mustContain(t, "replace review", body, `name="confirm_host"`, "Type <span>DR-OFFICE-PC</span> to confirm", "replacing changed files")
 	for _, typed := range []string{"", "dr-office-pc", "DR-OFFICE-PC ", "DR-OFFICE"} {
 		res, b := e.click(t, id, body, vv("confirm_host", typed, "action", "submit"))
 		if res.StatusCode != http.StatusBadRequest || !strings.Contains(b, "The host name does not match") || !strings.Contains(b, `aria-invalid="true"`) {
@@ -428,7 +428,7 @@ func TestP22G_EveryStatusHasAFixtureAndItsSentence(t *testing.T) {
 		"device-queued-offline":     {"QUEUED", "Queued. LAB-RETINA-02 is offline.", "Last seen 9 d ago (", "Starts when online, until", "For files now, use Download as zip."},
 		"device-running":            {"RUNNING", "Running on HYGIENE-PC-2."},
 		"device-waiting":            {"WAITING", "Waiting for the running backup."},
-		"device-restored":           {"RESTORED", "RESTORED: 1284 restored · 37 kept (already there).", "1,284", "<span class=\"meta-mono\">37 kept (already there)</span>"},
+		"device-restored":           {"RESTORED", "RESTORED: 1284 restored · 37 kept (already there).", "1,284", "<span class=\"meta-text\">37 kept (already there)</span>"},
 		"device-partial":            {"RESTORED WITH ERRORS", "Errors by class: access_denied 3, target_locked 1, other 1.", "Windows refused access", "file held open by another program", "Not restored"},
 		"device-failed-auth":        {"FAILED", "the gateway refused the device&#39;s login", `role="alert"`},
 		"device-failed-disk":        {"FAILED", "not enough free space on the device (see the device&#39;s log for the numbers)"},
@@ -441,8 +441,8 @@ func TestP22G_EveryStatusHasAFixtureAndItsSentence(t *testing.T) {
 		// ADR 0035 (PL-A): the skipped files by reason, only the non-zero parts; an older agent's
 		// total is worded neutrally and the tile claims no reason.
 		"device-replaced": {"RESTORED", "RESTORED: 3 restored · 1 already identical · 1 link not restored.",
-			"their permissions and streams were not repaired", "<span class=\"meta-mono\">1 already identical · 1 link not restored</span>"},
-		"device-restored-oldagent": {"RESTORED", "RESTORED: 40 restored · 2 skipped.", "<span class=\"label-mono\">Skipped</span><b>2</b><span class=\"meta-mono\">files</span>"},
+			"their permissions and streams were not repaired", "<span class=\"meta-text\">1 already identical · 1 link not restored</span>"},
+		"device-restored-oldagent": {"RESTORED", "RESTORED: 40 restored · 2 skipped.", "<span class=\"label-text\">Skipped</span><b>2</b><span class=\"meta-text\">files</span>"},
 		// Operator ruling A on ADR 0035: a folders-only selection is RESTORED, in words.
 		"device-restored-emptyfolders": {"RESTORED", "RESTORED: 0 files · the selection held only empty folders (recreated where missing).",
 			"No file on BILLING-H3 was written or changed."},

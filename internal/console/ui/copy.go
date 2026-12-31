@@ -16,5 +16,5 @@ func copyButton(target, label string) template.HTML {
 	t, l := template.HTMLEscapeString(target), template.HTMLEscapeString(label)
 	return template.HTML(`<button type="button" class="btn sm copybtn" data-copy-from="` + t + `" aria-label="` + l + `">` +
 		`<svg width="12" height="12" aria-hidden="true"><use href="#i-copy"/></svg><span class="copylabel">Copy</span></button>` +
-		`<span class="copyhint meta-mono">Select the text and press Ctrl+C to copy it.</span>`)
+		`<span class="copyhint meta-text">Select the text and press Ctrl+C to copy it.</span>`)
 }
