@@ -10,12 +10,9 @@ import (
 // into a table cell; a cell that names no family is drawn in Times New Roman. Every cell that holds
 // text names its own stack.
 
-// The two stacks as the templates write them. The sans stack names the console's body face first
+// The one stack as the templates write it (ADR 0046: no monospace in mail). It names the console's body face first
 // (Open Sans since ADR 0023; mail embeds no font, so a client without it uses the next one).
-const (
-	sansStack = `'Open Sans','Segoe UI',Arial,sans-serif`
-	monoStack = `Consolas,'Courier New',monospace`
-)
+const sansStack = `'Open Sans','Segoe UI',Arial,sans-serif`
 
 // tdOwnText walks the HTML part and returns, for every td, its opening tag and the text that belongs
 // to it: the text inside the td but outside any td nested within it (a cell that only holds a table
@@ -56,11 +53,10 @@ func tdOwnText(h string) (tags []string, texts []string) {
 	return tags, own
 }
 
-// N2: in every rendered message, every td whose own text is not empty names a font family (the sans
-// or the mono stack) in its inline style.
+// N2: in every rendered message, every td whose own text is not empty names the font stack in
+// its inline style.
 func TestEveryTextCellNamesItsFont(t *testing.T) {
 	famRE := regexp.MustCompile(`style="[^"]*font-family:([^;"]*)`)
-	stacks := map[string]bool{sansStack: true, monoStack: true}
 	for name, c := range mdRendered(t) {
 		tags, texts := tdOwnText(c.HTML)
 		if len(tags) < 10 {
@@ -77,8 +73,8 @@ func TestEveryTextCellNamesItsFont(t *testing.T) {
 				t.Errorf("%s: a cell with text %q names no font family: %s", name, strings.Join(strings.Fields(texts[i]), " "), tag)
 				continue
 			}
-			if !stacks[m[1]] {
-				t.Errorf("%s: a cell names the family %q, not the sans or the mono stack: %s", name, m[1], tag)
+			if m[1] != sansStack {
+				t.Errorf("%s: a cell names the family %q, not the font stack: %s", name, m[1], tag)
 			}
 		}
 		if checked < 5 {
@@ -87,25 +83,23 @@ func TestEveryTextCellNamesItsFont(t *testing.T) {
 	}
 }
 
-// N1: the two stacks are written once each (the shell's sans and mono defines); every font-family in
-// a message is one of them, and every a or span that sets a font property of its own names one too.
+// N1: the stack is written once (the shell's sans define); every font-family in a message is that
+// one, and every a or span that sets a font property of its own names one too.
 func TestFontStacksComeFromOnePlace(t *testing.T) {
-	for _, s := range []string{sansStack, monoStack} {
-		if n := strings.Count(shellSource, s); n != 1 {
-			t.Errorf("the shell writes the stack %q %d times, want once", s, n)
-		}
-		for name, src := range map[string]string{"message": htmlSource, "digest": digestHTMLSource, "test": testMailSource} {
-			if strings.Contains(src, s) {
-				t.Errorf("the %s template writes the stack %q itself", name, s)
-			}
+	if n := strings.Count(shellSource, sansStack); n != 1 {
+		t.Errorf("the shell writes the font stack %d times, want once", n)
+	}
+	for name, src := range map[string]string{"message": htmlSource, "digest": digestHTMLSource, "test": testMailSource} {
+		if strings.Contains(src, sansStack) {
+			t.Errorf("the %s template writes the font stack itself", name)
 		}
 	}
 	famRE := regexp.MustCompile(`font-family:([^;"]*)`)
 	inlineRE := regexp.MustCompile(`<(a|span)\b[^>]*style="([^"]*)"`)
 	for name, c := range mdRendered(t) {
 		for _, m := range famRE.FindAllStringSubmatch(c.HTML, -1) {
-			if m[1] != sansStack && m[1] != monoStack {
-				t.Errorf("%s: a font-family that is neither stack: %q", name, m[1])
+			if m[1] != sansStack {
+				t.Errorf("%s: a font-family that is not the stack: %q", name, m[1])
 			}
 		}
 		for _, m := range inlineRE.FindAllStringSubmatch(c.HTML, -1) {

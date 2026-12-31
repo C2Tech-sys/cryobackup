@@ -31,7 +31,7 @@ Severity to class: engine `critical` = `crit`; engine `alarm` = `warn`; no-alarm
 Orbitron (`--font-display`) is used for exactly five roles: hero wordmark, wordmark, page title, big number, eyebrow chip (classes `.t-hero-wordmark`, `.t-wordmark`, `.t-page-title`, `.t-big-number`, `.t-eyebrow-chip`). Weight floor 600; never for sentences, table cells, hostnames, state chips, forms, buttons, email body or tray text.
 Component blocks below name the display role by its class; any text not named as one of the five is `--font-sans` or `--font-mono`.
 The data face (`--font-mono`) is Martian Mono (SIL OFL 1.1, vendored variable woff2, wdth pinned to 100); IBM Plex Sans stays the body face. Mono roles are unchanged: timestamps, counts, sizes, ids, code, `.label-mono`.
-**Since ADR 0045 (2026-12-30)** every "mono" role below is Open Sans with tabular figures, except the Code block, code entry fields and the e-mail stacks, `label-mono` and `meta-mono` are the classes `label-text` and `meta-text`, and `--font-mono` (JetBrains Mono since ADR 0023) draws only what is copied or typed character by character: commands, keys, tokens, hashes, codes.
+**Since ADR 0045 (2026-12-30)** every "mono" role below is Open Sans with tabular figures, except the Code block and code entry fields, `label-mono` and `meta-mono` are the classes `label-text` and `meta-text`, and `--font-mono` (JetBrains Mono since ADR 0023) draws only what is copied or typed character by character: commands, keys, tokens, hashes, codes.
 
 ### 0.3 Rules every component obeys
 
@@ -996,7 +996,7 @@ Constraints common to all four templates (the shell, 10.1, enforces them):
 - Inline CSS on every element (a `<style>` block is allowed only for the dark-mode and narrow-width media queries). Layout is nested `<table role="presentation">`; no flexbox, grid, `clip-path`, transforms, CSS variables, web fonts or `@font-face`.
 - Colours are resolved at render time by a template function (`{{tok "danger"}}`) from the **light** token set as the default ground; a `prefers-color-scheme: dark` block swaps in the dark set for clients that honour it; `<meta name="color-scheme" content="light dark">`. No colour is hand-typed in a template.
 - State glyphs are Unicode text, not CSS shapes: ok = a filled circle, info = a filled square, warn = a filled up-pointing triangle, crit = a filled diamond, neutral = an open circle, each in its class colour and always followed by the word. They render in every client and keep colour from being the only carrier.
-- Fonts: body `--font-sans` stack (IBM Plex Sans, then Segoe UI, then Arial) at 14px minimum; timestamps and ids in the `--font-mono` stack. Orbitron appears only as the wordmark image and as the big-number role in the digest summary counts; the number role names Orbitron first in its stack and must read correctly in the fallback face (fixed-width cells, no dependence on Orbitron metrics). Orbitron is never used in email body text.
+- Fonts: one stack for everything, timestamps, ids and host names included (Open Sans, then Segoe UI, then Arial; ADR 0046), body at 14px minimum. Orbitron appears only as the wordmark image and as the big-number role in the digest summary counts; the number role names Orbitron first in its stack and must read correctly in the fallback face (fixed-width cells, no dependence on Orbitron metrics). Orbitron is never used in email body text.
 - Images: the mark and the wordmark are inline attachments referenced by `cid:`, never remote URLs (no tracking, no phone-home). Every image has alt text ("CryoBackup"). The message is complete with images blocked.
 - Every message is multipart/alternative with a first-class plain-text part (same section order, 72-column lines, glyph words in brackets such as `[FAILED x3]`, the console URL in full).
 - No file paths, file names or folder names. Hostnames and customer names are allowed in operator mail. Customer-facing mail carries only that customer's devices.
@@ -1015,7 +1015,7 @@ Email shell
   tokens    page ground --bg; message card --surface with border 1px --border and radius --radius-lg (clients that ignore radius show square corners); section label ui 11px/600 uppercase tracking .1em in --text-muted (sans, not mono, because mono is not guaranteed); line rule colours by class; links --accent; wordmark image 16px tall (email size of the wordmark role); mark image 26px
   a11y      lang attribute set; one h1-equivalent (the subject-like line in the header); real text for every status (glyph plus word); table role="presentation"; link text is descriptive; contrast uses the same pairs as the console tokens; minimum 14px body
   used on   S18 S27 B09 (templates previewed and test-sent from S27; delivery history shown in B09)
-  notes     Header row: mark image, wordmark image, then right-aligned "polled 06:29:40 . 212/212 agents" in 12px mono stack. Footer: "Open the console: {URL}" and the reason this message was sent (the rule name). Copy per section 0.6.
+  notes     Header row: mark image, wordmark image, then right-aligned "polled 06:29:40 . 212/212 agents" in 11px sans stack (ADR 0046). Footer: "Open the console: {URL}" and the reason this message was sent (the rule name). Copy per section 0.6.
 ```
 
 ### 10.2 Daily digest

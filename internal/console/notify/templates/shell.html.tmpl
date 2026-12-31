@@ -6,11 +6,10 @@ loaded. Colours come from tok (the dark tokens of web/static/tokens.css), and ev
 with a word. Vertical space is the padding of a td, never of a div or p (Word ignores those): every
 block that needs room above or below is its own row of the body table (md-body-open). */}}
 
-{{/* The two font stacks, each written once: Word (classic Outlook) does not inherit font-family
+{{/* The one font stack (ADR 0046), written once: Word (classic Outlook) does not inherit font-family
 from <body> into a table cell and draws a cell that names none in Times New Roman, so every cell
-that holds text, and every a or span that sets a font property, names its stack with one of these. */}}
+that holds text, and every a or span that sets a font property, names it with this. */}}
 {{define "sans"}}font-family:'Open Sans','Segoe UI',Arial,sans-serif;{{end}}
-{{define "mono"}}font-family:Consolas,'Courier New',monospace;{{end}}
 
 {{define "md-open"}}<!DOCTYPE html>
 <html lang="en" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -42,12 +41,12 @@ that holds text, and every a or span that sets a font property, names its stack 
 </html>
 {{end}}
 
-{{/* The console's top bar: the mark, the wordmark (live text) and the polled line in mono. */}}
+{{/* The console's top bar: the mark, the wordmark (live text) and the polled line. */}}
 {{define "md-top"}}<tr><td class="cb-pad" bgcolor="{{tok "bg"}}" style="padding:14px 20px;background:{{tok "bg"}};border-bottom:1px solid {{tok "border"}};border-radius:10px 10px 0 0;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
 <td width="38" valign="middle" style="width:38px;padding:0 10px 0 0;"><img src="{{markSrc}}" width="28" height="28" alt="" style="display:block;width:28px;height:28px;border:0;outline:none;text-decoration:none;"></td>
 <td valign="middle" style="{{template "sans"}}font-size:15px;line-height:20px;font-weight:800;letter-spacing:.14em;color:{{tok "text"}};white-space:nowrap;">CRYO<span style="color:{{tok "accent"}};">BACKUP</span></td>
-<td align="right" valign="middle" style="padding:0 0 0 12px;{{template "mono"}}font-size:11px;line-height:16px;color:{{tok "text-muted"}};text-align:right;">{{.}}</td>
+<td align="right" valign="middle" style="padding:0 0 0 12px;{{template "sans"}}font-size:11px;line-height:16px;color:{{tok "text-muted"}};text-align:right;">{{.}}</td>
 </tr></table>
 </td></tr>
 {{end}}
