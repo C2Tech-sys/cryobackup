@@ -1,6 +1,6 @@
 # ADR 0047 - The customer page opens on the customer's devices
 
-**Date:** 2026-12-31 - **Status:** Proposed - **Decider:** the operator, recorded by the foreman
+**Date:** 2026-12-31 - **Status:** Accepted (operator, 2026-12-31) - **Decider:** the operator, recorded by the foreman
 
 ## Context
 
