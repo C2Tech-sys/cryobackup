@@ -1,6 +1,13 @@
 {{/* B07 - device panel as its full-page twin: Summary, History, Settings, Policy (M2-W2A) and Audit tabs (M2-W1C). Path-free: counts, classes, versions and times only. */}}
 {{define "head"}}<script src="{{asset "js/escrow.js"}}" defer></script>{{end}}
 
+{{/* dev_chips, dev_sub: the state and presence in the page header. device_stream is what the live stream sends: they go with the
+     summary, replaced by id (fresh.js swap). The action menu is not in it: one render serves every session of a scope, and the menu holds
+     each session's form token. data-actions says which menu fits the state now; the page refetches its own when that differs. */}}
+{{define "dev_chips"}}<span class="row" id="dev-chips" data-actions="{{.ActionKey}}">{{range .Chips}}{{template "chipbtn" .}}{{end}}{{template "badges" .Badges}}</span>{{end}}
+{{define "dev_sub"}}<div class="sub" id="dev-sub">{{range .Sub}}<span>{{.}}</span>{{end}}</div>{{end}}
+{{define "device_stream"}}{{template "dev_chips" .Dev}}{{template "dev_sub" .Dev}}{{template "device_live" .}}{{end}}
+
 {{define "device_live"}}<div id="device-live" class="stack" data-live>
 <span class="asof" aria-live="polite"></span>
 {{with .Dev}}
@@ -112,8 +119,8 @@
 <article class="card" aria-labelledby="dev-h">
   <header class="page-head">
     <div class="t"><svg width="22" height="22" aria-hidden="true"><use href="#i-pc"/></svg><h2 id="dev-h">{{.Dev.Host}}</h2>{{if .Dev.NameHint}}<span class="devhint">{{.Dev.NameHint}}</span>{{end}}
-      <span class="row">{{range .Dev.Chips}}{{template "chipbtn" .}}{{end}}{{template "badges" .Dev.Badges}}</span></div>
-    <div class="sub">{{range .Dev.Sub}}<span>{{.}}</span>{{end}}</div>
+      {{template "dev_chips" .Dev}}</div>
+    {{template "dev_sub" .Dev}}
     {{with .Actions}}{{template "dev_actions" .}}{{end}}{{/* M2-W2C: action menu, notice and identity panel (partials/commands.html) */}}
     {{/* M3-T5 ruling 4: on a phone the first three tabs stay and the rest sit in a "More" tab (CSS decides; every tab is still a link in the markup). */}}
     {{$more := false}}{{range $i, $t := .Tabs}}{{if and (ge $i 3) $t.Current}}{{$more = true}}{{end}}{{end}}

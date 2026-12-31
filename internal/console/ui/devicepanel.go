@@ -521,6 +521,7 @@ func (s *Service) devicePanelAt(w http.ResponseWriter, r *http.Request, tab stri
 	if ds, ok := deviceState(fleet, id); ok { // M2-W2C: the action menu on every tab
 		bar := s.actionBar(r, p, fleet, dev, ds)
 		pg.Actions = &bar
+		pg.Dev.ActionKey = bar.Key
 	}
 	if cur == "summary" && dev.RetiredAt == nil { // P20-W3B: acknowledge and snooze where the alarm is explained
 		if ds, ok := deviceState(fleet, id); ok {

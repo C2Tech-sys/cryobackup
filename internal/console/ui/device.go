@@ -207,6 +207,8 @@ type DeviceView struct {
 	CanRestore  bool
 	RestoreNote string
 	AsOf        string
+	// ActionKey names the action menu that fits the device's state now (actionKey); the live header carries it.
+	ActionKey string
 	// Purge is the statement about a purging device (ADR 0019, purge_adr19.go); it replaces Cause.
 	Purge *PurgingView
 }
@@ -408,13 +410,20 @@ func (s *Service) deviceView(ctx context.Context, p *auth.Principal, f health.Fl
 	return v, true
 }
 
-// deviceLive renders the SSE fragment of a device page.
+// deviceLive renders the SSE fragment of a device page: the header's state and presence, and the summary.
 func (s *Service) deviceLive(ctx context.Context, p *auth.Principal, f health.Fleet, id string) (string, error) {
 	v, ok := s.deviceView(ctx, p, f, id)
 	if !ok {
 		return "", fmt.Errorf("ui: device not in view")
 	}
-	return s.renderString("device", "device_live", struct {
+	if dev, err := s.Store.GetDevice(ctx, p.Scope, id); err == nil {
+		if ds, in := deviceState(f, id); in {
+			// Unreadable commands count as none, as in the menu itself (actionBar), which says so.
+			cmds, _ := s.Store.ListCommands(ctx, p.Scope, id, store.Page{Limit: 50})
+			v.ActionKey = actionKey(ds, dev, inflight(cmds.Items, f.Computed), f.Computed)
+		}
+	}
+	return s.renderString("device", "device_stream", struct {
 		Dev  DeviceView
 		CSRF string
 	}{v, p.CSRF})

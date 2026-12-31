@@ -306,7 +306,7 @@ func TestADR19_ACustomerWithDevicesCannotBeDeleted(t *testing.T) {
 	e := newEnv(t)
 	e.login()
 	summit := e.customerID("Summit Eye Care")
-	page := e.page("/customers/"+summit, 200)
+	page := e.page("/customers/"+summit+"/settings", 200)
 	mustContain(t, "summit", page, "Delete customer", "Not available while Summit Eye Care has devices", "active</b>", "retired</b>")
 	if strings.Contains(page, `action="/ui/customers/`+summit+`/delete"`) {
 		t.Error("a customer with devices offers the delete form")
@@ -319,10 +319,10 @@ func TestADR19_ACustomerWithDevicesCannotBeDeleted(t *testing.T) {
 	if _, err := e.st.GetCustomer(context.Background(), store.ScopeAll(), summit); err != nil {
 		t.Fatalf("the customer is gone: %v", err)
 	}
-	mustContain(t, "refusal", e.page("/customers/"+summit+"?cdel=err_cust_devices", 200), "Customer not deleted.", "It still has devices")
+	mustContain(t, "refusal", e.page("/customers/"+summit+"/settings?cdel=err_cust_devices", 200), "Customer not deleted.", "It still has devices")
 	// Below the owner role the section is not there.
 	e.signInAs("p19c-admin", "admin", nil)
-	if p := e.page("/customers/"+summit, 200); strings.Contains(p, "Delete customer") {
+	if p := e.page("/customers/"+summit+"/settings", 200); strings.Contains(p, "Delete customer") {
 		t.Error("an admin sees the delete section")
 	}
 }
@@ -332,7 +332,7 @@ func TestADR19_DeleteAnEmptyCustomer(t *testing.T) {
 	e := newEnv(t)
 	e.login()
 	id := e.customerID("Cedar Valley Veterinary")
-	form := purgeFormOf(t, e.page("/customers/"+id, 200))
+	form := purgeFormOf(t, e.page("/customers/"+id+"/settings", 200))
 	mustContain(t, "delete dialog", form, `action="/ui/customers/`+id+`/delete"`, "Delete Cedar Valley Veterinary?", "its enrollment tokens and its own policies",
 		"This cannot be undone", `data-purge-name="Cedar Valley Veterinary"`, "Type the customer name to continue")
 	res, body := e.post("/ui/customers/"+id+"/delete", vals("reason", "never signed", "confirm", "cedar valley veterinary"), false)
@@ -359,7 +359,7 @@ func TestADR19_PurgeEveryRetiredDeviceOfACustomer(t *testing.T) {
 	e := newEnv(t)
 	e.login()
 	id := e.adr19RetireAllOf("Northwind Dental") // 3 retired now, plus SPARE-PC-09 already purging
-	page := e.page("/customers/"+id, 200)
+	page := e.page("/customers/"+id+"/settings", 200)
 	form := purgeFormOf(t, page)
 	mustContain(t, "only retired", page, "Purge all retired devices of this customer…", "1 is already being purged")
 	mustContain(t, "purge-all dialog", form, "Purge 3 retired devices of Northwind Dental permanently?", "cannot be recovered or restored afterwards, by anyone",
@@ -447,9 +447,9 @@ func TestADR19_LayoutAtBothWidthsAndThemes(t *testing.T) {
 	pages := map[string]string{
 		"purge_dialog":  "/devices/" + e.dev[adr19Host] + "?purge=1",
 		"purging":       "/devices/" + e.dev["SPARE-PC-09"],
-		"delete_dialog": "/customers/" + e.customerID("Cedar Valley Veterinary") + "?delete=1",
-		"purge_all":     "/customers/" + northwind + "?purge=1",
-		"has_devices":   "/customers/" + e.customerID("Summit Eye Care"),
+		"delete_dialog": "/customers/" + e.customerID("Cedar Valley Veterinary") + "/settings?delete=1",
+		"purge_all":     "/customers/" + northwind + "/settings?purge=1",
+		"has_devices":   "/customers/" + e.customerID("Summit Eye Care") + "/settings",
 		"design":        "/design/purge",
 	}
 	for name, path := range pages {
