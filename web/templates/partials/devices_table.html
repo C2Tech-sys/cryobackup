@@ -26,16 +26,16 @@
 <td class="state-cell">{{range .Chips}}{{template "chipbtn" .}} {{end}}{{template "badges" .Badges}}</td>
 <td class="age{{if .AgeClass}} {{.AgeClass}}{{end}}">{{if .AgeGlyph}}<i class="g g-{{.AgeGlyph}}" aria-hidden="true"></i>{{end}}{{.AgeText}}{{if .AgeSub}}<small>{{.AgeSub}}</small>{{end}}</td>
 <td class="due{{if .NextClass}} {{.NextClass}}{{end}}" title="{{.NextTitle}}">{{.NextText}}</td>
-<td class="agent-cell mono">{{.Agent}}</td>
+<td class="agent-cell">{{.Agent}}</td>
 <td class="os-cell">{{.OS}}</td>
 </tr>
 {{end}}</tbody></table></div>
 {{template "pager" .Pager}}
-<p class="meta-mono">Computed {{.AsOf}} ({{.Zone}}). The next-due time is an estimate from the schedule and the last success.</p>
+<p class="meta-text">Computed {{.AsOf}} ({{.Zone}}). The next-due time is an estimate from the schedule and the last success.</p>
 {{end}}{{template "retired_fold" .Retired}}{{end}}
 
 {{define "pager"}}<nav class="pager" aria-label="Pagination"><span class="pg-text" role="status">{{.Text}}</span>
-{{if .Clamp}}<span class="meta-mono">{{.Clamp}}</span>{{end}}
+{{if .Clamp}}<span class="meta-text">{{.Clamp}}</span>{{end}}
 {{if gt .Pages 1}}<ul>{{range .Links}}<li>{{if .Disabled}}<span class="pg disabled" aria-disabled="true" aria-label="{{.Aria}}">{{.Label}}</span>{{else}}<a class="pg{{if .Current}} current{{end}}" href="{{.Href}}"{{if .Partial}} hx-get="{{.Partial}}" hx-target="#devresults" hx-swap="innerHTML" hx-indicator="#devresults"{{end}} aria-label="{{.Aria}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</li>{{end}}</ul>{{end}}
-{{if .Sizes}}<span class="pg-size"><span class="meta-mono">Per page</span>{{range .Sizes}}<a class="pg{{if .Current}} current{{end}}" href="{{.Href}}"{{if .Partial}} hx-get="{{.Partial}}" hx-target="#devresults" hx-swap="innerHTML" hx-indicator="#devresults"{{end}} aria-label="{{.Aria}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</span>{{end}}
+{{if .Sizes}}<span class="pg-size"><span class="meta-text">Per page</span>{{range .Sizes}}<a class="pg{{if .Current}} current{{end}}" href="{{.Href}}"{{if .Partial}} hx-get="{{.Partial}}" hx-target="#devresults" hx-swap="innerHTML" hx-indicator="#devresults"{{end}} aria-label="{{.Aria}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</span>{{end}}
 </nav>{{end}}

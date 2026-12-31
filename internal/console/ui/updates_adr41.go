@@ -221,8 +221,8 @@ func (s *Service) updateBlock(ctx context.Context, p *auth.Principal, dev store.
 	if info.Pin != "" {
 		pin = info.Pin
 	}
-	v.Facts = []Fact{{Key: "Running", Value: running, Mono: true}, {Key: "Ring", Value: ring}, {Key: "Pinned version", Value: pin, Mono: info.Pin != ""},
-		{Key: "Target", Value: target, Mono: info.Target != ""}}
+	v.Facts = []Fact{{Key: "Running", Value: running}, {Key: "Ring", Value: ring}, {Key: "Pinned version", Value: pin},
+		{Key: "Target", Value: target}}
 	v.Held = adminapi.HeldText(info.Held, info.Pin)
 
 	u := info.Status

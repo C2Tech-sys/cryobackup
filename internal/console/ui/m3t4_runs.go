@@ -884,54 +884,54 @@ func commas(n uint64) string {
 
 func runDetailView(d adminapi.RunDetailResponse, c fmtCtx) RunDetailView {
 	v := RunDetailView{ID: d.ID, Outcome: OutcomeChip("o-"+d.ID, d.Outcome, false), Kind: safeKind(d.Kind), Host: d.Hostname, DeviceID: d.DeviceID, Customer: d.Customer, CustomerID: d.CustomerID}
-	add := func(k, val string, mono bool) { v.Facts = append(v.Facts, Fact{Key: k, Value: val, Mono: mono}) }
+	add := func(k, val string) { v.Facts = append(v.Facts, Fact{Key: k, Value: val}) }
 	oc := d.Outcome
 	if oc == "" {
 		oc = "running"
 	}
 	chip := v.Outcome
 	v.Facts = append(v.Facts, Fact{Key: "Outcome", Chip: &chip})
-	add("Kind", v.Kind+" · "+safeTrigger(d.Trigger)+" · "+safeOrigin(d.Origin), false)
-	add("Started", c.dateClock(d.StartedAt)+" ("+c.Zone+")", false)
+	add("Kind", v.Kind+" · "+safeTrigger(d.Trigger)+" · "+safeOrigin(d.Origin))
+	add("Started", c.dateClock(d.StartedAt)+" ("+c.Zone+")")
 	switch {
 	case d.FinishedAt != nil:
-		add("Finished", c.dateClock(*d.FinishedAt)+" ("+c.Zone+")", false)
+		add("Finished", c.dateClock(*d.FinishedAt)+" ("+c.Zone+")")
 		if d.DurationMS != nil {
-			add("Duration", durText(*d.DurationMS), false)
+			add("Duration", durText(*d.DurationMS))
 		}
 	default:
-		add("Finished", "still running: no result has been reported", false)
+		add("Finished", "still running: no result has been reported")
 	}
-	add("Reported to the console", c.dateClock(d.ReceivedAt)+" ("+c.Zone+")", false)
+	add("Reported to the console", c.dateClock(d.ReceivedAt)+" ("+c.Zone+")")
 	if off := d.ClockOffsetMS; off > 1000 || off < -1000 {
 		dir := "ahead of"
 		if off < 0 {
 			dir, off = "behind", -off
 		}
-		add("Device clock", durText(off)+" "+dir+" the console", false)
+		add("Device clock", durText(off)+" "+dir+" the console")
 	}
-	add("Attempt", strconv.Itoa(max(d.Attempt, 1)), false)
+	add("Attempt", strconv.Itoa(max(d.Attempt, 1)))
 	if d.ExitCode != nil {
-		add("Engine exit code", strconv.Itoa(*d.ExitCode), true)
+		add("Engine exit code", strconv.Itoa(*d.ExitCode))
 	}
 	if d.SnapshotID != "" {
 		if isHex(d.SnapshotID) {
-			add("Snapshot", d.SnapshotID, true)
+			add("Snapshot", d.SnapshotID)
 		} else {
-			add("Snapshot", withheld, false)
+			add("Snapshot", withheld)
 		}
 	}
 	if d.DataAddedBytes != nil && *d.DataAddedBytes >= 0 {
-		add("Data added", byteSize(uint64(*d.DataAddedBytes)), false)
+		add("Data added", byteSize(uint64(*d.DataAddedBytes)))
 	}
 	if d.PolicyVersion != nil {
-		add("Policy version", strconv.Itoa(*d.PolicyVersion), true)
+		add("Policy version", strconv.Itoa(*d.PolicyVersion))
 	}
 	if d.AgentVersion != "" {
-		add("Agent version", safeVersion(d.AgentVersion), true)
+		add("Agent version", safeVersion(d.AgentVersion))
 	}
 	if d.DeferredReason != "" {
-		add("Deferred because", safeDeferred(d.DeferredReason), false)
+		add("Deferred because", safeDeferred(d.DeferredReason))
 	}
 	keys := make([]string, 0, len(d.Stats))
 	for k := range d.Stats {

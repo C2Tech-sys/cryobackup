@@ -3,7 +3,7 @@
      A reset link is shown once in the response of the post that issued it. */}}
 {{define "content"}}
 <div class="page-head">
-  <div class="t"><h2>Accounts and roles</h2><span class="meta-mono">{{len .Rows}} account{{if ne (len .Rows) 1}}s{{end}} · {{.Owners}} enabled owner{{if ne .Owners 1}}s{{end}}</span></div>
+  <div class="t"><h2>Accounts and roles</h2><span class="meta-text">{{len .Rows}} account{{if ne (len .Rows) 1}}s{{end}} · {{.Owners}} enabled owner{{if ne .Owners 1}}s{{end}}</span></div>
   <div class="sub"><span>Owner: everything, including accounts. Admin: configuration and keys. Operator: day-to-day actions. Read-only: view. Operators and read-only accounts can be limited to customers.</span></div>
 </div>
 {{template "settings_tabs" "accounts"}}
@@ -64,7 +64,7 @@
   </tbody>
 </table>
 </div>
-<p class="meta-mono">Showing all {{len .Rows}} accounts.</p>
+<p class="meta-text">Showing all {{len .Rows}} accounts.</p>
 {{end}}
 
 {{if .CanEdit}}
@@ -82,7 +82,7 @@
     {{if .Customers}}<fieldset class="plain scopepick"><legend class="h-label">Customers</legend>
       <label class="check"><input type="checkbox" name="limit" value="1"{{if .Form.Scope}} checked{{end}}>Limit to the customers ticked below (operator and read-only only)</label>
       <div class="scopelist">{{range .Customers}}<label class="check"><input type="checkbox" name="customer" value="{{.ID}}"{{if .Checked}} checked{{end}}>{{.Name}}</label>{{end}}</div>
-    </fieldset>{{else}}<p class="meta-mono">No customers yet: the account sees all customers.</p>{{end}}
+    </fieldset>{{else}}<p class="meta-text">No customers yet: the account sees all customers.</p>{{end}}
     <div class="actions"><button class="btn primary" type="submit">Add account</button></div>
   </form>
 </section>

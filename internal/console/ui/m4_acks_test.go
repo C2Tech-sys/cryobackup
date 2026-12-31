@@ -482,7 +482,7 @@ func TestP20W3B_K1_TheCustomEndNamesItsZone(t *testing.T) {
 	e := newM4Env(t)
 	e.login()
 	block := alarmsBlock(t, e.page("/devices/"+e.dev["RECEPTION-2"], 200))
-	mustContain(t, "zone", block, `aria-label="Snooze until, a date and time in America/Chicago"`, `<span class="zone mono">America/Chicago</span>`)
+	mustContain(t, "zone", block, `aria-label="Snooze until, a date and time in America/Chicago"`, `<span class="zone">America/Chicago</span>`)
 }
 
 // K2: the pre-filled "Change…" form posted back unchanged keeps its end to the instant, also in the hour

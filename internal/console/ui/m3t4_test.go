@@ -483,7 +483,7 @@ func TestM3T4RunNowAuditsOnceAndARefusedAuditStartsNothing(t *testing.T) {
 	e, jobs := newM3Env(t)
 	e.login()
 	body := e.page("/system", 200)
-	mustContain(t, "job table", body, `id="job-alarm-evaluator"`, `Run <b class="mono">alarm-evaluator</b> now`, `action="/ui/system/jobs/alarm-evaluator/run"`, "NEVER RUN", "outside its schedule")
+	mustContain(t, "job table", body, `id="job-alarm-evaluator"`, `Run <b>alarm-evaluator</b> now`, `action="/ui/system/jobs/alarm-evaluator/run"`, "NEVER RUN", "outside its schedule")
 
 	// Accepted: one audit row, the runner asked once, a redirect that says so.
 	before := e.auditTotal()

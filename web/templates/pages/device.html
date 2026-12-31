@@ -7,8 +7,8 @@
 {{with .Purge}}{{template "purge_state" .}}{{end}}
 {{if .Cause}}<div class="banner {{.Cause.Class}} dense"{{if eq .Cause.Class "crit"}} role="alert"{{else}} role="status"{{end}}><i class="g g-{{.Cause.Class}}" aria-hidden="true"></i><div class="b-text"><b>{{.Cause.Title}}.</b> {{.Cause.Text}}</div></div>{{end}}
 <div class="actions">
-  {{if .CanRestore}}<a class="btn primary sm" href="/devices/{{.ID}}/restore"{{if .RestoreNote}} aria-describedby="restore-why"{{end}}><svg width="12" height="12" aria-hidden="true"><use href="#i-restore"/></svg>Restore files…</a>{{if .RestoreNote}}<span class="meta-mono" id="restore-why">{{.RestoreNote}}</span>{{end}}
-  {{else}}<span class="btn sm" role="link" aria-disabled="true" aria-describedby="restore-why"><svg width="12" height="12" aria-hidden="true"><use href="#i-restore"/></svg>Restore files…</span><span class="meta-mono" id="restore-why">{{.RestoreNote}}</span>{{end}}
+  {{if .CanRestore}}<a class="btn primary sm" href="/devices/{{.ID}}/restore"{{if .RestoreNote}} aria-describedby="restore-why"{{end}}><svg width="12" height="12" aria-hidden="true"><use href="#i-restore"/></svg>Restore files…</a>{{if .RestoreNote}}<span class="meta-text" id="restore-why">{{.RestoreNote}}</span>{{end}}
+  {{else}}<span class="btn sm" role="link" aria-disabled="true" aria-describedby="restore-why"><svg width="12" height="12" aria-hidden="true"><use href="#i-restore"/></svg>Restore files…</span><span class="meta-text" id="restore-why">{{.RestoreNote}}</span>{{end}}
 </div>
 {{with .Progress}}{{template "run_progress" .}}{{end}}
 {{if not .Retired}}<section aria-labelledby="h-strip"><h3 class="h-label" id="h-strip">Last 10 days</h3>{{template "strip" .Strip}}</section>{{end}}
@@ -16,12 +16,12 @@
 {{if .Runs}}<ol class="hist">{{range .Runs}}<li><a class="runlink d" href="/runs/{{.ID}}" aria-label="Run of {{.Date}}, details"><time datetime="{{.DateISO}}">{{.Date}}</time></a><span class="sum">{{template "chip" .Chip}} {{.Summary}}</span><span class="s">{{.Exit}}</span><span class="s">{{.Duration}}</span></li>{{end}}</ol>
 <p><a href="/devices/{{.ID}}/history">All runs, with filters</a></p>
 {{else if .RunsErr}}<div class="banner crit dense" role="alert"><i class="g g-crit" aria-hidden="true"></i><div class="b-text"><b>Recent runs could not be read.</b> This is an alarm, not an empty list. Reload the page; if it persists, check the console log and the database.</div></div>
-{{else if .Retired}}<p class="meta-mono">No runs were recorded for this device. It is retired, so this raises no alarm.</p>
+{{else if .Retired}}<p class="meta-text">No runs were recorded for this device. It is retired, so this raises no alarm.</p>
 {{else}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>No runs recorded yet.</b> A device with no history past its grace period is an alarm, not an empty list.</div></div>{{end}}
 </section>
 <section aria-labelledby="h-facts"><h3 class="h-label" id="h-facts">Facts</h3>
 {{if .FactsErr}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Some facts could not be read.</b> The rows below are what could be read; a missing row is a failed read, not a zero.</div></div>{{end}}
-<dl class="kv">{{range .Facts}}<dt>{{.Key}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{with .Chip}}{{template "chip" .}}{{else}}{{.Value}}{{end}}</dd>{{end}}</dl></section>
+<dl class="kv">{{range .Facts}}<dt>{{.Key}}</dt><dd>{{with .Chip}}{{template "chip" .}}{{else}}{{.Value}}{{end}}</dd>{{end}}</dl></section>
 {{end}}
 </div>{{end}}
 
@@ -41,7 +41,7 @@
 <caption>Run history, newest first, {{.Summary}}</caption>
 <thead><tr><th scope="col">Started</th><th scope="col">Kind</th><th scope="col">Outcome</th><th scope="col">Summary</th><th scope="col">Duration</th><th scope="col">Exit</th><th scope="col">Trigger</th></tr></thead>
 <tbody>{{range .Rows}}<tr>
-<td class="when"><a class="runlink" href="/runs/{{.ID}}" aria-label="Run of {{.Started}}, details"><time datetime="{{.ISO}}">{{.Started}}</time></a></td><td>{{.Kind}}</td><td>{{template "chip" .Chip}}</td><td class="wrap">{{.Summary}}</td><td class="mono">{{.Duration}}</td><td class="mono">{{.Exit}}</td><td>{{.Trigger}}</td>
+<td class="when"><a class="runlink" href="/runs/{{.ID}}" aria-label="Run of {{.Started}}, details"><time datetime="{{.ISO}}">{{.Started}}</time></a></td><td>{{.Kind}}</td><td>{{template "chip" .Chip}}</td><td class="wrap">{{.Summary}}</td><td>{{.Duration}}</td><td>{{.Exit}}</td><td>{{.Trigger}}</td>
 </tr>{{end}}</tbody></table></div>
 {{template "pager" .Pager}}{{end}}
 {{if .DownloadsErr}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Downloads unavailable.</b> The zip downloads of this device could not be read. This is not an empty list. Try again shortly.</div></div>{{end}}
@@ -79,7 +79,7 @@
   {{if not .ReadOnly}}<div class="row end"><button class="btn primary" type="submit">Save settings</button></div>{{end}}
 </form>
 <section aria-labelledby="h-sfacts"><h3 class="h-label" id="h-sfacts">Device facts</h3>
-<dl class="kv">{{range .Facts}}<dt>{{.Key}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{.Value}}</dd>{{end}}</dl></section>
+<dl class="kv">{{range .Facts}}<dt>{{.Key}}</dt><dd>{{.Value}}</dd>{{end}}</dl></section>
 </div>{{end}}
 
 {{define "device_audit"}}<div class="stack" id="device-audit">
@@ -90,7 +90,7 @@
 <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">Result</th><th scope="col">Details</th></tr></thead>
 <tbody>{{range .Rows}}<tr><td><time datetime="{{.ISO}}">{{.When}}</time></td><td>{{.Actor}}</td><td>{{.Action}}</td><td>{{template "chip" .Result}}</td><td class="wrap">{{.Details}}</td></tr>{{end}}</tbody></table></div>
 {{template "pager" .Pager}}{{end}}
-<p class="meta-mono">Read-only. Audit rows are never edited; they hold names, ids and field names, never file paths.</p>
+<p class="meta-text">Read-only. Audit rows are never edited; they hold names, ids and field names, never file paths.</p>
 </div>{{end}}
 
 {{/* P22-I: the repository-key panel of the Summary tab (ADR 0030). Custody, last proof, last failure class, next check, what a pass proves, and Verify now for an administrator. Path-free. The form posts with or without JavaScript: an htmx post gets this panel back with 200 (htmx 2 swaps no 4xx), a browser post gets the page. */}}
@@ -99,11 +99,11 @@
 <div id="escrow-fail" class="banner crit dense" role="alert" hidden><i class="g g-crit" aria-hidden="true"></i><div class="b-text"><b data-fail-title></b> <span data-fail-text></span></div></div>
 {{with .Result}}<div class="banner {{.Class}} dense" role="{{if eq .Class "crit"}}alert{{else}}status{{end}}" tabindex="-1"><i class="g g-{{.Class}}" aria-hidden="true"></i><div class="b-text"><b>{{.Title}}</b> {{.Text}}</div></div>{{end}}
 {{if .ShowLead}}{{with .Lead}}<div class="banner {{.Class}} dense" role="{{if eq .Class "crit"}}alert{{else}}status{{end}}"><i class="g g-{{.Class}}" aria-hidden="true"></i><div class="b-text"><b>{{.Title}}</b> {{.Text}}</div></div>{{end}}{{end}}
-{{if .Rows}}<dl class="kv">{{range .Rows}}<dt>{{.Key}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{.Value}}</dd>{{end}}</dl>{{end}}
-{{if .Note}}<p class="meta-mono">{{.Note}}</p>{{end}}
-<p class="meta-mono" id="escrow-proves">{{.Proves}}</p>
-{{if .CanVerify}}<div class="actions"><form class="inl" method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="#escrow-panel" hx-swap="outerHTML" hx-disabled-elt="find button"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn sm" type="submit" aria-describedby="escrow-proves">Verify now</button></form><span class="meta-mono">Opens the repository config with the escrowed key. Takes up to a minute.</span></div>
-{{else if .Why}}<p class="meta-mono" id="escrow-why">{{.Why}}</p>{{end}}
+{{if .Rows}}<dl class="kv">{{range .Rows}}<dt>{{.Key}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
+{{if .Note}}<p class="meta-text">{{.Note}}</p>{{end}}
+<p class="meta-text" id="escrow-proves">{{.Proves}}</p>
+{{if .CanVerify}}<div class="actions"><form class="inl" method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="#escrow-panel" hx-swap="outerHTML" hx-disabled-elt="find button"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn sm" type="submit" aria-describedby="escrow-proves">Verify now</button></form><span class="meta-text">Opens the repository config with the escrowed key. Takes up to a minute.</span></div>
+{{else if .Why}}<p class="meta-text" id="escrow-why">{{.Why}}</p>{{end}}
 </section>{{end}}
 
 {{define "content"}}

@@ -2,7 +2,7 @@
 {{define "title"}}Settings{{end}}
 {{define "content"}}
 <nav class="crumbs-nav" aria-label="Breadcrumb"><a href="/">Fleet</a> / <span>Settings</span></nav>
-<div class="page-head"><div class="t"><svg width="22" height="22" aria-hidden="true"><use href="#i-file"/></svg><h2>Settings</h2><span class="meta-mono">Console-wide</span></div>
+<div class="page-head"><div class="t"><svg width="22" height="22" aria-hidden="true"><use href="#i-file"/></svg><h2>Settings</h2><span class="meta-text">Console-wide</span></div>
   <div class="sub"><span>Non-secret values only. Credentials live in the environment or in mounted files, never here.</span></div></div>
 {{template "settings_tabs" "general"}}
 {{template "acct_note" .Notice}}
@@ -19,11 +19,11 @@
   {{template "acct_note" .FormErr}}
   <fieldset class="plainset"{{if not .CanEdit}} disabled{{end}}>
     <div class="field"><label for="set-zone">Display time zone</label>
-      <select class="input mono" id="set-zone" name="display_timezone"{{if .ZoneErr}} aria-invalid="true" aria-describedby="set-zone-help set-zone-err"{{else}} aria-describedby="set-zone-help"{{end}}>{{template "zone_options" .ZoneGroups}}</select>
+      <select class="input" id="set-zone" name="display_timezone"{{if .ZoneErr}} aria-invalid="true" aria-describedby="set-zone-help set-zone-err"{{else}} aria-describedby="set-zone-help"{{end}}>{{template "zone_options" .ZoneGroups}}</select>
       {{with .ZoneErr}}<span class="err" id="set-zone-err">{{.}}</span>{{end}}
       <span class="help" id="set-zone-help">Pick the zone every page shows times in. Every page and every API time uses it from the next request. Times stay stored in UTC. It is now {{.ZoneNow}} there.{{with .ZoneBy}} {{.}}.{{end}}</span></div>
     <div class="field"><label for="set-refresh">Refresh interval <span class="muted">(seconds)</span></label>
-      <input class="input mono" id="set-refresh" name="refresh_interval_s" type="text" inputmode="numeric" value="{{.RefreshIn}}" autocomplete="off" maxlength="5"{{if .RefreshErr}} aria-invalid="true" aria-describedby="set-refresh-help set-refresh-err"{{else}} aria-describedby="set-refresh-help"{{end}}>
+      <input class="input" id="set-refresh" name="refresh_interval_s" type="text" inputmode="numeric" value="{{.RefreshIn}}" autocomplete="off" maxlength="5"{{if .RefreshErr}} aria-invalid="true" aria-describedby="set-refresh-help set-refresh-err"{{else}} aria-describedby="set-refresh-help"{{end}}>
       {{with .RefreshErr}}<span class="err" id="set-refresh-err">{{.}}</span>{{end}}
       <span class="help" id="set-refresh-help">How often open pages re-read the fleet, from {{.RefreshMin}} to {{.RefreshMax}}. A page that gets nothing for twice this long says so.{{with .RefreshBy}} {{.}}.{{end}}</span></div>
   </fieldset>
@@ -34,7 +34,7 @@
   <h3 class="h-label" id="set-others">Retention and schedule <span class="count">{{len .Others}}</span></h3>
   <div class="table-wrap" role="region" aria-label="Other settings" tabindex="0"><table class="fleet compact settable"><caption class="sr-only">Settings that are shown but not editable yet</caption>
     <thead><tr><th scope="col">Setting</th><th scope="col">Value</th><th scope="col">Status</th></tr></thead>
-    <tbody>{{range .Others}}<tr><td class="wrap"><b>{{.Label}}</b><small>{{.Help}}</small></td><td class="mono val">{{.Value}}</td><td class="wrap">{{if .Href}}<a class="btn sm editlink" href="{{.Href}}">Edit in e-mail settings</a>{{else if eq .Since "system"}}<span class="st neutral sm"><i aria-hidden="true"></i>SET BY THE CONSOLE</span>{{else}}<span class="st neutral sm"><i aria-hidden="true"></i>NOT EDITABLE YET</span><small>Becomes effective with milestone {{.Since}}</small>{{end}}</td></tr>{{end}}</tbody></table></div>
+    <tbody>{{range .Others}}<tr><td class="wrap"><b>{{.Label}}</b><small>{{.Help}}</small></td><td class="val">{{.Value}}</td><td class="wrap">{{if .Href}}<a class="btn sm editlink" href="{{.Href}}">Edit in e-mail settings</a>{{else if eq .Since "system"}}<span class="st neutral sm"><i aria-hidden="true"></i>SET BY THE CONSOLE</span>{{else}}<span class="st neutral sm"><i aria-hidden="true"></i>NOT EDITABLE YET</span><small>Becomes effective with milestone {{.Since}}</small>{{end}}</td></tr>{{end}}</tbody></table></div>
 </section>
 
 <section class="stack" aria-labelledby="set-more"><h3 class="h-label" id="set-more">Elsewhere</h3>

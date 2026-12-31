@@ -35,7 +35,7 @@
         <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
         <div class="frow">
           <div class="field"><label for="new-code">Code from the new app</label><input class="input otp" id="new-code" name="code" type="text" inputmode="numeric" maxlength="7" autocomplete="one-time-code" required></div>
-          {{if $.MFA.Enrolled}}<div class="field"><label for="cur-code">Code from your current app, or a recovery code</label><input class="input mono" id="cur-code" name="current_code" type="text" maxlength="16" autocomplete="off" required><span class="help">Proves it is you before the old authenticator stops working.</span></div>{{end}}
+          {{if $.MFA.Enrolled}}<div class="field"><label for="cur-code">Code from your current app, or a recovery code</label><input class="input code" id="cur-code" name="current_code" type="text" maxlength="16" autocomplete="off" required><span class="help">Proves it is you before the old authenticator stops working.</span></div>{{end}}
         </div>
         <div class="actions"><button class="btn primary" type="submit">Save new authenticator</button><a class="btn ghost" href="/account">Cancel</a></div>
       </form>
@@ -97,7 +97,7 @@
 
 <div class="stack">
   <section class="card" aria-labelledby="sess-h">
-    <h3 id="sess-h">Signed-in sessions <span class="count meta-mono">{{len .Sessions}}</span></h3>
+    <h3 id="sess-h">Signed-in sessions <span class="count meta-text">{{len .Sessions}}</span></h3>
     {{template "acct_note" (index .Errs "sessions")}}
     {{if .SessErr}}<section class="panel-state alarm" role="alert"><div><h2><i class="g g-crit" aria-hidden="true"></i>Sessions unavailable</h2><p>The session list could not be loaded. This is an alarm, not an empty list. Reload the page.</p></div></section>
     {{else}}
@@ -106,16 +106,16 @@
       <thead><tr><th scope="col">Last active</th><th scope="col">From</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
       <tbody>{{range .Sessions}}<tr>
         <td>{{template "acct_when_short" .Seen}}{{if .Current}} <span class="st sm info"><i aria-hidden="true"></i>THIS SESSION</span>{{end}}<small>signed in {{template "acct_when_short" .Created}}</small></td>
-        <td class="mono nowrap">{{if .IP}}{{.IP}}{{else}}<span class="muted">unknown</span>{{end}}</td>
-        <td class="act">{{if .Current}}<span class="meta-mono">use Sign out</span>{{else}}<form method="post" action="/ui/account/sessions/{{.ID}}/revoke"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button class="btn sm danger" type="submit" aria-label="Sign out the session last active {{.Seen.Text}}">Sign out</button></form>{{end}}</td>
+        <td class="nowrap">{{if .IP}}{{.IP}}{{else}}<span class="muted">unknown</span>{{end}}</td>
+        <td class="act">{{if .Current}}<span class="meta-text">use Sign out</span>{{else}}<form method="post" action="/ui/account/sessions/{{.ID}}/revoke"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button class="btn sm danger" type="submit" aria-label="Sign out the session last active {{.Seen.Text}}">Sign out</button></form>{{end}}</td>
       </tr>{{end}}</tbody>
     </table></div>
-    <p class="meta-mono">{{len .Sessions}} signed-in session{{if ne (len .Sessions) 1}}s{{end}}. Sessions end after {{.Idle}} idle or {{.Absolute}}.</p>
+    <p class="meta-text">{{len .Sessions}} signed-in session{{if ne (len .Sessions) 1}}s{{end}}. Sessions end after {{.Idle}} idle or {{.Absolute}}.</p>
     {{end}}
   </section>
 
   <section class="card" aria-labelledby="tok-h">
-    <h3 id="tok-h">API tokens <span class="count meta-mono">{{len .Tokens}}</span></h3>
+    <h3 id="tok-h">API tokens <span class="count meta-text">{{len .Tokens}}</span></h3>
     <p class="muted ui">For scripts and integrations: <code>Authorization: Bearer cbk_…</code> on /api/v1. A token never does more than your role allows, only for your customers, and stops at its expiry or when revoked. Changing your password, or an owner resetting your password or MFA, revokes every token.</p>
     {{template "acct_note" (index .Errs "tokens")}}
     {{if .TokErr}}<section class="panel-state alarm" role="alert"><div><h2><i class="g g-crit" aria-hidden="true"></i>Tokens unavailable</h2><p>The token list could not be loaded. This is an alarm, not an empty list. Reload the page.</p></div></section>
@@ -124,7 +124,7 @@
       <caption>Your API tokens, newest first</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Scope</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col">State</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
       <tbody>{{range .Tokens}}<tr>
-        <td><b>{{.Name}}</b><small class="mono">{{.Prefix}}…</small></td>
+        <td><b>{{.Name}}</b><small>{{.Prefix}}…</small></td>
         <td>{{.Scope}}</td>
         <td>{{template "acct_when" .LastUsed}}</td>
         <td>{{template "acct_when" .Expires}}</td>

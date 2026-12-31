@@ -16,7 +16,7 @@
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     {{template "pol_errsummary" .Summary}}
     {{with .Repair}}<section class="banner warn dense repairlist" role="status" aria-labelledby="rep-h"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b id="rep-h">{{len .Items}} stored {{if eq (len .Items) 1}}setting is{{else}}settings are{{end}} not usable.</b> The rest of this policy is kept.
-      <ul class="errlist">{{range .Items}}<li><a href="#{{.Anchor}}">{{.Section}} · {{.Label}}</a>: {{.Reason}} <span class="meta-mono">Stored: {{.Stored}}</span></li>{{end}}</ul></div></section>{{end}}
+      <ul class="errlist">{{range .Items}}<li><a href="#{{.Anchor}}">{{.Section}} · {{.Label}}</a>: {{.Reason}} <span class="meta-text">Stored: {{.Stored}}</span></li>{{end}}</ul></div></section>{{end}}
     {{if .Sparse}}<div class="banner info dense" role="note"><i class="g g-info" aria-hidden="true"></i><div class="b-text">Shown in full for editing. A setting you leave equal to the default keeps following the default; only settings that differ are stored as this policy's own.</div></div>{{end}}
     <section class="formcard polident" id="pol-identity" aria-label="Policy name">
       <div class="field"><label for="pol-name">Name <span class="muted">(required)</span></label>
@@ -33,14 +33,14 @@
       <input class="input" id="pol-note" name="note" type="text" maxlength="200" autocomplete="off" value="{{.Note}}"></div></section>
     <div class="polbar">
       <a class="btn ghost" href="/policies">Cancel</a>
-      {{if eq .Mode "edit"}}{{if .CanDelete}}<a class="btn danger" href="/policies/{{.Head.ID}}/delete">Delete…</a>{{else}}<span class="meta-mono">{{.WhyNot}}</span>{{end}}{{end}}
+      {{if eq .Mode "edit"}}{{if .CanDelete}}<a class="btn danger" href="/policies/{{.Head.ID}}/delete">Delete…</a>{{else}}<span class="meta-text">{{.WhyNot}}</span>{{end}}{{end}}
       <button class="btn primary" type="submit">{{if eq .Mode "new"}}Create policy{{else}}Review changes…{{end}}</button>
     </div>
   </form>
   {{if .Revisions}}<section class="mt" aria-labelledby="h-revs"><h3 class="h-label" id="h-revs">Revisions <span class="count">{{len .Revisions}}</span></h3>
   <div class="table-wrap" role="region" aria-label="Revisions" tabindex="0"><table class="fleet compact revs"><caption class="sr-only">Revisions of this policy, newest first</caption>
     <thead><tr><th scope="col">Version</th><th scope="col">Changed by</th><th scope="col">When</th><th scope="col">Note</th></tr></thead>
-    <tbody>{{range .Revisions}}<tr><td class="mono rv-ver">v{{.Version}}{{if .Current}} <span class="st info sm"><i aria-hidden="true"></i>CURRENT</span>{{end}}</td><td class="rv-by" data-label="Changed by">{{.By}}</td><td class="rv-when" data-label="When"><time datetime="{{.ISO}}">{{.When}}</time></td><td class="wrap rv-note" data-label="Note">{{if .Note}}{{.Note}}{{else}}<span class="muted">none</span>{{end}}</td></tr>{{end}}</tbody></table></div></section>{{end}}
+    <tbody>{{range .Revisions}}<tr><td class="rv-ver">v{{.Version}}{{if .Current}} <span class="st info sm"><i aria-hidden="true"></i>CURRENT</span>{{end}}</td><td class="rv-by" data-label="Changed by">{{.By}}</td><td class="rv-when" data-label="When"><time datetime="{{.ISO}}">{{.When}}</time></td><td class="wrap rv-note" data-label="Note">{{if .Note}}{{.Note}}{{else}}<span class="muted">none</span>{{end}}</td></tr>{{end}}</tbody></table></div></section>{{end}}
 </article>
 
 {{else if eq .Mode "review"}}

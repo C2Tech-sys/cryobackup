@@ -391,20 +391,20 @@ func (s *Service) settingsForm(p *auth.Principal, dev store.Device, c fmtCtx) De
 		f.ReadOnly, f.Why = true, "Changing a device's settings needs the operator role."
 	}
 	f.fillOptions()
-	f.Facts = []Fact{{Key: "Hostname", Value: dev.Hostname, Mono: true}}
+	f.Facts = []Fact{{Key: "Hostname", Value: dev.Hostname}}
 	if dev.OSVersion != "" {
 		f.Facts = append(f.Facts, Fact{Key: "Operating system", Value: osLabel(dev.OSVersion)})
 	}
 	if dev.Arch != "" {
-		f.Facts = append(f.Facts, Fact{Key: "Architecture", Value: dev.Arch, Mono: true})
+		f.Facts = append(f.Facts, Fact{Key: "Architecture", Value: dev.Arch})
 	}
 	if dev.AgentVersion != "" {
-		f.Facts = append(f.Facts, Fact{Key: "Agent", Value: safeVersion(dev.AgentVersion), Mono: true})
+		f.Facts = append(f.Facts, Fact{Key: "Agent", Value: safeVersion(dev.AgentVersion)})
 	}
 	if dev.ResticVersion != "" {
-		f.Facts = append(f.Facts, Fact{Key: "Restic", Value: resticLabel(dev.ResticVersion), Mono: true})
+		f.Facts = append(f.Facts, Fact{Key: "Restic", Value: resticLabel(dev.ResticVersion)})
 	}
-	f.Facts = append(f.Facts, Fact{Key: "Enrolled", Value: c.dateClock(dev.EnrolledAt) + " · via " + orDefault(dev.EnrolledVia, "token"), Mono: true})
+	f.Facts = append(f.Facts, Fact{Key: "Enrolled", Value: c.dateClock(dev.EnrolledAt) + " · via " + orDefault(dev.EnrolledVia, "token")})
 	return f
 }
 

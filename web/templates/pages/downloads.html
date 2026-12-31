@@ -12,8 +12,8 @@
   <h3 id="msi-h">Windows agent <span class="muted">(64-bit MSI)</span>{{if .MSI.Found}} <span class="st sm ok"><i aria-hidden="true"></i>READY</span>{{end}}</h3>
   {{if .MSI.Found}}
   <dl class="kv">
-    <dt>File</dt><dd class="mono">{{.MSI.FileName}}</dd>
-    <dt>Version</dt><dd>{{if .MSI.VersionKnown}}<span class="mono">{{.MSI.Version}}</span>{{else}}<span class="st sm warn"><i aria-hidden="true"></i>UNKNOWN</span> <span class="muted">Name the file cryobackup-agent-X.Y.Z.msi, or put the version in cryobackup-agent.msi.version next to it.</span>{{end}}</dd>
+    <dt>File</dt><dd>{{.MSI.FileName}}</dd>
+    <dt>Version</dt><dd>{{if .MSI.VersionKnown}}<span>{{.MSI.Version}}</span>{{else}}<span class="st sm warn"><i aria-hidden="true"></i>UNKNOWN</span> <span class="muted">Name the file cryobackup-agent-X.Y.Z.msi, or put the version in cryobackup-agent.msi.version next to it.</span>{{end}}</dd>
     <dt>Size</dt><dd>{{.MSI.Size}}</dd>
     <dt>Placed</dt><dd>{{.MSI.Placed}}</dd>
   </dl>
@@ -37,7 +37,7 @@
     <li>Copy it into the console's artifacts directory (the <code>artifacts_dir</code> setting) on the console host. This page then shows its hash. The console does not serve installers in this release and has no upload form, so nothing here is reachable from the internet.</li>
     <li>Stage the file on endpoints with your RMM's file distribution, and run <code>install-cryobackup.ps1</code> with the variables from <a href="/enroll">Enroll devices</a>.</li>
   </ol>
-  <p class="muted ui">Agents reach the console at <span class="mono">{{.ServerURL}}</span>. A page that pre-binds a customer to a download arrives with release management.</p>
+  <p class="muted ui">Agents reach the console at <span>{{.ServerURL}}</span>. A page that pre-binds a customer to a download arrives with release management.</p>
   <div class="actions"><a class="btn primary" href="/enroll/new">Create an enrollment token</a></div>
 </section>
 {{end}}

@@ -6,7 +6,7 @@
 {{define "enroll_main"}}
 <nav class="crumbs-nav" aria-label="Breadcrumb"><a href="/">Fleet</a> / <span>Enroll devices</span></nav>
 <div class="page-head page-head-act">
-  <div class="t"><h2>Enroll devices</h2><span class="meta-mono">{{.Tokens.All}} token{{if ne .Tokens.All 1}}s{{end}}</span></div>
+  <div class="t"><h2>Enroll devices</h2><span class="meta-text">{{.Tokens.All}} token{{if ne .Tokens.All 1}}s{{end}}</span></div>
   <a class="btn primary" href="{{if .Tokens.NewHref}}{{.Tokens.NewHref}}{{else}}/enroll/new{{end}}"><svg width="12" height="12" aria-hidden="true"><use href="#i-file"/></svg>New enrollment</a>
 </div>
 {{range .Notes}}{{template "inline_banner" .}}{{end}}
@@ -44,7 +44,7 @@
   <form class="inline-form" method="post" action="/ui/enroll/tokens/{{.ID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button class="btn sm danger" type="submit" aria-label="Delete token {{.Label}} for {{.Customer}}">Delete</button></form>{{end}}</td>
 </tr>{{end}}</tbody></table></div>
 {{template "pager" .Tokens.Pager}}
-<p class="meta-mono">Token values are never shown again; the console keeps only a hash. Revoking a token stops new enrollments at once and leaves enrolled devices alone. Deleting a revoked or expired token only removes it from this list: the audit log and the devices enrolled with it still point at it.</p>
+<p class="meta-text">Token values are never shown again; the console keeps only a hash. Revoking a token stops new enrollments at once and leaves enrolled devices alone. Deleting a revoked or expired token only removes it from this list: the audit log and the devices enrolled with it still point at it.</p>
 {{end}}
 {{end}}
 </section>
@@ -64,7 +64,7 @@
   <div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Copy it now.</b> This is the only time the token is shown. The console keeps a hash, not the value; if you lose it, revoke the token and create another.</div></div>
   <div class="copybar">{{copybtn "cp-enroll-token" "Copy the enrollment token"}}</div>
   <pre class="code secret" id="cp-enroll-token" tabindex="0" role="region" aria-label="Enrollment token, shown once">{{.Token}}</pre>
-  <dl class="kv compact"><dt>Customer</dt><dd><a href="/customers/{{.CustomerID}}">{{.Customer}}</a></dd><dt>Policy</dt><dd>{{.Policy}}{{with .PolicyNote}} <span class="muted">{{.}}</span>{{end}}</dd><dt>Token ID</dt><dd class="mono">{{.ID}}</dd></dl>
+  <dl class="kv compact"><dt>Customer</dt><dd><a href="/customers/{{.CustomerID}}">{{.Customer}}</a></dd><dt>Policy</dt><dd>{{.Policy}}{{with .PolicyNote}} <span class="muted">{{.}}</span>{{end}}</dd><dt>Token ID</dt><dd>{{.ID}}</dd></dl>
 </section>
 {{if .Custody}}<div class="banner warn dense" role="status"><i class="g g-warn" aria-hidden="true"></i><div class="b-text"><b>Customer-held key.</b> {{.Custody}}</div></div>{{end}}
 
@@ -87,8 +87,8 @@
     <div class="table-wrap flat"><table class="fleet compact">
       <caption>Script variables for the RMM wrapper</caption>
       <thead><tr><th scope="col">Variable</th><th scope="col">Value</th><th scope="col">Notes</th></tr></thead>
-      <tbody>{{range .Snips.Vars}}<tr><td class="mono"><b>{{.Name}}</b>{{if .Secret}} <span class="st sm warn"><i aria-hidden="true"></i>SECRET</span>{{end}}</td>
-        <td class="wrap mono">{{if .Secret}}<span class="muted">the token shown above</span>{{else}}{{.Value}}{{end}}</td><td class="wrap">{{.Note}}</td></tr>{{end}}</tbody>
+      <tbody>{{range .Snips.Vars}}<tr><td><b>{{.Name}}</b>{{if .Secret}} <span class="st sm warn"><i aria-hidden="true"></i>SECRET</span>{{end}}</td>
+        <td class="wrap">{{if .Secret}}<span class="muted">the token shown above</span>{{else}}{{.Value}}{{end}}</td><td class="wrap">{{.Note}}</td></tr>{{end}}</tbody>
     </table></div>
     <div class="copybar">{{copybtn "cp-rmm" "Copy the RMM script variables"}}</div>
     <pre class="code" id="cp-rmm" tabindex="0" role="region" aria-label="RMM script variables, {{len .Snips.Vars}} lines">{{.Snips.RMM}}</pre>

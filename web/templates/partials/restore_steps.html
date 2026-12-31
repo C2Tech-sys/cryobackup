@@ -33,12 +33,12 @@
 {{with .Error}}{{template "inline_banner" .}}{{end}}
 {{with .Review}}<ul class="rw-lines">{{range .Lines}}<li>{{.}}</li>{{end}}</ul>
 {{range .Notes}}{{template "inline_banner" .}}{{end}}
-<dl class="kv rw-facts">{{range .Facts}}<dt>{{.Key}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{.Value}}</dd>{{end}}</dl>{{end}}
+<dl class="kv rw-facts">{{range .Facts}}<dt>{{.Key}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
 {{template "restore_picked" .}}
-{{if and .Review .Review.Replace}}<div class="field rw-confirm"><label for="confirm-host">Type <span class="mono">{{.Host}}</span> to confirm replacing changed files</label>
-  <input class="input mono" id="confirm-host" name="confirm_host" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required{{if .ConfirmErr}} aria-invalid="true" aria-describedby="confirm-err"{{end}}>
+{{if and .Review .Review.Replace}}<div class="field rw-confirm"><label for="confirm-host">Type <span>{{.Host}}</span> to confirm replacing changed files</label>
+  <input class="input" id="confirm-host" name="confirm_host" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required{{if .ConfirmErr}} aria-invalid="true" aria-describedby="confirm-err"{{end}}>
   {{if .ConfirmErr}}<span class="err" id="confirm-err">{{.ConfirmErr}}</span>{{else}}<span class="help">The host name is checked exactly. Nothing is replaced until it matches.</span>{{end}}</div>{{end}}
 {{if .NeedCode}}<div class="field rw-code"><label for="restore-code">Authenticator code</label>
-    <input class="input mono" id="restore-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required spellcheck="false" aria-describedby="restore-code-help">
+    <input class="input code" id="restore-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required spellcheck="false" aria-describedby="restore-code-help">
     <span class="help" id="restore-code-help">This session's last authenticator check is older than {{.MFAWindow}} minutes. Enter the current code from your authenticator app. A recovery code is not accepted here, and a sign-in with one does not count as a check.</span></div>{{end}}
 {{end}}

@@ -302,7 +302,7 @@ func (s *Service) explainOf(ctx context.Context, st adminapi.DeviceStateResponse
 	}
 	v.Facts = append(v.Facts, Fact{Key: "Last success", Value: at(st.Inputs.LastSuccessAt)}, Fact{Key: "Last heard from", Value: at(st.Inputs.LastSeenAt)})
 	if st.Inputs.AgentVersion != "" {
-		v.Facts = append(v.Facts, Fact{Key: "Agent", Value: safeVersion(st.Inputs.AgentVersion), Mono: true})
+		v.Facts = append(v.Facts, Fact{Key: "Agent", Value: safeVersion(st.Inputs.AgentVersion)})
 	}
 	if st.Acknowledged {
 		v.Note = "Acknowledged: the alarm stays visible until the cause clears."

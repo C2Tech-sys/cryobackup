@@ -322,7 +322,7 @@ func (s *Service) designData(ctx context.Context, only string) DesignData {
 	if only == "restore" {
 		d.Restore = s.designRestore(ctx, now)
 	}
-	d.Facts = []Fact{{Key: "Policy", Value: "v12"}, {Key: "Schedule", Value: "every 4 h in Mon-Fri/7-19 · catch-up on", Mono: true}, {Key: "Repository", Value: "61 snapshots · latest 6 h ago", Mono: true}}
+	d.Facts = []Fact{{Key: "Policy", Value: "v12"}, {Key: "Schedule", Value: "every 4 h in Mon-Fri/7-19 · catch-up on"}, {Key: "Repository", Value: "61 snapshots · latest 6 h ago"}}
 	return d
 }
 

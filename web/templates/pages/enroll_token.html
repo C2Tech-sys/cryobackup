@@ -9,8 +9,8 @@
 
 <section class="card flow" aria-labelledby="f-h">
   <h3 id="f-h">Usage</h3>
-  <dl class="kv">{{range .Facts}}<dt>{{.Key}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{with .Chip}}{{template "chip" .}}{{else}}{{.Value}}{{end}}</dd>{{end}}</dl>
-  <p class="meta-mono">The token value is not stored and cannot be shown again. To deploy more devices, create a new token.</p>
+  <dl class="kv">{{range .Facts}}<dt>{{.Key}}</dt><dd>{{with .Chip}}{{template "chip" .}}{{else}}{{.Value}}{{end}}</dd>{{end}}</dl>
+  <p class="meta-text">The token value is not stored and cannot be shown again. To deploy more devices, create a new token.</p>
 </section>
 
 {{if .CanRevoke}}<section class="card flow" aria-labelledby="r-h">

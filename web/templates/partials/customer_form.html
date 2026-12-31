@@ -9,7 +9,7 @@
         <input class="input" id="f-name" name="name" type="text" maxlength="200" required value="{{.Name}}" autocomplete="off"{{if .HasErr "name"}} aria-invalid="true" aria-describedby="f-name-err"{{end}}>
         {{with .Err "name"}}<span class="err" id="f-name-err">{{.}}</span>{{end}}</div>
       <div class="field"><label for="f-slug">Slug <span class="muted">(optional)</span></label>
-        <input class="input mono" id="f-slug" name="slug" type="text" maxlength="63" value="{{.Slug}}" autocomplete="off" spellcheck="false" aria-describedby="f-slug-help{{if .HasErr "slug"}} f-slug-err{{end}}"{{if .HasErr "slug"}} aria-invalid="true"{{end}}>
+        <input class="input" id="f-slug" name="slug" type="text" maxlength="63" value="{{.Slug}}" autocomplete="off" spellcheck="false" aria-describedby="f-slug-help{{if .HasErr "slug"}} f-slug-err{{end}}"{{if .HasErr "slug"}} aria-invalid="true"{{end}}>
         <span class="help" id="f-slug-help">Lower-case letters, digits and hyphens. Derived from the name when empty.</span>{{with .Err "slug"}}<span class="err" id="f-slug-err">{{.}}</span>{{end}}</div>
     </div>
     <div class="opt"><label><input type="checkbox" name="expected" value="1"{{if .Expected}} checked{{end}}><span><b>Expected to have devices</b><span>An expected customer with no active devices raises a critical MISSING alarm, so a customer whose agents were never installed cannot sit quietly green.</span></span></label></div>
@@ -18,7 +18,7 @@
         <input class="input" id="f-onb" name="onboarding_until" type="datetime-local" value="{{.Onboarding}}" aria-describedby="f-onb-help{{if .HasErr "onboarding_until"}} f-onb-err{{end}}"{{if .HasErr "onboarding_until"}} aria-invalid="true"{{end}}>
         <span class="help" id="f-onb-help">Until this time an expected customer without devices is ONBOARDING, not MISSING. Time zone: {{.Zone}}.</span>{{with .Err "onboarding_until"}}<span class="err" id="f-onb-err">{{.}}</span>{{end}}</div>
       <div class="field"><label for="f-cap">Device cap <span class="muted">(optional)</span></label>
-        <input class="input mono" id="f-cap" name="device_cap" type="text" inputmode="numeric" value="{{.DeviceCap}}" autocomplete="off" aria-describedby="f-cap-help{{if .HasErr "device_cap"}} f-cap-err{{end}}"{{if .HasErr "device_cap"}} aria-invalid="true"{{end}}>
+        <input class="input" id="f-cap" name="device_cap" type="text" inputmode="numeric" value="{{.DeviceCap}}" autocomplete="off" aria-describedby="f-cap-help{{if .HasErr "device_cap"}} f-cap-err{{end}}"{{if .HasErr "device_cap"}} aria-invalid="true"{{end}}>
         <span class="help" id="f-cap-help">The most devices that may enroll. Empty means no cap.</span>{{with .Err "device_cap"}}<span class="err" id="f-cap-err">{{.}}</span>{{end}}</div>
     </div>
     <div class="frow">
@@ -29,7 +29,7 @@
         <span id="f-policy-now">{{range .Policies}}{{if .Selected}}{{.Label}}{{end}}{{end}}</span>
         <span class="help" id="f-policy-help">{{if .PolicyHref}}Change it on the <a href="{{.PolicyHref}}">Policy tab</a>, which shows the devices affected before anything is saved.{{else}}Changing the policy needs the admin role and the Policy tab.{{end}}</span></div>{{end}}
       <div class="field"><label for="f-tz">Display time zone <span class="muted">(optional)</span></label>
-        <select class="input mono" id="f-tz" name="display_tz" aria-describedby="f-tz-help{{if .HasErr "display_tz"}} f-tz-err{{end}}"{{if .HasErr "display_tz"}} aria-invalid="true"{{end}}>{{template "zone_options" .ZoneGroups}}</select>
+        <select class="input" id="f-tz" name="display_tz" aria-describedby="f-tz-help{{if .HasErr "display_tz"}} f-tz-err{{end}}"{{if .HasErr "display_tz"}} aria-invalid="true"{{end}}>{{template "zone_options" .ZoneGroups}}</select>
         <span class="help" id="f-tz-help">Leave it on the console's zone unless this customer's times should show in another.</span>{{with .Err "display_tz"}}<span class="err" id="f-tz-err">{{.}}</span>{{end}}</div>
     </div>
     <fieldset class="plain stack contacts" aria-describedby="f-contacts-help"><legend class="lbl">Contacts <span class="muted">(optional)</span></legend>

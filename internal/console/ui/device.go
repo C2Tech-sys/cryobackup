@@ -171,7 +171,6 @@ func runRow(r store.Run, c fmtCtx) RunRow {
 type Fact struct {
 	Key   string
 	Value string
-	Mono  bool
 	Chip  *Chip
 }
 
@@ -339,7 +338,7 @@ func (s *Service) deviceView(ctx context.Context, p *auth.Principal, f health.Fl
 		} else if dev.PolicyVersionApplied == nil {
 			pv += " (not yet applied)"
 		}
-		v.Facts = append(v.Facts, Fact{Key: "Policy", Value: pv}, Fact{Key: "Schedule", Value: scheduleText(pol.Schedule), Mono: true})
+		v.Facts = append(v.Facts, Fact{Key: "Policy", Value: pv}, Fact{Key: "Schedule", Value: scheduleText(pol.Schedule)})
 	} else {
 		// The effective policy does not compose (or cannot be read): the device is not being served a valid policy.
 		v.Facts = append(v.Facts, Fact{Key: "Policy", Chip: &Chip{ID: "p-" + id, Label: "NOT AVAILABLE", Qual: "does not compose", Joiner: " · ", Class: ClassCrit, Small: true}})
@@ -356,7 +355,7 @@ func (s *Service) deviceView(ctx context.Context, p *auth.Principal, f health.Fl
 			}
 			val += " · latest " + ageLong(c.Now.Sub(newest))
 		}
-		v.Facts = append(v.Facts, Fact{Key: "Repository", Value: val, Mono: true})
+		v.Facts = append(v.Facts, Fact{Key: "Repository", Value: val})
 	} else {
 		v.FactsErr = true
 	}
@@ -381,11 +380,11 @@ func (s *Service) deviceView(ctx context.Context, p *auth.Principal, f health.Fl
 			}
 		}
 	}
-	v.Facts = append(v.Facts, Fact{Key: "Enrolled", Value: c.day(dev.EnrolledAt) + " · via " + orDefault(dev.EnrolledVia, "token"), Mono: true})
+	v.Facts = append(v.Facts, Fact{Key: "Enrolled", Value: c.day(dev.EnrolledAt) + " · via " + orDefault(dev.EnrolledVia, "token")})
 	if perr == nil {
-		v.Facts = append(v.Facts, Fact{Key: "Last heartbeat", Value: ageLong(c.Now.Sub(pr.ReceivedAt)) + " · " + pr.ServiceState, Mono: true})
+		v.Facts = append(v.Facts, Fact{Key: "Last heartbeat", Value: ageLong(c.Now.Sub(pr.ReceivedAt)) + " · " + pr.ServiceState})
 		if pr.ClockOffsetMS != nil {
-			v.Facts = append(v.Facts, Fact{Key: "Clock offset", Value: offsetText(*pr.ClockOffsetMS), Mono: true})
+			v.Facts = append(v.Facts, Fact{Key: "Clock offset", Value: offsetText(*pr.ClockOffsetMS)})
 		}
 	}
 

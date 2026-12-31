@@ -39,8 +39,9 @@ The faces (ADR 0023): Josefin Sans is the display face, used only by the
 `.t-*` display roles in `tokens.css` (wordmarks, page titles, eyebrow chips);
 the `DisplayFaceAudit` check in `internal/console/ui` fails the build if it
 appears anywhere else. Open Sans is the body face, and also sets the big
-numbers with tabular figures (the display face has none). JetBrains Mono is
-the data face, and stands behind the display and body stacks as the symbol
+numbers with tabular figures (the display face has none). JetBrains Mono draws
+only what is copied or typed character by character (ADR 0045: commands, keys,
+tokens, codes), and stands behind the display and body stacks as the symbol
 fallback for the glyphs those two lack (the sort marks, arrows).
 
 Every non-ASCII character the templates, stylesheets, scripts and the ui

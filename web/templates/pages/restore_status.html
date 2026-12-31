@@ -2,7 +2,7 @@
 {{define "restore_live"}}<div id="restore-live" class="stack rs-live" data-live{{if .Poll}} data-poll hx-get="/ui/partials/restore/{{.ID}}" hx-trigger="load delay:{{.PollSeconds}}s" hx-swap="outerHTML"{{end}}>
 <span class="asof"></span>
 {{template "restore_outcome" .}}
-{{if .CanDownload}}<form class="row" method="post" action="/ui/restores/{{.ID}}/download"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn primary" type="submit"><svg width="14" height="14" aria-hidden="true"><use href="#i-download"/></svg>Download zip</button><span class="meta-mono">Expires {{.Expires}}</span></form>{{end}}
+{{if .CanDownload}}<form class="row" method="post" action="/ui/restores/{{.ID}}/download"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn primary" type="submit"><svg width="14" height="14" aria-hidden="true"><use href="#i-download"/></svg>Download zip</button><span class="meta-text">Expires {{.Expires}}</span></form>{{end}}
 {{if .ZipHint}}<p class="row"><a class="btn" href="/devices/{{.DeviceID}}/restore"><svg width="14" height="14" aria-hidden="true"><use href="#i-download"/></svg>Download as zip instead</a></p>{{end}}
 </div>{{end}}
 
