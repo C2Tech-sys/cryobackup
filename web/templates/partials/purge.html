@@ -63,7 +63,7 @@
     <p class="purge-retry">{{.Retry}}</p></div>
 </section>{{end}}
 
-{{/* cust_delete: "Delete customer" on the customer page's Overview (owner only). */}}
+{{/* cust_delete: "Delete customer" on the customer page's Settings tab (owner only). */}}
 {{define "cust_delete"}}<section class="cust-delete" aria-label="Delete customer">
   <h3 class="h-label">Delete customer</h3>
   {{if eq .State "has_active"}}

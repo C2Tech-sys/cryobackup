@@ -324,7 +324,7 @@ func TestM2EditCustomerThroughTheUI(t *testing.T) {
 	harbor := e.customerID("Harbor Family Practice")
 	settings := e.page("/customers/"+harbor+"/settings", 200)
 	mustContain(t, "settings tab", settings, `value="Harbor Family Practice"`, "Marcus Bell", "Save changes", `aria-current="page">Settings`)
-	mustContain(t, "tabs", settings, `href="/customers/`+harbor+`">Overview`, `/devices">Devices`)
+	mustContain(t, "tabs", settings, `href="/customers/`+harbor+`">Devices`)
 	// M2-W2A added the Policy tab (S17), shown to admins; this account is one.
 	mustContain(t, "policy tab", settings, `href="/customers/`+harbor+`/policy">Policy`)
 	before := e.auditTotal()
@@ -376,17 +376,17 @@ func TestM2CustomerPageStatesAndEvidence(t *testing.T) {
 	e.login()
 	// An expected customer with no devices is a critical alarm, never a neutral empty state.
 	blue := e.page("/customers/"+e.customerID("Blue Ridge Accounting"), 200)
-	mustContain(t, "missing overview", blue, "MISSING", "No devices are enrolled for an expected customer", `role="alert"`, "Yes, and it has no devices", "every machine there is unmonitored")
+	mustContain(t, "missing page", blue, "MISSING", "No devices are enrolled for an expected customer", `role="alert"`, "Yes, and it has no devices", "every machine there is unmonitored")
 	tab := e.page("/customers/"+e.customerID("Blue Ridge Accounting")+"/devices", 200)
 	mustContain(t, "missing devices tab", tab, "No devices are enrolled for an expected customer", `class="panel-state alarm"`)
 	// Inside its onboarding window the same absence is neutral and says until when.
 	lake := e.page("/customers/"+e.customerID("Lakeshore Pediatrics")+"/devices", 200)
 	mustContain(t, "onboarding tab", lake, "Onboarding: no devices yet", `class="panel-state neutral"`, "(America/Chicago)")
-	// A customer with failures lists what needs attention, worst first, and links to the device.
+	// A customer with failures shows its devices, worst first, each linked, with the facts and contacts under them.
 	summit := e.page("/customers/"+e.customerID("Summit Eye Care"), 200)
-	mustContain(t, "attention", summit, "Needs attention", "FRONTDESK-01", "FAILED", "LAB-RETINA-02", `href="/devices/`+e.dev["FRONTDESK-01"]+`"`, "Dana Whitfield", "Health")
-	// A healthy customer prints its evidence instead of an empty box.
-	mustContain(t, "healthy", e.page("/customers/"+e.customerID("Northwind Dental"), 200), "Nothing needs attention.", "checked at 1:42:10 PM (America/Chicago)")
+	mustContain(t, "devices", summit, `id="devfilters"`, "FRONTDESK-01", "FAILED", "LAB-RETINA-02", `href="/devices/`+e.dev["FRONTDESK-01"]+`"`, "Dana Whitfield", "Health")
+	// A healthy customer says how many of its devices are within SLA.
+	mustContain(t, "healthy", e.page("/customers/"+e.customerID("Northwind Dental"), 200), "of active devices within SLA", "1:42:10 PM")
 	// A customer that does not exist is a 404 page, not an empty one.
 	mustContain(t, "unknown", e.page("/customers/01J9Y4K3A0B1C2D3E4F5G6H7ZZ", 404), "Not found")
 }

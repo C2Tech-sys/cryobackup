@@ -310,7 +310,7 @@ func (s *Service) customerSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) renderCustomerSettings(w http.ResponseWriter, r *http.Request, p *auth.Principal, fleet health.Fleet, row store.CustomerRow, f CustForm, status int, saved string) {
 	c := s.fcAt(r.Context(), fleet.Computed)
-	pg := CustomerPage{Page: s.page(r.Context(), p, fleet, row.Name, "customers", "/ui/events"), H: s.custHead(p, row, rollupOf(fleet, row.ID), c, "settings"), Tab: "settings", Form: &f, Saved: saved}
+	pg := CustomerPage{Page: s.page(r.Context(), p, fleet, row.Name, "customers", "/ui/events"), H: s.custHead(p, row, rollupOf(fleet, row.ID), c, "settings"), Tab: "settings", Form: &f, Saved: saved, Delete: s.custDeleteView(r, p, row)} // Delete: ADR 0019
 	s.render(w, r, status, "customer", "base", pg)
 }
 

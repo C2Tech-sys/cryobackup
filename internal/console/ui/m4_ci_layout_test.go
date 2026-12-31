@@ -17,10 +17,10 @@ import (
 const spacedMetrics = `
 html, body, body * { letter-spacing: .15em !important; }`
 
-// hasDevicesProbe is layoutProbe plus how far the "Needs attention" table scrolls inside its region (0 when the
+// hasDevicesProbe is layoutProbe plus how far the device table scrolls inside its region (0 when the
 // chips wrap and nothing is hidden) and a checksum of every element's box (the desktop layout must not move).
 var hasDevicesProbe = strings.Replace(layoutProbe, "return out;", `
-var tw = document.querySelector('#customer-overview .table-wrap');
+var tw = document.querySelector('#customer-devices .table-wrap');
 out.attnScroll = tw ? tw.scrollWidth - tw.clientWidth : -1;
 var h = 0;
 document.querySelectorAll('body *').forEach(function (el) {
@@ -46,7 +46,7 @@ func TestP20CI_HasDevicesHoldsAt390WithWideFontMetrics(t *testing.T) {
 			t.Run(fmt.Sprintf("%s_390_%s", m.name, theme), func(t *testing.T) {
 				got := e.layout(t, opts(css+m.css, 390, theme))
 				if got["attnScroll"] < 0 {
-					t.Fatal("no \"Needs attention\" table on the page: this test measures nothing")
+					t.Fatal("no device table on the page: this test measures nothing")
 				}
 				if got["overflow"] > 0.5 {
 					t.Errorf("the page overflows sideways by %.0f px", got["overflow"])
@@ -56,7 +56,7 @@ func TestP20CI_HasDevicesHoldsAt390WithWideFontMetrics(t *testing.T) {
 				}
 				// The chips wrap: nothing of the table is hidden behind a sideways scroll.
 				if got["attnScroll"] > 0.5 {
-					t.Errorf("the \"Needs attention\" table scrolls sideways by %.0f px inside its region", got["attnScroll"])
+					t.Errorf("the device table scrolls sideways by %.0f px inside its region", got["attnScroll"])
 				}
 			})
 		}
@@ -66,13 +66,14 @@ func TestP20CI_HasDevicesHoldsAt390WithWideFontMetrics(t *testing.T) {
 		t.Fatal("the P20-CI block is not where the test expects it")
 	}
 	without := css[:i]
-	// The mutant: without this ticket's block the same wide metrics overflow the phone, and the probe sees it.
-	if bad := e.layout(t, opts(without+spacedMetrics, 390, "dark")); bad["overflow"] <= 0.5 {
+	// The mutant: without this ticket's block the same wide metrics do not fit the phone, and the probe sees it: the page
+	// overflows, or (since the device table took the place of "Needs attention", ADR 0047) the table scrolls in its region.
+	if bad := e.layout(t, opts(without+spacedMetrics, 390, "dark")); bad["overflow"] <= 0.5 && bad["attnScroll"] <= 0.5 {
 		t.Errorf("the layout test cannot tell a page that overflows a phone from one that fits: %v", bad)
 	}
 	// The grid items may shrink, so the page holds even where the chips cannot wrap enough: with the wrap rule
 	// alone removed, the table scrolls inside its region and the page still does not overflow.
-	noWrap := strings.Replace(css, "#customer-overview table.fleet td.state-cell .st { height: auto; min-height: 24px; white-space: normal; }", "", 1)
+	noWrap := strings.Replace(css, "#customer-devices table.fleet td.state-cell .st { height: auto; min-height: 24px; white-space: normal; }", "", 1)
 	if noWrap == css {
 		t.Fatal("the chip wrap rule is not where the test expects it")
 	}

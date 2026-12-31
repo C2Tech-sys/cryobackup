@@ -3,7 +3,7 @@
 {{define "devices_view"}}<section class="stack devtable-view" aria-label="Devices">
 <form class="filters" id="devfilters" method="get" action="{{.BaseURL}}" role="search" aria-label="Filter devices"
   hx-get="{{.PartialURL}}" hx-target="#devresults" hx-swap="innerHTML" hx-indicator="#devresults" hx-trigger="submit, change, input changed delay:300ms from:#dev-q"{{if .CustomerID}} hx-vals='{"customer":"{{.CustomerID}}","tab":"1"}'{{end}}>
-  <div class="field grow"><label for="dev-q">Search</label><input class="input" id="dev-q" name="q" type="search" value="{{.Form.Q}}" placeholder="Host, name or customer" autocomplete="off" spellcheck="false"></div>
+  <div class="field grow"><label for="dev-q">Search</label><input class="input" id="dev-q" name="q" type="search" value="{{.Form.Q}}" placeholder="{{if .ShowCustomer}}Host, name or customer{{else}}Host or name{{end}}" autocomplete="off" spellcheck="false"></div>
   <div class="field"><label for="dev-state">State</label><select class="input" id="dev-state" name="state">{{range .Form.States}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
   {{if .ShowCustomer}}<div class="field"><label for="dev-customer">Customer</label><select class="input" id="dev-customer" name="customer">{{range .Form.Customers}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>{{end}}
   <label class="check"><input type="checkbox" name="retired" value="1"{{if .Form.Retired}} checked{{end}}>Include retired</label>

@@ -475,7 +475,7 @@ func customerDeletedNotice(r *http.Request) *CauseView {
 }
 
 func custBack(w http.ResponseWriter, r *http.Request, id string, v url.Values) {
-	http.Redirect(w, r, listURL("/customers/"+id, v), http.StatusSeeOther)
+	http.Redirect(w, r, listURL("/customers/"+id+"/settings", v), http.StatusSeeOther)
 }
 
 // customerDeletePost is POST /ui/customers/{id}/delete (owner).
@@ -553,7 +553,7 @@ func (s *Service) customerConfirmPost(w http.ResponseWriter, r *http.Request, ki
 	}
 }
 
-// customerConfirmAgain re-renders the customer page (Overview) with the dialog of kind open.
+// customerConfirmAgain re-renders the customer page (Settings) with the dialog of kind open.
 func (s *Service) customerConfirmAgain(w http.ResponseWriter, r *http.Request, p *auth.Principal, kind string, status int, fill func(*PurgeForm)) {
 	fleet, ok := s.fleetFor(w, r, p, "Customer")
 	if !ok {
@@ -563,11 +563,16 @@ func (s *Service) customerConfirmAgain(w http.ResponseWriter, r *http.Request, p
 	if !ok {
 		return
 	}
+	choices, err := s.Store.PolicyChoicesFor(r.Context(), p.Scope, row.ID)
+	if err != nil {
+		s.storeFailed(w, r, p, err)
+		return
+	}
 	c := s.fcAt(r.Context(), fleet.Computed)
-	cs := rollupOf(fleet, row.ID)
-	pg := CustomerPage{Page: s.page(r.Context(), p, fleet, row.Name, "customers", "/ui/events"), H: s.custHead(p, row, cs, c, "overview"), Tab: "overview"}
-	pg.Overview = s.overview(r.Context(), p, fleet, row, cs, c)
-	pg.Delete = s.custDeleteView(r, p, row)
+	f := s.newCustForm(r.Context(), p, s.loc(r.Context()), &row, choices)
+	f.Action = "/ui/customers/" + row.ID
+	pg := CustomerPage{Page: s.page(r.Context(), p, fleet, row.Name, "customers", "/ui/events"), H: s.custHead(p, row, rollupOf(fleet, row.ID), c, "settings"), Tab: "settings",
+		Form: &f, Delete: s.custDeleteView(r, p, row)}
 	if pg.Delete != nil && pg.Delete.Form != nil && pg.Delete.Form.Kind == kind {
 		pg.Delete.Form.Open = true
 		fill(pg.Delete.Form)

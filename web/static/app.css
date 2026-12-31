@@ -480,6 +480,7 @@ pre.code .c { color: var(--text-muted); } pre.code .k { color: var(--accent); } 
 .page-head .sub { font: 500 11.5px/1.3 var(--font-sans); color: var(--text-muted); display: flex; gap: 10px; flex-wrap: wrap; }
 .two { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 @media (max-width: 899px) { .two { grid-template-columns: 1fr; } }
+.cust-facts { border-top: 1px solid var(--border); padding-top: var(--space-4); }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .crumbs-nav { font: 500 12px/1 var(--font-sans); color: var(--text-muted); }
 .crumbs-nav a { color: var(--text-muted); }
@@ -1294,16 +1295,17 @@ table.fleet.unseen td.act .btn { white-space: nowrap; }
   .actionbar details.act-purge[open] > .purgepop { left: auto; right: 0; }
 }
 
-/* ===== P20-CI: the customer page's "Needs attention" holds at 390 px whatever the font metrics =====
+/* ===== P20-CI: the customer page's device table holds at 390 px whatever the font metrics =====
    A font wider than the design's (DejaVu Sans on Linux) made the widest state chip of the table ("NEVER BACKED UP · no
    successful run", one line that does not wrap) wider than a phone, and the card's grid items, sized to their content, pushed
    the page 25 px past the viewport. On a phone that chip wraps, as in the jobs table; and the card's grid items may shrink
    below their content, so whatever still cannot wrap scrolls inside its table region instead of widening the page. Nothing
    changes where everything already fits, so the desktop layout is untouched. */
-.mt.stack > *, #customer-overview > * { min-width: 0; }
+.mt.stack > *, #customer-devices > * { min-width: 0; }
 @media (max-width: 640px) {
-  #customer-overview table.fleet td.state-cell .st { height: auto; min-height: 24px; white-space: normal; }
-  #customer-overview table.fleet td.state-cell .st.sm { min-height: 20px; }
+  #customer-devices table.fleet td.state-cell .st { height: auto; min-height: 24px; white-space: normal; }
+  #customer-devices table.fleet td.state-cell .st.sm { min-height: 20px; }
+  #customer-devices table.fleet td.state-cell .badge { height: auto; min-height: 20px; white-space: normal; }
 }
 
 /* ===== P20-W3B: e-mail settings, recipients, test mail, the digest and its preview, the delivery log, acknowledge and snooze =====

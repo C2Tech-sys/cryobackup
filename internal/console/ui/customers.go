@@ -18,7 +18,7 @@ import (
 	"github.com/c2tech-sys/cryobackup/internal/state"
 )
 
-// Customers (S03 list, B08/S05 page with Overview, Devices and Settings tabs,
+// Customers (S03 list, B08/S05 page with Devices and Settings tabs,
 // S04 create; M2-W1C). Reads need read_only; creating and editing need admin.
 // Every read goes through the principal's Scope; a customer outside it is a 404.
 
@@ -328,26 +328,10 @@ type CustFact struct {
 	Sub   string
 }
 
-// AttnRow is one device on the Overview's "needs attention" list.
-type AttnRow struct {
-	ID       string
-	Host     string
-	Meta     string
-	Chips    []Chip
-	Age      string
-	AgeCls   string
-	AgeGlyph string
-}
-
-// CustOverview is the Overview tab.
+// CustOverview is what the customer page says about the customer under its device table.
 type CustOverview struct {
-	Facts      []CustFact
-	Contacts   []store.Contact
-	Attention  []AttnRow
-	AttnTotal  int
-	Checked    string // evidence line when nothing needs attention
-	Empty      *EmptyView
-	DevicesURL string
+	Facts    []CustFact
+	Contacts []store.Contact
 }
 
 // CustTab is one tab of the customer page.
@@ -383,16 +367,16 @@ type CustomerPage struct {
 	Form     *CustForm
 	Policy   *CustPolicyView // M2-W2A: the Policy tab (policy_customer.go)
 	Saved    string
-	// Delete is the "Delete customer" section of the Overview tab, owner only (ADR 0019, purge_adr19.go).
+	// Delete is the "Delete customer" section of the Settings tab, owner only (ADR 0019, purge_adr19.go).
 	Delete *CustDeleteView
-	// Alarms is the MISSING alarm and its acknowledgement, Overview tab (P20-W3B, m4_acks.go).
+	// Alarms is the MISSING alarm and its acknowledgement, Devices tab (P20-W3B, m4_acks.go).
 	Alarms *AlarmsView
 }
 
 // custTabs lists the customer page's tabs. The Policy tab (S17, admin) is shown
 // when canPolicy is true.
 func custTabs(id, cur string, canPolicy bool) []CustTab {
-	out := []CustTab{{Key: "overview", Label: "Overview", Href: "/customers/" + id}, {Key: "devices", Label: "Devices", Href: "/customers/" + id + "/devices"},
+	out := []CustTab{{Key: "devices", Label: "Devices", Href: "/customers/" + id},
 		{Key: "runs", Label: "Runs", Href: "/customers/" + id + "/runs"}, // M3-T4 (S16, m3t4_runs.go)
 		{Key: "settings", Label: "Settings", Href: "/customers/" + id + "/settings"}}
 	if canPolicy {
@@ -473,33 +457,8 @@ func savedText(code string) string {
 	return ""
 }
 
-func (s *Service) customerOverview(w http.ResponseWriter, r *http.Request) {
-	p := principal(r)
-	fleet, ok := s.fleetFor(w, r, p, "Customer")
-	if !ok {
-		return
-	}
-	row, ok := s.customerRow(w, r, p)
-	if !ok {
-		return
-	}
-	c := s.fcAt(r.Context(), fleet.Computed)
-	cs := rollupOf(fleet, row.ID)
-	pg := CustomerPage{Page: s.page(r.Context(), p, fleet, row.Name, "customers", "/ui/events"), H: s.custHead(p, row, cs, c, "overview"), Tab: "overview", Saved: savedText(r.URL.Query().Get("saved"))}
-	pg.Overview = s.overview(r.Context(), p, fleet, row, cs, c)
-	pg.Delete = s.custDeleteView(r, p, row) // ADR 0019
-	if cs != nil {                          // P20-W3B: acknowledge the MISSING alarm here
-		var open []string
-		if cs.Status == state.CustomerMissing {
-			open = []string{store.AlarmMissing}
-		}
-		pg.Alarms = s.alarmsView(r, p, store.EpisodeCustomer, row.ID, row.Name, open, c)
-	}
-	s.render(w, r, http.StatusOK, "customer", "base", pg)
-}
-
-func (s *Service) overview(ctx context.Context, p *auth.Principal, fleet health.Fleet, row store.CustomerRow, cs *state.CustomerState, c fmtCtx) *CustOverview {
-	o := &CustOverview{Contacts: store.ParseContacts(row.Contacts), DevicesURL: "/customers/" + row.ID + "/devices"}
+func (s *Service) overview(ctx context.Context, row store.CustomerRow, cs *state.CustomerState, c fmtCtx) *CustOverview {
+	o := &CustOverview{Contacts: store.ParseContacts(row.Contacts)}
 	o.Facts = append(o.Facts, CustFact{Key: "Devices", Value: plural(row.Devices, "device", "devices") + func() string {
 		if row.Retired > 0 {
 			return fmt.Sprintf(" · %d retired", row.Retired)
@@ -554,37 +513,6 @@ func (s *Service) overview(ctx context.Context, p *auth.Principal, fleet health.
 	if row.Notes != "" {
 		o.Facts = append(o.Facts, CustFact{Key: "Notes", Value: row.Notes})
 	}
-	// devices needing attention: the engine's exceptions-first order
-	if cs != nil {
-		for _, d := range cs.Devices {
-			if d.Primary == state.StateRetired || (d.Alarm == state.SeverityNone && d.Primary != state.StateUnknown) {
-				continue
-			}
-			o.AttnTotal++
-			if len(o.Attention) >= 8 {
-				continue
-			}
-			ar := AttnRow{ID: d.ID, Host: d.Hostname, Chips: ChipsFor(d, c, RunInfo{})}
-			switch {
-			case !d.Detail.LastSuccess.IsZero():
-				ar.Age = ageLong(c.Now.Sub(d.Detail.LastSuccess))
-			default:
-				ar.Age = "never"
-			}
-			if ClassOf(d.Primary) == ClassCrit {
-				ar.AgeCls, ar.AgeGlyph = "bad", ClassCrit
-			} else {
-				ar.AgeCls, ar.AgeGlyph = "warn", ClassWarn
-			}
-			o.Attention = append(o.Attention, ar)
-		}
-	}
-	switch {
-	case row.Devices == 0:
-		o.Empty = s.customerNoDevices(row, c)
-	case o.AttnTotal == 0:
-		o.Checked = fmt.Sprintf("Nothing needs attention. %s checked at %s (%s).", plural(row.Devices, "device", "devices"), c.clock(fleet.Computed), s.zone(ctx))
-	}
 	return o
 }
 
@@ -615,7 +543,9 @@ func (s *Service) customerNoDevices(row store.CustomerRow, c fmtCtx) *EmptyView 
 	return &EmptyView{Kind: "neutral", Title: "No devices yet", Body: row.Name + " is not marked expected and has no devices. Enroll one to start backing it up."}
 }
 
-func (s *Service) customerDevices(w http.ResponseWriter, r *http.Request) {
+// customerPage is GET /customers/{id}, and GET /customers/{id}/devices, the address of the table's filters and
+// sort: the customer's devices first, then its facts and contacts (ADR 0047).
+func (s *Service) customerPage(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	fleet, ok := s.fleetFor(w, r, p, "Customer")
 	if !ok {
@@ -636,7 +566,16 @@ func (s *Service) customerDevices(w http.ResponseWriter, r *http.Request) {
 		s.tableFailed(w, r, p, fleet, status, err)
 		return
 	}
-	pg := CustomerPage{Page: s.page(r.Context(), p, fleet, row.Name, "customers", "/ui/events"), H: s.custHead(p, row, rollupOf(fleet, row.ID), c, "devices"), Tab: "devices", Table: &t}
+	cs := rollupOf(fleet, row.ID)
+	pg := CustomerPage{Page: s.page(r.Context(), p, fleet, row.Name, "customers", "/ui/events"), H: s.custHead(p, row, cs, c, "devices"), Tab: "devices",
+		Table: &t, Overview: s.overview(r.Context(), row, cs, c), Saved: savedText(r.URL.Query().Get("saved"))}
+	if cs != nil { // P20-W3B: acknowledge the MISSING alarm here
+		var open []string
+		if cs.Status == state.CustomerMissing {
+			open = []string{store.AlarmMissing}
+		}
+		pg.Alarms = s.alarmsView(r, p, store.EpisodeCustomer, row.ID, row.Name, open, c)
+	}
 	s.render(w, r, http.StatusOK, "customer", "base", pg)
 }
 
