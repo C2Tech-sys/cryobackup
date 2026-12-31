@@ -68,10 +68,10 @@
   </div>
 </section>{{end}}
 
-{{/* dev_actions: the notice of the last action, the identity panel, and the action menu. #dev-actions is what the Commands tab refreshes out of band. */}}
+{{/* dev_actions: the notice of the last action, the identity panel, and the action menu. #dev-actions is what the Commands tab refreshes out of band; on the Summary tab the page refetches it when the live header says its state changed (fresh.js syncActions). */}}
 {{define "dev_actions"}}{{with .Notice}}<div class="banner {{.Class}} dense" role="status"><i class="g g-{{.Class}}" aria-hidden="true"></i><div class="b-text"><b>{{.Title}}</b> {{.Text}}</div></div>{{end}}
 {{with .Identity}}{{template "dev_identity" .}}{{end}}
-<div id="dev-actions" class="actionbar" role="group" aria-label="Actions for {{.Host}}">{{template "dev_actionbar_items" .}}</div>{{end}}
+<div id="dev-actions" class="actionbar" role="group" aria-label="Actions for {{.Host}}" data-key="{{.Key}}"{{with .Refetch}} data-background hx-get="{{.}}" hx-trigger="cryo:actions" hx-select="#dev-actions" hx-swap="outerHTML" hx-disinherit="*"{{end}}>{{template "dev_actionbar_items" .}}</div>{{end}}
 
 {{define "dev_actionbar_items"}}
   {{- range .Items}}{{template "dev_action" .}}{{end}}

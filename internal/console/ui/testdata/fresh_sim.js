@@ -34,7 +34,7 @@ function run(name, steps, opts) {
   };
   // The banner strip: renderC10 puts <li id="c10"> in a <ul> in #banners; c10() reports whether it is there.
   const mkEl = (tag) => {
-    const el = { tag, id: '', className: '', kids: [], parentNode: null, attrs: {}, style: {}, classList: { contains: () => false },
+    const el = { tag, id: '', className: '', content: { children: [] }, kids: [], parentNode: null, attrs: {}, style: {}, classList: { contains: () => false },
       setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
       appendChild(c) { c.parentNode = this; this.kids.push(c); return c; },
       removeChild(c) { this.kids.splice(this.kids.indexOf(c), 1); c.parentNode = null; },
@@ -45,6 +45,11 @@ function run(name, steps, opts) {
   strip.querySelector = (sel) => (sel === 'ul' ? strip.kids.find((k) => k.tag === 'ul') || null : null);
   const pollEl = { hasAttribute: (k) => k === 'data-poll' };
   const boardFiltered = { value: false };
+  // The device page's header: the chips carry the state the action menu should show, the menu the state it was drawn for.
+  const dev = { want: 'idle', drawn: 'idle', openMenu: false, fetches: 0 };
+  const devChips = { getAttribute: (k) => (k === 'data-actions' ? dev.want : null) };
+  const devBar = { getAttribute: (k) => (k === 'data-key' ? dev.drawn : null), hasAttribute: (k) => k === 'hx-get' || k === 'data-background',
+    querySelector: (sel) => (sel === '[open]' && dev.openMenu ? {} : null), contains: (el) => !!el && el === dev.focused };
   const docAttrs = {};
   const docListeners = {};
   const document = {
@@ -55,6 +60,8 @@ function run(name, steps, opts) {
       if (id === 'freshness') return stampEl;
       if (id === 'board') return { getAttribute: () => (boardFiltered.value ? 'true' : 'false') };
       if (id === 'banners') return strip;
+      if (id === 'dev-chips') return opts.device ? devChips : null;
+      if (id === 'dev-actions') return opts.device ? devBar : null;
       if (id === 'c10') { const ul = strip.kids.find((k) => k.tag === 'ul'); return (ul && ul.kids.find((k) => k.id === 'c10')) || null; }
       return null;
     },
@@ -63,7 +70,7 @@ function run(name, steps, opts) {
     createElement: (t) => mkEl(t),
     createTextNode: (t) => ({ text: t }),
     addEventListener: (n, f) => { (docListeners[n] = docListeners[n] || []).push(f); },
-    activeElement: null,
+    get activeElement() { return dev.focused || null; },
   };
   body.addEventListener = document.addEventListener;
   const winListeners = {};
@@ -101,7 +108,7 @@ function run(name, steps, opts) {
   const firePoll = () => (docListeners['htmx:afterRequest'] || []).forEach((f) => f({ detail: { elt: mainEl, requestConfig: { elt: pollEl }, successful: true } }));
   // htmx stand-in: a poll succeeds (fires htmx:afterRequest) only while sim.pollsOK is set.
   const pollLog = [];
-  ctx.htmx = { trigger: () => { pollLog.push(now); if (sim.pollsOK) firePoll(); }, process() {} };
+  ctx.htmx = { trigger: (el, name) => { if (name === 'cryo:actions') { dev.fetches++; return; } pollLog.push(now); if (sim.pollsOK) firePoll(); }, process() {} };
   ctx.cryoTheme = { get: () => 'dark', set() {} };
   ctx.addEventListener = (n, f) => { (winListeners[n] = winListeners[n] || []).push(f); };
   vm.createContext(ctx);
@@ -114,6 +121,8 @@ function run(name, steps, opts) {
     pollNow: () => firePoll(),
     configRequest: (el) => { const d = { elt: el, headers: {} }; (docListeners['htmx:configRequest'] || []).forEach((f) => f({ detail: d })); return d.headers; },
     pollEl,
+    dev,
+    devBar,
     fastPollEl: { hasAttribute: (k) => k === 'data-fast-poll' },
     plainEl: { hasAttribute: () => false },
     location: () => ctx.location.href,
@@ -465,3 +474,29 @@ run('a closed tooltip is no longer tracked: scrolling does no layout work', (s) 
   s.fireWin('scroll', {}); s.fireWin('scroll', {});
   s.expect(rects === closed, 'scrolling still measures a closed tooltip');
 });
+
+run('the action menu is fetched again when the device state it shows has changed, and only then', (s) => {
+  open(s);
+  s.es().emit('fleet.state', '');
+  s.expect(s.dev.fetches === 0, 'fetched although nothing changed');
+  s.dev.want = 'running';
+  s.es().emit('fleet.state', '');
+  s.expect(s.dev.fetches === 1, 'not fetched after the state changed: ' + s.dev.fetches);
+  s.dev.drawn = 'running';
+  s.es().emit('fleet.state', '');
+  s.expect(s.dev.fetches === 1, 'fetched again although the menu is current');
+  s.expect(s.configRequest(s.devBar)['X-Cryo-Background'] === '1', 'the refetch would keep an idle session signed in');
+}, { device: true });
+
+run('an open menu or a focused control is left alone until it is closed', (s) => {
+  open(s);
+  s.dev.want = 'running'; s.dev.openMenu = true;
+  s.es().emit('fleet.state', '');
+  s.expect(s.dev.fetches === 0, 'an open menu was replaced under the operator');
+  s.dev.openMenu = false; s.dev.focused = {};
+  s.es().emit('fleet.state', '');
+  s.expect(s.dev.fetches === 0, 'a focused control was replaced under the operator');
+  s.dev.focused = null;
+  s.es().emit('fleet.state', '');
+  s.expect(s.dev.fetches === 1, 'the menu did not catch up after it was closed');
+}, { device: true });

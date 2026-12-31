@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -174,6 +175,8 @@ type ActionBar struct {
 	Items    []ActionItem // the bar itself
 	More     []ActionItem // the "More" menu
 	Identity *IdentityPanel
+	Key      string // the state the menu was drawn for (actionKey)
+	Refetch  string // where the page fetches the menu again when the state changed; empty when the role may not
 }
 
 // CmdRow is one command of the Commands tab.
@@ -265,6 +268,23 @@ func deviceState(f health.Fleet, id string) (state.DeviceState, bool) {
 	return state.DeviceState{}, false
 }
 
+// actionKey names everything that changes which actions the menu offers. The live header carries the key of
+// the state now and the menu the key it was drawn for: when they differ the page fetches the menu again.
+func actionKey(ds state.DeviceState, dev store.Device, pend map[string]store.Command, now time.Time) string {
+	parts := []string{string(ds.Primary), fmt.Sprintf("run=%t", runOpen(ds)), fmt.Sprintf("online=%t", deviceOnline(ds, dev, now)),
+		fmt.Sprintf("parked=%t", parkedNow(dev, now)), fmt.Sprintf("retired=%t", dev.RetiredAt != nil)}
+	var cmds []string
+	for typ, c := range pend {
+		cmds = append(cmds, typ+"="+c.ID+":"+c.EffectiveStatus(now))
+	}
+	sort.Strings(cmds)
+	return strings.Join(append(parts, cmds...), " ")
+}
+
+func runOpen(ds state.DeviceState) bool {
+	return ds.Detail.OpenRunAge > 0 || ds.Detail.OpenRunLimit > 0
+}
+
 // actionBar builds the device action menu: what each action does now, given the
 // role, the device's lifecycle, whether it is online, an open run and the
 // commands already in flight.
@@ -284,7 +304,11 @@ func (s *Service) actionBar(r *http.Request, p *auth.Principal, f health.Fleet, 
 	parked := parkedNow(dev, now)
 	online := deviceOnline(ds, dev, now)
 	canOp := p.Role >= auth.RoleOperator
-	runOpen := ds.Detail.OpenRunAge > 0 || ds.Detail.OpenRunLimit > 0
+	running := runOpen(ds)
+	bar.Key = actionKey(ds, dev, pend, now)
+	if canOp {
+		bar.Refetch = "/ui/devices/" + dev.ID + "/actions"
+	}
 
 	mk := func(key, typ, label, path string) ActionItem {
 		it := ActionItem{ID: "act-" + strings.ReplaceAll(key, "_", "-"), Key: key, Label: label, Action: "/ui/devices/" + dev.ID + "/" + path,
@@ -333,7 +357,7 @@ func (s *Service) actionBar(r *http.Request, p *auth.Principal, f health.Fleet, 
 
 	// Back up now, or Cancel run while a run is open (components 7.1 table).
 	switch {
-	case runOpen && !retired:
+	case running && !retired:
 		it := mk("cancel_run", store.CommandCancel, "Cancel run", "cancel-run")
 		if it.Enabled {
 			it.Confirm, it.ConfirmBtn = "Cancel this run? Files already uploaded are kept.", "Cancel run"

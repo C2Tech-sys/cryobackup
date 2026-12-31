@@ -167,7 +167,7 @@
      session's idle expiry does not slide on it (auth.IsBackground). A board left open reaches the idle timeout. */
   document.addEventListener('htmx:configRequest', function (e) {
     var el = e.detail && e.detail.elt;
-    if (el && el.hasAttribute && (el.hasAttribute('data-poll') || el.hasAttribute('data-fast-poll'))) e.detail.headers['X-Cryo-Background'] = '1';
+    if (el && el.hasAttribute && (el.hasAttribute('data-poll') || el.hasAttribute('data-fast-poll') || el.hasAttribute('data-background'))) e.detail.headers['X-Cryo-Background'] = '1';
   });
   /* The polled element, not detail.elt: a poll that swaps outerHTML has removed its element by now, so htmx fires this on the
      nearest ancestor still in the page and detail.elt is that ancestor (<main> on the board). */
@@ -185,7 +185,17 @@
       var cur = document.getElementById(n.id);
       if (cur) { cur.replaceWith(n); if (window.htmx) window.htmx.process(n); }
     });
-    applyGroups(); renderC10(); markLive();
+    applyGroups(); renderC10(); markLive(); syncActions();
+  }
+  /* The device page's action menu is not in the stream (it holds this session's form token). The live header says which menu fits the
+     state now; when the menu on screen was drawn for another state, it is fetched again. An open menu or a focused control is left
+     alone: the next live update after it is closed brings the menu up to date. */
+  function syncActions() {
+    var chips = document.getElementById('dev-chips'), bar = document.getElementById('dev-actions');
+    if (!chips || !bar || !window.htmx || !bar.hasAttribute('hx-get')) return;
+    if (chips.getAttribute('data-actions') === bar.getAttribute('data-key')) return;
+    if (bar.querySelector('[open]') || bar.contains(document.activeElement)) return;
+    window.htmx.trigger(bar, 'cryo:actions');
   }
   function onFresh(data) {
     var s = stamp(); if (!s) return;
