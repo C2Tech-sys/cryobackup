@@ -31,7 +31,7 @@ Severity to class: engine `critical` = `crit`; engine `alarm` = `warn`; no-alarm
 Orbitron (`--font-display`) is used for exactly five roles: hero wordmark, wordmark, page title, big number, eyebrow chip (classes `.t-hero-wordmark`, `.t-wordmark`, `.t-page-title`, `.t-big-number`, `.t-eyebrow-chip`). Weight floor 600; never for sentences, table cells, hostnames, state chips, forms, buttons, email body or tray text.
 Component blocks below name the display role by its class; any text not named as one of the five is `--font-sans` or `--font-mono`.
 The data face (`--font-mono`) is Martian Mono (SIL OFL 1.1, vendored variable woff2, wdth pinned to 100); IBM Plex Sans stays the body face. Mono roles are unchanged: timestamps, counts, sizes, ids, code, `.label-mono`.
-**Since ADR 0045 (2026-12-30)** every "mono" role below is Open Sans with tabular figures, except the Code block, code entry fields and the e-mail stacks, `label-mono` and `meta-mono` are the classes `label-text` and `meta-text`, and `--font-mono` (JetBrains Mono since ADR 0023) draws only what is copied or typed character by character: commands, keys, tokens, hashes, codes.
+**Since ADR 0045 (2026-12-30)** every "mono" role below is Open Sans with tabular figures, except the Code block and code entry fields, `label-mono` and `meta-mono` are the classes `label-text` and `meta-text`, and `--font-mono` (JetBrains Mono since ADR 0023) draws only what is copied or typed character by character: commands, keys, tokens, hashes, codes.
 
 ### 0.3 Rules every component obeys
 
@@ -1015,7 +1015,7 @@ Email shell
   tokens    page ground --bg; message card --surface with border 1px --border and radius --radius-lg (clients that ignore radius show square corners); section label ui 11px/600 uppercase tracking .1em in --text-muted (sans, not mono, because mono is not guaranteed); line rule colours by class; links --accent; wordmark image 16px tall (email size of the wordmark role); mark image 26px
   a11y      lang attribute set; one h1-equivalent (the subject-like line in the header); real text for every status (glyph plus word); table role="presentation"; link text is descriptive; contrast uses the same pairs as the console tokens; minimum 14px body
   used on   S18 S27 B09 (templates previewed and test-sent from S27; delivery history shown in B09)
-  notes     Header row: mark image, wordmark image, then right-aligned "polled 06:29:40 . 212/212 agents" in 12px mono stack. Footer: "Open the console: {URL}" and the reason this message was sent (the rule name). Copy per section 0.6.
+  notes     Header row: mark image, wordmark image, then right-aligned "polled 06:29:40 . 212/212 agents" in 11px sans stack (ADR 0046). Footer: "Open the console: {URL}" and the reason this message was sent (the rule name). Copy per section 0.6.
 ```
 
 ### 10.2 Daily digest
