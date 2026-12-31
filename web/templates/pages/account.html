@@ -35,7 +35,7 @@
         <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
         <div class="frow">
           <div class="field"><label for="new-code">Code from the new app</label><input class="input otp" id="new-code" name="code" type="text" inputmode="numeric" maxlength="7" autocomplete="one-time-code" required></div>
-          {{if $.MFA.Enrolled}}<div class="field"><label for="cur-code">Code from your current app, or a recovery code</label><input class="input" id="cur-code" name="current_code" type="text" maxlength="16" autocomplete="off" required><span class="help">Proves it is you before the old authenticator stops working.</span></div>{{end}}
+          {{if $.MFA.Enrolled}}<div class="field"><label for="cur-code">Code from your current app, or a recovery code</label><input class="input code" id="cur-code" name="current_code" type="text" maxlength="16" autocomplete="off" required><span class="help">Proves it is you before the old authenticator stops working.</span></div>{{end}}
         </div>
         <div class="actions"><button class="btn primary" type="submit">Save new authenticator</button><a class="btn ghost" href="/account">Cancel</a></div>
       </form>

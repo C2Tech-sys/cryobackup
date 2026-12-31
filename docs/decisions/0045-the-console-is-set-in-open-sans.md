@@ -15,12 +15,13 @@ whole sentences were monospace beside pages set in Open Sans, which read as a le
    hostnames, addresses, paths, versions, form fields and inline `code` (semi-bold there). Digits keep equal width
    everywhere (`tabular-nums`), so columns align and a number that changes in place does not jitter.
 2. **JetBrains Mono draws only what is copied or typed character by character:** the `pre` blocks (commands, keys,
-   tokens, hashes, the caret under a cron field), the recovery codes and the one-time code field. There `0` and `O`,
+   tokens, hashes, the caret under a cron field), the recovery codes and every field that takes a code (one-time or
+   recovery, at sign-in, restore and purge). The plain-text preview of an e-mail is prose and is Open Sans. There `0` and `O`,
    `1`, `l` and `I` must not be mistaken for each other. The caret line needs a fixed width to point at its column.
 3. JetBrains Mono stays second in the other two stacks as the symbol fallback (ADR 0023, decision 4), so its files stay.
 4. The classes `meta-mono` and `label-mono` are now `meta-text` and `label-text`, and the class `mono` is gone.
 
-A browser test fails when an element outside those blocks uses the monospace face.
+A browser test fails when an element outside those blocks uses the monospace face, or when one of them does not.
 
 This supersedes ADR 0023 where it gives JetBrains Mono the data role. The other decisions there stand. E-mails are
 not changed.
@@ -28,4 +29,5 @@ not changed.
 ## Consequences
 
 - Hostnames that differ only in `0`/`O` or `1`/`l` are harder to tell apart in a list than before.
-- Open Sans is narrower than JetBrains Mono at the same size, so no cell needs more room.
+- Open Sans is narrower than JetBrains Mono at the same size, so most small text needs less room; a date field is a few
+  pixels wider than it was, because the monospace fields were set half a pixel smaller.

@@ -31,6 +31,7 @@ Severity to class: engine `critical` = `crit`; engine `alarm` = `warn`; no-alarm
 Orbitron (`--font-display`) is used for exactly five roles: hero wordmark, wordmark, page title, big number, eyebrow chip (classes `.t-hero-wordmark`, `.t-wordmark`, `.t-page-title`, `.t-big-number`, `.t-eyebrow-chip`). Weight floor 600; never for sentences, table cells, hostnames, state chips, forms, buttons, email body or tray text.
 Component blocks below name the display role by its class; any text not named as one of the five is `--font-sans` or `--font-mono`.
 The data face (`--font-mono`) is Martian Mono (SIL OFL 1.1, vendored variable woff2, wdth pinned to 100); IBM Plex Sans stays the body face. Mono roles are unchanged: timestamps, counts, sizes, ids, code, `.label-mono`.
+**Since ADR 0045 (2026-12-30)** every "mono" role below is Open Sans with tabular figures, `label-mono` and `meta-mono` are the classes `label-text` and `meta-text`, and `--font-mono` (JetBrains Mono since ADR 0023) draws only what is copied or typed character by character: commands, keys, tokens, hashes, codes.
 
 ### 0.3 Rules every component obeys
 

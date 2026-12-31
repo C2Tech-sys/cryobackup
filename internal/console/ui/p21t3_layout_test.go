@@ -25,7 +25,7 @@ function vc(el) { // capitals' centre minus the box's centre, px (negative: the 
 }
 function width(cls, text) { var s = document.createElement('span'); s.className = cls; s.textContent = text; s.style.position = 'absolute';
   document.body.appendChild(s); var w = s.getBoundingClientRect().width; s.remove(); return w; }
-var out = {iw: innerWidth, display: document.fonts.check('15px "Josefin Sans"') ? 1 : 0, roles: 0, worst: 0, all: 0, lig: 0, num: 0, mono: 0};
+var out = {iw: innerWidth, display: document.fonts.check('15px "Josefin Sans"') ? 1 : 0, roles: 0, worst: 0, all: 0, lig: 0, num: 0, mono: 0, code: 0};
 document.querySelectorAll('.t-hero-wordmark, .t-wordmark, .t-page-title').forEach(function (el) {
   if (!el.getClientRects().length) return; out.roles++; out.worst = Math.max(out.worst, Math.abs(vc(el))); });
 out.num_diff = Math.abs(width('t-big-number', '111111') - width('t-big-number', '000000'));
@@ -33,7 +33,13 @@ out.disp_diff = Math.abs(width('t-wordmark', '111111') - width('t-wordmark', '00
 out.num_sans = getComputedStyle(document.body.appendChild(Object.assign(document.createElement('span'), {className: 't-big-number'}))).fontFamily.indexOf('Open Sans') === 1 ? 1 : 0;
 document.querySelectorAll('body *').forEach(function (el) { var cs = getComputedStyle(el);
   out.all++; if (cs.fontVariantLigatures !== 'no-contextual') out.lig++; if (cs.fontVariantNumeric !== 'tabular-nums') out.num++;
-  if (cs.fontFamily.indexOf('JetBrains Mono') === 1 && !el.closest('pre, ol.codes, .input.otp')) out.mono++; });
+  if (cs.fontFamily.indexOf('JetBrains Mono') === 1 && !el.closest('pre:not(.prose), ol.codes, .input.otp, .input.code')) out.mono++;
+  ['::before', '::after'].forEach(function (p) { var q = getComputedStyle(el, p);
+    if (q.content !== 'none' && q.content !== 'normal' && q.fontFamily.indexOf('JetBrains Mono') === 1 && !el.closest('pre:not(.prose), ol.codes')) out.mono++; }); });
+var box = document.createElement('div'); document.body.appendChild(box);
+box.innerHTML = '<pre class="code">x</pre><pre class="caretline">x</pre><ol class="codes"><li><code>x</code></li></ol><input class="input otp"><input class="input code">';
+box.querySelectorAll('pre, code, input').forEach(function (el) { if (getComputedStyle(el).fontFamily.indexOf('JetBrains Mono') === 1) out.code++; });
+box.innerHTML = '<pre class="code prose">x</pre>'; if (getComputedStyle(box.firstChild).fontFamily.indexOf('Open Sans') !== 1) out.mono++; box.remove();
 return out;`
 
 func TestP21T3_DisplayCapsCentredBigNumbersTabularNoLigatures(t *testing.T) {
@@ -65,6 +71,9 @@ func TestP21T3_DisplayCapsCentredBigNumbersTabularNoLigatures(t *testing.T) {
 		}
 		if got["disp_diff"] < 5 {
 			t.Errorf("%s %d px: the display face's 111111 and 000000 differ by only %.2f px: the tabular check cannot tell", c.name, c.w, got["disp_diff"])
+		}
+		if got["code"] != 5 {
+			t.Errorf("%s %d px: %v of the 5 kinds of code (commands, caret line, recovery codes, one-time code, code field) are monospace (ADR 0045)", c.name, c.w, got["code"])
 		}
 		if got["mono"] != 0 {
 			t.Errorf("%s %d px: %v elements outside code blocks use the monospace face (ADR 0045)", c.name, c.w, got["mono"])

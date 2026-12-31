@@ -37,7 +37,7 @@
   </ul>
   {{end}}
   {{if .MFA.Need}}<div class="field"><label for="{{.ID}}-code">Authenticator code</label>
-    <input class="input" id="{{.ID}}-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required spellcheck="false" aria-describedby="{{.ID}}-code-help{{if .CodeErr}} {{.ID}}-code-err{{end}}"{{if .CodeErr}} aria-invalid="true"{{end}}{{if .Busy}} readonly{{end}}>
+    <input class="input code" id="{{.ID}}-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required spellcheck="false" aria-describedby="{{.ID}}-code-help{{if .CodeErr}} {{.ID}}-code-err{{end}}"{{if .CodeErr}} aria-invalid="true"{{end}}{{if .Busy}} readonly{{end}}>
     <span class="help" id="{{.ID}}-code-help">This session's last authenticator check is older than {{.MFA.Window}} minutes. Enter the current code from your authenticator app. A recovery code is not accepted here, and a sign-in with one does not count as a check.</span>
     {{if .CodeErr}}<span class="err" id="{{.ID}}-code-err">{{.CodeErr}}</span>{{end}}</div>
   {{else}}<p class="help mfa-ok"><i class="g g-ok" aria-hidden="true"></i> Authenticator checked {{.MFA.Since}}: no code is needed until <time datetime="{{.MFA.UntilISO}}">{{.MFA.Until}}</time> ({{.MFA.Zone}}). After that the dialog asks for one and keeps what you typed.</p>{{end}}

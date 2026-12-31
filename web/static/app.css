@@ -22,7 +22,7 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 a:hover { text-decoration: underline; }
 /* Everything a person reads is Open Sans, inline code included (ADR 0045). The monospace face draws only
    what is copied or typed character by character: the pre blocks (commands, keys, tokens, hashes, the
-   caret under a cron field), the recovery codes and the one-time code. */
+   caret under a cron field), the recovery codes and the fields that take a code. */
 pre { font-family: var(--font-mono); }
 code, kbd { font-family: var(--font-sans); font-weight: 600; }
 pre code, ol.codes code { font: inherit; }
@@ -410,6 +410,7 @@ a.strip:hover i { filter: brightness(1.15); }
 .browse li svg { width: 14px; height: 14px; color: var(--text-muted); flex: none; }
 
 pre.code { margin: 0; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px; font: 12px/1.55 var(--font-mono); color: var(--text); overflow-x: auto; }
+pre.code.prose { font-family: var(--font-sans); }
 pre.code .c { color: var(--text-muted); } pre.code .k { color: var(--accent); } pre.code .s { color: var(--success); }
 
 /* ---- 8. App shell ---------------------------------------------------- */
@@ -585,6 +586,7 @@ table.fleet td small.meta-text { display: block; }
 .signin-steps li.done i { background: var(--success); border-color: transparent; color: var(--on-status); }
 .signin-steps li.on { color: var(--text); font-weight: 600; }
 .signin-steps li.on i { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.input.code { font-family: var(--font-mono); font-size: 12.5px; }
 .input.otp { font: 500 18px/1 var(--font-mono); letter-spacing: .3em; }
 details.alt, details.disclose { border-top: 1px solid var(--border); padding-top: 12px; }
 details.alt > summary, details.disclose > summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; font: 600 12.5px/1 var(--font-sans); color: var(--accent); }

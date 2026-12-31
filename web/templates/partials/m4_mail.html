@@ -88,7 +88,7 @@
 <div class="mailhead"><h4 class="h-label">Preview <span class="meta-text">as it would go out now; nothing was sent</span></h4></div>
 <p class="subject"><span class="label-text">Subject</span> <b>{{.Subject}}</b></p>
 <div class="frame"><span class="ribbon" aria-hidden="true">PREVIEW</span><iframe title="Digest preview: the HTML part" sandbox="" referrerpolicy="no-referrer" srcdoc="{{.HTML}}"></iframe></div>
-<details class="textpart"><summary class="h-label">The plain-text part</summary><pre class="code" tabindex="0">{{.Text}}</pre></details>
+<details class="textpart"><summary class="h-label">The plain-text part</summary><pre class="code prose" tabindex="0">{{.Text}}</pre></details>
 </div>{{end}}
 
 {{define "m4_digest"}}<div class="mailhead"><h3 id="h-digest">Daily digest</h3>{{if not .Err}}{{if .Enabled}}<span class="st ok"><i aria-hidden="true"></i>ON</span>{{else}}<span class="st warn"><i aria-hidden="true"></i>OFF</span>{{end}}{{end}}</div>
