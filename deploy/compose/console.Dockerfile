@@ -9,8 +9,8 @@
 # of the archive you pass in; a mismatch, or an empty value, fails the build.
 # Get the values from the vendors' SHA256SUMS files (see .env.example).
 
-ARG GO_IMAGE=golang:1.27.5-bookworm
-ARG RUNTIME_IMAGE=debian:12.11-slim
+ARG GO_IMAGE=golang:1.27.5-trixie
+ARG RUNTIME_IMAGE=debian:13.8-slim
 
 # ---- build cryo-console (static, no cgo) -------------------------------------
 FROM ${GO_IMAGE} AS build
