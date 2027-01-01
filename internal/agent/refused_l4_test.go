@@ -482,10 +482,11 @@ func TestRefusedKeyDoesNotSurviveARestart(t *testing.T) {
 func TestRefusedKeepsBackupSchedule(t *testing.T) {
 	fakerestic.Use(t, "backup_ok")
 	fc := newFakeConsole(t)
-	// The first scheduled start comes three seconds after the agent starts: the
-	// agent is refused (about 300 ms) well before it is due.
+	// The first scheduled start comes fifteen seconds after the agent starts: the
+	// agent is refused (about 300 ms) well before it is due. Three seconds were
+	// too few on a loaded machine: the run came due before the refusal.
 	pol := fc.policy
-	pol.Policy.Schedule.StartupDelayS = 3
+	pol.Policy.Schedule.StartupDelayS = 15
 	fc.setPolicy(pol)
 	fc.leaseMode.Store(leaseGrant)
 	dir := enroll(t, fc)
@@ -515,7 +516,7 @@ func TestRefusedKeepsBackupSchedule(t *testing.T) {
 	// would answer it 401 too, and a refused agent does not knock between its
 	// probes), the backup runs against the gateway on the last policy, and its
 	// record waits in the outbox, because the run upload loop is asleep too.
-	waitFor(t, "the run to finish locally while refused", 30*time.Second, func() bool {
+	waitFor(t, "the run to finish locally while refused", 60*time.Second, func() bool {
 		n, _ := r.a.jr.OutboxDepth(context.Background())
 		return n >= 1
 	})
