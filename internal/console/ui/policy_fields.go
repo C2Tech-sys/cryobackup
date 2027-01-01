@@ -67,7 +67,6 @@ func (f pfield) name() string { return "f." + f.Path }
 
 var (
 	optModes = []pOpt{{policy.ModeInterval, "Every N minutes (interval)"}, {policy.ModeFixed, "At fixed times"}}
-	optMeter = []pOpt{{policy.MeteredDefer, "Wait for an unmetered connection"}, {policy.MeteredAllow, "Back up on metered connections"}}
 )
 
 var presetLabels = []pOpt{
@@ -100,14 +99,6 @@ var policySections = []psection{
 		{Path: "schedule.retries.cap_s", Label: "Longest retry delay", Unit: "seconds", Kind: pInt, Adv: true},
 		{Path: "schedule.lock_wait_s", Label: "Wait for a repository lock", Unit: "seconds", Kind: pInt, Adv: true, Help: "0 to 3600. A longer exclusive lock defers the run."},
 		{Path: "schedule.max_runtime_hours", Label: "Cancel a run after", Unit: "hours", Kind: pInt, Adv: true, Help: "1 to 168."},
-	}},
-	{Key: "conditions", Title: "Start conditions", Lead: "Conditions delay a due run and record why; after the run-anyway time it starts regardless.", Fields: []pfield{
-		{Path: "conditions.battery_floor_pct", Label: "Battery floor", Unit: "percent", Kind: pInt, Help: "0 means no floor; on AC power the floor does not apply."},
-		{Path: "conditions.metered", Label: "Metered connections", Kind: pSelect, Opts: optMeter},
-		{Path: "conditions.vpn_required", Label: "Require a VPN", Kind: pBool},
-		{Path: "conditions.idle_only", Label: "Only while the user is idle", Kind: pBool},
-		{Path: "conditions.run_anyway_after_minutes", Label: "Run anyway after", Unit: "minutes of delay", Kind: pInt, Help: "0 means conditions may delay a run forever."},
-		{Path: "conditions.wifi_ssid_block", Label: "Wi-Fi networks to avoid", Kind: pLines, Help: "One network name per line."},
 	}},
 	{Key: "selection", Title: "What is backed up", Lead: "Presets expand to folders on each device; explicit folders replace them. The published exclusion baseline is always applied.", Fields: []pfield{
 		{Path: "selection.presets", Label: "What to back up", Kind: pPresets, Help: "Choose at least one, or list folders below."},
@@ -192,6 +183,20 @@ var extraLabels = map[string]string{
 	"retention.rules.keep_weekly": "Keep weekly", "retention.rules.keep_monthly": "Keep monthly", "retention.rules.keep_yearly": "Keep yearly",
 	"selection.path_flags":         "Per-folder flags",
 	"schedule.update_window.start": "Update window start", "schedule.update_window.end": "Update window end",
+	"conditions.battery_floor_pct": "Battery floor (not used yet)", "conditions.metered": "Metered connections (not used yet)",
+	"conditions.vpn_required": "Require a VPN (not used yet)", "conditions.idle_only": "Only while the user is idle (not used yet)",
+	"conditions.run_anyway_after_minutes": "Run anyway after (not used yet)", "conditions.wifi_ssid_block": "Wi-Fi networks to avoid (not used yet)",
+}
+
+// conditionsKey is the policy section no agent acts on yet (scheduler.Plan): the pages offer no control
+// for it, because a control would promise a delay that never happens. The section stays in the document,
+// what is stored there is kept by every save, and a device override that holds one is shown as a row
+// without a button. When the agent evaluates conditions, the section goes back into policySections.
+const conditionsKey = "conditions"
+
+// isCondition says a document path belongs to the start conditions.
+func isCondition(path string) bool {
+	return path == conditionsKey || strings.HasPrefix(path, conditionsKey+".")
 }
 
 // labelOf is the human label of a document path, falling back to the path.
@@ -211,6 +216,9 @@ func sectionTitle(key string) string {
 		if s.Key == key {
 			return s.Title
 		}
+	}
+	if key == conditionsKey {
+		return "Start conditions"
 	}
 	return key
 }

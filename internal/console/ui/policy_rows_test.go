@@ -31,9 +31,9 @@ func TestPLQValueWords(t *testing.T) {
 	t.Parallel()
 	cases := []struct{ name, path, doc, want string }{
 		{"bool true", "schedule.catchup", `{"schedule":{"catchup":true}}`, "On"},
-		{"bool false", "conditions.vpn_required", `{"conditions":{"vpn_required":false}}`, "Off"},
+		{"bool false", "agent_permissions.allow_local_pause", `{"agent_permissions":{"allow_local_pause":false}}`, "Off"},
 		{"select", "schedule.mode", `{"schedule":{"mode":"fixed"}}`, "At fixed times"},
-		{"select other", "conditions.metered", `{"conditions":{"metered":"defer"}}`, "Wait for an unmetered connection"},
+		{"select other", "schedule.mode", `{"schedule":{"mode":"interval"}}`, "Every N minutes (interval)"},
 		{"tri null", "notification_overrides.digest_include", `{"notification_overrides":{"digest_include":null}}`, "Inherit"},
 		{"tri absent", "notification_overrides.digest_include", `{"notification_overrides":{}}`, "Inherit"},
 		{"tri true", "notification_overrides.digest_include", `{"notification_overrides":{"digest_include":true}}`, "Yes"},
@@ -70,9 +70,6 @@ func TestPLQValueWords(t *testing.T) {
 		{"retention every", "retention", `{"retention":{"rules":{"keep_hourly":-1},"keep_within":"2d"}}`, "every hourly, keep within 2d"},
 		{"retention preset with tags", "retention", `{"retention":{"preset":"90_days","keep_within":"14d","keep_tag":["legal","hr"]}}`, "90 days preset, keep within 14d, always keep tagged legal, hr"},
 		// sentinel numbers: what the field's own help text says they mean
-		{"battery floor 0", "conditions.battery_floor_pct", `{"conditions":{"battery_floor_pct":0}}`, "No floor"},
-		{"battery floor 30", "conditions.battery_floor_pct", `{"conditions":{"battery_floor_pct":30}}`, "30 percent"},
-		{"run anyway 0", "conditions.run_anyway_after_minutes", `{"conditions":{"run_anyway_after_minutes":0}}`, "Never: conditions may delay a run forever"},
 		{"memory 0", "throttle.memory_limit_mib", `{"throttle":{"memory_limit_mib":0}}`, "Automatic, from the machine's memory"},
 		{"memory -1", "throttle.memory_limit_mib", `{"throttle":{"memory_limit_mib":-1}}`, "No cap"},
 		{"memory 1024", "throttle.memory_limit_mib", `{"throttle":{"memory_limit_mib":1024}}`, "1024 MiB"},
@@ -119,8 +116,8 @@ func TestPLQValueWordsCoverTheDefaultDocument(t *testing.T) {
 			}
 		}
 	}
-	if n != 64 {
-		t.Errorf("the catalogue has %d units, the plan counts 64 (63 + schedule.update_window, ADR 0041)", n)
+	if n != 58 {
+		t.Errorf("the catalogue has %d units, want 58 (64 less the six start conditions, which no agent acts on yet)", n)
 	}
 }
 
@@ -207,7 +204,7 @@ func catalogueAdvCount() (adv int) {
 	return adv
 }
 
-// One list: every catalogue setting is a row with its own override box, the nine sections say what they hold, the page
+// One list: every catalogue setting is a row with its own override box, the eight sections say what they hold, the page
 // loads one first-party script and carries no inline script or style.
 func TestPLQPageIsOneListOfRows(t *testing.T) {
 	t.Parallel()
@@ -233,14 +230,14 @@ func TestPLQPageIsOneListOfRows(t *testing.T) {
 			}
 		}
 	}
-	if units != 64 || len(rowOpenAll.FindAllString(page, -1)) != 64 || strings.Count(page, `name="o.`) != 64 {
-		t.Errorf("rows %d, boxes %d: want 64 each", len(rowOpenAll.FindAllString(page, -1)), strings.Count(page, `name="o.`))
+	if units != 58 || len(rowOpenAll.FindAllString(page, -1)) != 58 || strings.Count(page, `name="o.`) != 58 {
+		t.Errorf("rows %d, boxes %d: want 58 each", len(rowOpenAll.FindAllString(page, -1)), strings.Count(page, `name="o.`))
 	}
 	if n := catalogueAdvCount(); n != 28 {
 		t.Errorf("the catalogue has %d advanced settings, the design counts 28", n)
 	}
-	if strings.Count(page, `<section class="polsec"`) != 9 || strings.Count(page, "All from the policy") != 9 {
-		t.Error("nine sections, each saying it is all from the policy")
+	if strings.Count(page, `<section class="polsec"`) != 8 || strings.Count(page, "All from the policy") != 8 {
+		t.Error("eight sections, each saying it is all from the policy")
 	}
 	if !sectionOpen(page, "schedule") || strings.Count(page, "<details open>") != 1 {
 		t.Error("only the schedule section starts open on a device with no override")
@@ -314,10 +311,10 @@ func TestPLQRefusedSaveKeepsWhatWasTypedAndMarksChangedRows(t *testing.T) {
 	e.signInAs("ad", "admin", nil)
 	dev := e.dev["FRONTDESK-01"]
 	e.mustPost("/ui/devices/"+dev+"/override", url.Values{"o.sla.stale_after_hours": {"1"}, "f.sla.stale_after_hours": {"36"}, "o.schedule.interval_minutes": {"1"}, "f.schedule.interval_minutes": {"360"},
-		"o.conditions.vpn_required": {"1"}, "reason": {"first"}}, 303)
+		"o.agent_permissions.allow_local_pause": {"1"}, "reason": {"first"}}, 303)
 	before := e.auditTotal()
 	// stale_after 200 over the policy's unseen_after 168 is refused; the interval box is unticked; the VPN row is as stored.
-	res, page := e.post("/ui/devices/"+dev+"/override", url.Values{"o.sla.stale_after_hours": {"1"}, "f.sla.stale_after_hours": {" 200 "}, "o.conditions.vpn_required": {"1"},
+	res, page := e.post("/ui/devices/"+dev+"/override", url.Values{"o.sla.stale_after_hours": {"1"}, "f.sla.stale_after_hours": {" 200 "}, "o.agent_permissions.allow_local_pause": {"1"},
 		"f.schedule.interval_minutes": {"999"}, "reason": {"  relax the alarm "}, "expires_at": {"2027-02-03T08:30"}}, false)
 	if res.StatusCode != 400 || e.auditTotal() != before {
 		t.Fatalf("refused save: %d, audit rows %d -> %d", res.StatusCode, before, e.auditTotal())
@@ -333,7 +330,7 @@ func TestPLQRefusedSaveKeepsWhatWasTypedAndMarksChangedRows(t *testing.T) {
 	if rowValue(t, iv, "f.schedule.interval_minutes") != "1440" {
 		t.Errorf("an unticked row shows the policy's value again, not what was typed under it: %s", iv)
 	}
-	vpn := rowHTML(t, page, "conditions.vpn_required")
+	vpn := rowHTML(t, page, "agent_permissions.allow_local_pause")
 	if !rowTicked(vpn) || strings.Contains(vpn, "data-changed") {
 		t.Errorf("a row posted as stored is not changed: %s", vpn)
 	}
@@ -341,7 +338,7 @@ func TestPLQRefusedSaveKeepsWhatWasTypedAndMarksChangedRows(t *testing.T) {
 		t.Errorf("%d rows marked changed, want 2", got)
 	}
 	mustContain(t, "form", page, `<form class="polrows" id="ov-form" method="post"`, ` data-dirty="1"`, `name="reason" type="text" maxlength="200" autocomplete="off" value="relax the alarm"`, `value="2027-02-03T08:30"`)
-	if !sectionOpen(page, "schedule") || !sectionOpen(page, "sla") || !sectionOpen(page, "conditions") {
+	if !sectionOpen(page, "schedule") || !sectionOpen(page, "sla") || !sectionOpen(page, "agent_permissions") {
 		t.Error("the sections of changed and overridden rows are open")
 	}
 }
@@ -365,8 +362,8 @@ func TestPLQRolesWithoutEditSeeTheSameListWithNoControls(t *testing.T) {
 				}
 			}
 		}
-		if n := len(rowOpenAll.FindAllString(page, -1)); n != 64 {
-			t.Errorf("%s: %d rows, want 64", role, n)
+		if n := len(rowOpenAll.FindAllString(page, -1)); n != 58 {
+			t.Errorf("%s: %d rows, want 58", role, n)
 		}
 		mustContain(t, role, page, "Setting or clearing an override needs the admin role.", "1 setting is overridden on this device.", `<div class="polrows">`, `class="ptools" hidden`)
 		max := rowHTML(t, page, "sla.max_run_hours")
@@ -570,12 +567,12 @@ func TestPLQPathFlagsHaveARowWithNoButtonAndSurviveASave(t *testing.T) {
 			owner[r.Path]++
 		}
 	}
-	if len(owner) != 65 {
-		t.Errorf("%d distinct rows, want the 64 catalogue settings and the per-folder flags", len(owner))
+	if len(owner) != 59 {
+		t.Errorf("%d distinct rows, want the 58 catalogue settings and the per-folder flags", len(owner))
 	}
 	for _, f := range dev2.Fields {
-		if f.Path == pathFlagsKey && f.Value == "{}" {
-			continue
+		if (f.Path == pathFlagsKey && f.Value == "{}") || isCondition(f.Path) {
+			continue // conditions: TestConditionsAreNotOfferedButKept
 		}
 		if owner[rowKey(f.Path)] != 1 {
 			t.Errorf("%s is covered by %d rows", f.Path, owner[rowKey(f.Path)])

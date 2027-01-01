@@ -12,6 +12,16 @@ create the -shm file next to it, and doctor says so when it cannot. On a databas
 schema version, the version the first start will migrate it to and the pending migrations, and
 reports the checks that need the new schema as NOT CHECKED.
 
+## The next console release: start conditions are no longer offered
+
+The policy editor and the device Policy tab offered start conditions (battery floor, metered connections, idle, VPN, Wi-Fi
+networks to avoid). **No agent has ever acted on them**: a due backup starts whatever they say. They are hidden until an agent does.
+
+- Nothing stored changes. A policy keeps the values it holds, and the API still accepts them.
+- A device override that holds one shows it on the device's Policy tab, marked "not used yet". **Clear all overrides** removes it.
+- If you relied on one to keep laptops from backing up on battery or on a phone's connection, it did not do that. Use the backup
+  window and the bandwidth limits for now.
+
 ## Agent 0.5.0 and console schemas 11 and 12: agents update themselves from the console (ADR 0041)
 
 Agent 0.5.0 is the first agent that can update itself from the console

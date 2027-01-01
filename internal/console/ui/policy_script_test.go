@@ -51,14 +51,14 @@ func TestPLQScriptTickEditUntick(t *testing.T) {
 	typeInto(c, '99');
 	R.stillOne = n($('ov-what').textContent.indexOf('1 unsaved change') >= 0);
 	// a second row: plural, labels listed
-	open('conditions');
-	box('conditions.vpn_required').click();
-	R.twoChanges = n($('ov-what').textContent.indexOf('2 unsaved changes') >= 0 && $('ov-what').textContent.indexOf('Require a VPN') >= 0);
-	R.onWord = n(row('conditions.vpn_required').querySelector('.onoff').textContent === 'Off');
-	var cb = $('pf-conditions-vpn_required'); cb.click();
-	R.onWordFollows = n(row('conditions.vpn_required').querySelector('.onoff').textContent === 'On');
+	open('agent_permissions');
+	box('agent_permissions.allow_local_pause').click();
+	R.twoChanges = n($('ov-what').textContent.indexOf('2 unsaved changes') >= 0 && $('ov-what').textContent.indexOf('Allow Pause') >= 0);
+	R.onWord = n(row('agent_permissions.allow_local_pause').querySelector('.onoff').textContent === 'Off');
+	var cb = $('pf-agent_permissions-allow_local_pause'); cb.click();
+	R.onWordFollows = n(row('agent_permissions.allow_local_pause').querySelector('.onoff').textContent === 'On');
 	// untick both: nothing differs from the page as served, the bar goes
-	b.click(); box('conditions.vpn_required').click();
+	b.click(); box('agent_permissions.allow_local_pause').click();
 	R.barHiddenAgain = n(!shown(bar));
 	R.reasonNotRequired = n(!$('ov-reason').required);
 	R.chipsFollow = n($('sec-sla').querySelector('.chip').hidden && !$('sec-sla').querySelector('.note').hidden);
@@ -124,7 +124,7 @@ func TestPLQScriptClearAllMarksRowsAndSearchAndFilterWork(t *testing.T) {
 	R.advOpenByFilter = n(maxRow.closest('details.adv2').open && $('sec-sla').querySelector('details').open);
 	R.emptySectionsHidden = n(!shown($('sec-retention')));
 	$('pol-all').click();
-	R.allBack = n(visibleRows() === 64 && $('pol-all').getAttribute('aria-pressed') === 'true');
+	R.allBack = n(visibleRows() === 58 && $('pol-all').getAttribute('aria-pressed') === 'true');
 	R.restored = n([].map.call(root.querySelectorAll('.polsec > details'), function (d) { return d.open; }).join() === openBefore);
 	// search: the shadow-copy rows only, Advanced open; empty again restores
 	var q = $('pol-q'); typeInto(q, 'vss');
@@ -134,7 +134,7 @@ func TestPLQScriptClearAllMarksRowsAndSearchAndFilterWork(t *testing.T) {
 	typeInto(q, 'zzzz-no-such');
 	R.noMatch = n(visibleRows() === 0 && shown($('pol-none')) && $('pol-none').textContent === 'No setting matches.');
 	typeInto(q, '');
-	R.searchRestored = n(visibleRows() === 64 && !$('sec-selection').querySelector('details').open && !shown($('pol-none')));
+	R.searchRestored = n(visibleRows() === 58 && !$('sec-selection').querySelector('details').open && !shown($('pol-none')));
 	// open all / close all
 	$('pol-open').click();
 	R.openAll = n([].every.call(root.querySelectorAll('.polsec > details'), function (d) { return d.open; }) && $('pol-open').textContent === 'Close all sections');
@@ -193,23 +193,23 @@ func TestPLQScriptEnterOnTheBoxAndBackForward(t *testing.T) {
 	b.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
 	R.enterToggledBack = n(!b.checked && !shown(bar));
 	// Back/forward: the browser restores a tick without any event; pageshow must make the bar say so
-	var b2 = box('conditions.vpn_required');
+	var b2 = box('agent_permissions.allow_local_pause');
 	b2.checked = true;
 	window.dispatchEvent(new Event('pageshow'));
-	R.restoredTick = n(shown(bar) && $('ov-what').textContent.indexOf('1 unsaved change') >= 0 && $('ov-what').textContent.indexOf('Require a VPN') >= 0);
+	R.restoredTick = n(shown(bar) && $('ov-what').textContent.indexOf('1 unsaved change') >= 0 && $('ov-what').textContent.indexOf('Allow Pause') >= 0);
 	R.restoredRequired = n($('ov-reason').required);
 	b2.checked = false;
 	window.dispatchEvent(new Event('pageshow'));
 	R.restoredBack = n(!shown(bar));
 	// the same for text the browser put back into a ticked row
 	b2.click();
-	var t = $('pf-conditions-metered'), sel = t;
-	box('conditions.metered').click();
+	var t = $('pf-notification_overrides-digest_include'), sel = t;
+	box('notification_overrides.digest_include').click();
 	sel.selectedIndex = 1;
 	window.dispatchEvent(new Event('pageshow'));
-	R.selectChange = n($('ov-what').textContent.indexOf('Metered connections') >= 0);
+	R.selectChange = n($('ov-what').textContent.indexOf('Include in the digest') >= 0);
 	// schedule type: ticking and changing it dims Interval or Fixed times
-	box('conditions.metered').click(); b2.click();
+	box('notification_overrides.digest_include').click(); b2.click();
 	var mode = box('schedule.mode');
 	R.startsDim = n(row('schedule.fixed_times').classList.contains('off') && !row('schedule.interval_minutes').classList.contains('off'));
 	mode.click();

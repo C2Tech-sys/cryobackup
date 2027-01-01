@@ -296,15 +296,15 @@ func TestW2ANewPolicyAndDelete(t *testing.T) {
 	form := e.editorForm(e.policyByName("Default").ID)
 	form.Set("name", "Laptops")
 	form.Set("description", "Battery aware")
-	form.Set("f.conditions.battery_floor_pct", "30")
+	form.Set("f.schedule.startup_delay_s", "31")
 	before := e.auditTotal()
 	res, body := e.post("/ui/policies", form, false)
 	if res.StatusCode != 303 || !strings.HasSuffix(res.Header.Get("Location"), "?saved=created") {
 		t.Fatalf("create: %d %s", res.StatusCode, body[:min(len(body), 300)])
 	}
 	tpl := e.policyByName("Laptops")
-	if tpl.Scope != "template" || !strings.Contains(string(tpl.Sections["conditions"]), "30") || string(tpl.Sections["maintenance"]) != "{}" {
-		t.Fatalf("stored template: %s %s", tpl.Scope, tpl.Sections["conditions"])
+	if tpl.Scope != "template" || !strings.Contains(string(tpl.Sections["schedule"]), "31") || string(tpl.Sections["maintenance"]) != "{}" {
+		t.Fatalf("stored template: %s %s", tpl.Scope, tpl.Sections["schedule"])
 	}
 	if len(e.auditRows("policy.create", tpl.ID)) != 1 || e.auditTotal() != before+1 {
 		t.Fatal("create must write exactly one audit row")
