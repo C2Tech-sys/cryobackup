@@ -1,9 +1,9 @@
 name: ci
 # Minutes policy (2026-10-29): the org's free Actions allowance was at 90 %,
 # and Windows minutes bill at double rate. Pull requests therefore run the
-# Linux race tests + cross-compile only; the Windows race tests, the fuzzers,
-# the MSI install smoke and the self-update test run on pushes to main (and on
-# demand via workflow_dispatch). Superseded runs on the same branch are cancelled.
+# Linux race tests, the image build and the cross-compile only; the Windows race
+# tests, the fuzzers, the MSI install smoke and the self-update test run on pushes
+# to main (and on demand via workflow_dispatch). Superseded runs on the same branch are cancelled.
 #
 # The race runs switch off checkptr (pointer checks that -race turns on) in the
 # SQLite library (modernc.org) only: it is C translated to Go and the checks cost
@@ -73,6 +73,33 @@ jobs:
           name: fuzz-crashers
           path: internal/*/testdata/fuzz/
           if-no-files-found: ignore
+  # The compose images, built for real from the values in .env.example and started
+  # once: a base image, a package name or a checksum that no longer works fails
+  # here and not on an operator's host. Nothing is pushed anywhere.
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE: docker compose --env-file deploy/compose/.env.example -f deploy/compose/docker-compose.yml --profile lab
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the console, gateway and lab MinIO images
+        run: $COMPOSE build console gateway minio
+      - name: Start every program in them once
+        run: |
+          set -eu
+          run() { docker run --rm --entrypoint "$2" "cryobackup/$1:dev" "${@:3}"; }
+          for i in console gateway minio-lab; do
+            echo "== $i"
+            run "$i" cat /etc/os-release | grep PRETTY_NAME
+            test "$(run "$i" id -u)" != 0
+          done
+          run console cryo-console version
+          run console restic version
+          run console rclone version
+          run gateway rclone version
+          run minio-lab minio --version
+          run minio-lab mc --version
   cross:
     runs-on: ubuntu-latest
     needs: test
