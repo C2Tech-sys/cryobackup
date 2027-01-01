@@ -7,7 +7,7 @@
 # of the release archive you pass in (RCLONE_SHA256, from rclone's SHA256SUMS; see
 # .env.example). A mismatch, or an empty value, fails the build.
 
-ARG RUNTIME_IMAGE=debian:12.11-slim
+ARG RUNTIME_IMAGE=debian:13.8-slim
 
 FROM ${RUNTIME_IMAGE} AS tools
 ARG RCLONE_VERSION=1.75.1

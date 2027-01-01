@@ -35,8 +35,8 @@ services:
       context: ../..
       dockerfile: deploy/compose/console.Dockerfile
       args:
-        GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-bookworm}
-        RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:12.11-slim}
+        GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-trixie}
+        RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:13.8-slim}
         RESTIC_VERSION: ${RESTIC_VERSION:-0.19.1}
         RESTIC_SHA256: ${RESTIC_SHA256:?set RESTIC_SHA256 in .env (see .env.example)}
         RCLONE_VERSION: ${RCLONE_VERSION:-1.75.1}
@@ -93,7 +93,7 @@ services:
       context: .
       dockerfile: gateway.Dockerfile
       args:
-        RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:12.11-slim}
+        RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:13.8-slim}
         RCLONE_VERSION: ${RCLONE_VERSION:-1.75.1}
         RCLONE_SHA256: ${RCLONE_SHA256:?set RCLONE_SHA256 in .env (see .env.example)}
     command:
@@ -155,8 +155,8 @@ services:
       context: ../..
       dockerfile: deploy/compose/console.Dockerfile
       args:
-        GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-bookworm}
-        RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:12.11-slim}
+        GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-trixie}
+        RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:13.8-slim}
         RESTIC_VERSION: ${RESTIC_VERSION:-0.19.1}
         RESTIC_SHA256: ${RESTIC_SHA256:?set RESTIC_SHA256 in .env (see .env.example)}
         RCLONE_VERSION: ${RCLONE_VERSION:-1.75.1}
@@ -226,8 +226,8 @@ services:
       context: .
       dockerfile: minio.Dockerfile
       args:
-        GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-bookworm}
-        RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:12.11-slim}
+        GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-trixie}
+        RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:13.8-slim}
         MINIO_MODULE_VERSION: ${MINIO_MODULE_VERSION:-v0.0.0-20250907161309-07c3a429bfed}
         MC_MODULE_VERSION: ${MC_MODULE_VERSION:-v0.0.0-20250813083541-7394ce0dd2a8}
     command:
