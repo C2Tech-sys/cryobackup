@@ -5,10 +5,10 @@ shares. Tickets P1-T6 (this directory's server side) and M1 (installer, RMM scri
 
 | path | what it is |
 | --- | --- |
-| [`compose/`](compose/) | The reference stack: console, rclone gateway, maintenance worker, and an optional MinIO for a lab (`--profile lab`). Dockerfiles with pinned, hash-verified restic and rclone; `.env.example`, `rclone.conf.example`, `config.example.json`. Start here. |
+| [`compose/`](compose/) | The reference stack: console, rclone gateway, maintenance worker, and an optional S3 target for a lab (`--profile lab`). Dockerfiles with pinned, hash-verified restic and rclone; `.env.example`, `rclone.conf.example`, `config.example.json`. Start here. |
 | [`systemd/`](systemd/) | The same three processes as units, for a host without Docker. |
 | [`rclone/`](rclone/) | The gateway recipe: [`gateway-flags.md`](rclone/gateway-flags.md) (every flag and why), [`tls.md`](rclone/tls.md) (certificates, rotation), and [`append-only-test.sh`](rclone/append-only-test.sh), the L-APPEND-1 release gate. |
-| `../test/lab/` | The M0 lab procedure, the gateway smoke check and the MinIO notes. |
+| `../test/lab/` | The M0 lab procedure, the gateway smoke check and the lab S3 target. |
 | (later) | WiX installer sources and RMM deployment scripts arrive with M1. |
 
 ## The shape of a deployment

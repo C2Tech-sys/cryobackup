@@ -59,7 +59,7 @@ The gateway credential holds get, put and list under the prefix and delete on
 non-current versions only after N days. This is recovery, not immutability: Object Lock
 governance is M9 (L-GOV-1). Details and the policy template are in
 [`../compose/README.md`](../compose/README.md) and
-[`../compose/minio-init.sh`](../compose/minio-init.sh).
+[`../compose/s3-init.sh`](../compose/s3-init.sh).
 
 ## What the gateway does not do
 

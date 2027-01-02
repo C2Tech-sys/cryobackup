@@ -1,8 +1,8 @@
 # ADR 0049 - Versity S3 Gateway as the lab S3 target
 
-**Date:** 2027-01-01 - **Status:** Proposed - **Decider:** the operator, recorded by the foreman
+**Date:** 2027-01-01 - **Status:** Accepted (operator, 2027-01-01) - **Decider:** the operator, recorded by the foreman
 
-Would replace MinIO in the compose profile `lab`. Production storage is not affected.
+Replaces MinIO in the compose profile `lab`. Production storage is not affected.
 
 ## Decision
 
@@ -33,12 +33,14 @@ Version 1.12.0 built with Go 1.27.5, on a lab VM, over plain HTTP on loopback. A
   and a restore. `forget` is refused there, and works with `prune` as the admin user.
 - Users, policy and versions survive a restart.
 
-Not tested: the compose stack itself, TLS, Object Lock, and power loss (`--fsync` is off by default).
+`test/lab/s3-rules.py` keeps these checks, and CI runs it against the compose lab on every change.
+
+Not tested: TLS, Object Lock, and power loss (`--fsync` is off by default).
 
 ## Consequences
 
-- Permissions become one bucket policy that names both users, instead of one policy per user. The setup script, its tests,
-  `.env.example`, the compose README and `test/lab/minio-lab.md` change with it.
+- Permissions become one bucket policy that names both users, instead of one policy per user. At a provider with
+  per-user policies, `s3-init.sh` stays usable as a template without its `Principal` lines.
 - Lifecycle rules are not supported (`501 NotImplemented`). The lab never turned one on, but the expiry of old versions
   that production may use can no longer be tried there.
 - Existing lab volumes are not carried over: the lab bucket starts empty.

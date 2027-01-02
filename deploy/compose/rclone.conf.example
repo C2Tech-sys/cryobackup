@@ -23,8 +23,8 @@
 # repository (restic init through rclone's Mkdir). Without it rclone first sends
 # CreateBucket for a bucket that already exists, and Wasabi answers a region-specific
 # endpoint with 400 IllegalLocationConstraintException, so every enrollment fails with
-# 503 (`restic could not reach the storage`, class storage). MinIO accepts the probe,
-# which is why the lab did not show it. Found on the first production install, 2026-10-30.
+# 503 (`restic could not reach the storage`, class storage). The MinIO the lab ran
+# then accepted the probe, so the lab did not show it. Found on the first production install, 2026-10-30.
 #
 # Replace every <placeholder>. Nothing here is a real credential.
 
@@ -75,18 +75,18 @@ no_check_bucket = true
 #   region = <region>
 #   (omit endpoint)
 #
-# MinIO or another S3-compatible server (the lab profile uses the keys of .env):
-#   provider = Minio
-#   endpoint = http://minio:9000
+# The lab profile (Versity S3 Gateway, with the keys of .env), or another S3-compatible server:
+#   provider = Other
+#   endpoint = http://s3:9000
+#   region = us-east-1
 #   access_key_id = <LAB_GATEWAY_ACCESS_KEY or LAB_ADMIN_ACCESS_KEY>
 #   secret_access_key = <LAB_GATEWAY_SECRET_KEY or LAB_ADMIN_SECRET_KEY>
-#   (no region needed)
 #
 # Scoping the gateway key at the provider (REQUIRED together with bucket versioning):
 # allow GetObject, PutObject and ListBucket on <bucket>/<prefix>/*, and DeleteObject only on
 # <bucket>/<prefix>/*/locks/* (restic removes its own lock files; engine 3.4); never
 # DeleteObjectVersion, lifecycle, versioning or governance-bypass rights.
-# The lab profile's minio-init.sh creates exactly that policy; read it as a template.
+# The lab profile's s3-init.sh creates exactly that policy; read it as a template.
 #
 # Object Lock governance: the maintenance remote would add --s3-bypass-governance-retention
 # through restic's rclone.args (architecture 7.3 step 10). Not enabled in v0; gated on L-GOV-1.

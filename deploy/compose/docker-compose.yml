@@ -3,11 +3,11 @@
 #   console      cryo-console serve        agent API (public), admin UI (loopback or mesh); holds NO storage credential
 #   gateway      rclone serve restic       append-only, private repos, TLS >= 1.2; holds only the GATEWAY credential
 #   maintenance  cryo-console maintain     admin path + scheduler; holds the ADMIN credential and the master key
-#   minio, minio-init                      lab only (profile "lab"): a throw-away S3 target with split credentials
+#   s3, s3-init                            lab only (profile "lab"): a throw-away S3 target with split credentials
 #
 # Every value comes from .env (copy .env.example). Nothing here is specific to an
 # installation. Run `docker compose config` to see the resolved file; the stack is
-# started with `docker compose up -d` (add `--profile lab` for MinIO).
+# started with `docker compose up -d` (add `--profile lab` for the lab S3 target).
 #
 # Trust boundary (architecture 8.1): the gateway and the maintenance worker use
 # DIFFERENT rclone.conf files. The gateway's file holds the [store] remote only;
@@ -138,7 +138,7 @@ services:
     depends_on:
       console:
         condition: service_healthy
-      minio-init:
+      s3-init:
         condition: service_completed_successfully
         required: false
     healthcheck:
@@ -216,53 +216,57 @@ services:
 
   # ---- lab profile: a throw-away S3 target. Production composes omit it. ----
 
-  minio:
+  s3:
     profiles:
       - lab
-    # MinIO no longer publishes images or binaries (community edition: source only, archived
-    # upstream), so the lab builds the last pinned release from the Go module proxy.
-    image: ${MINIO_LAB_IMAGE:-cryobackup/minio-lab}:${CRYO_VERSION:-dev}
+    # Versity S3 Gateway, built at the pinned release from the Go module proxy (ADR 0049).
+    image: ${S3_LAB_IMAGE:-cryobackup/s3-lab}:${CRYO_VERSION:-dev}
     build:
       context: .
-      dockerfile: minio.Dockerfile
+      dockerfile: s3-lab.Dockerfile
       args:
         GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-trixie}
         RUNTIME_IMAGE: ${RUNTIME_IMAGE:-debian:13.8-slim}
-        MINIO_MODULE_VERSION: ${MINIO_MODULE_VERSION:-v0.0.0-20250907161309-07c3a429bfed}
-        MC_MODULE_VERSION: ${MC_MODULE_VERSION:-v0.0.0-20250813083541-7394ce0dd2a8}
+        VERSITY_VERSION: ${VERSITY_VERSION:-v1.12.0}
     command:
-      - server
-      - /data
-      - --console-address
-      - ":9001"
+      - --port
+      - ":9000"
+      - --health
+      - /healthz
+      - --iam-dir
+      - /data/iam
+      - --quiet
+      - posix
+      - --versioning-dir
+      - /data/versions
+      - /data/buckets
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+      ROOT_ACCESS_KEY_ID: ${LAB_ROOT_ACCESS_KEY:-}
+      ROOT_SECRET_ACCESS_KEY: ${LAB_ROOT_SECRET_KEY:-}
     restart: unless-stopped
     ports:
-      - "${MINIO_BIND:-127.0.0.1}:${MINIO_API_PORT:-9000}:9000"
-      - "${MINIO_BIND:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "${LAB_S3_BIND:-127.0.0.1}:${LAB_S3_PORT:-9000}:9000"
     volumes:
-      - minio-data:/data
+      - s3-data:/data
     healthcheck:
-      # MinIO's documented liveness endpoint (no credentials needed).
-      test: ["CMD", "curl", "-fsS", "--max-time", "5", "http://127.0.0.1:9000/minio/health/live"]
+      # The --health endpoint above (no credentials needed).
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "http://127.0.0.1:9000/healthz"]
       interval: 15s
       timeout: 10s
       retries: 5
       start_period: 15s
 
-  minio-init:
+  s3-init:
     profiles:
       - lab
-    # The same image as minio: it carries mc as well.
-    image: ${MINIO_LAB_IMAGE:-cryobackup/minio-lab}:${CRYO_VERSION:-dev}
+    # The same image as s3: it carries versitygw (for its admin commands) and curl.
+    image: ${S3_LAB_IMAGE:-cryobackup/s3-lab}:${CRYO_VERSION:-dev}
     entrypoint:
       - /bin/sh
-      - /minio-init.sh
+      - /s3-init.sh
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+      LAB_ROOT_ACCESS_KEY: ${LAB_ROOT_ACCESS_KEY:-}
+      LAB_ROOT_SECRET_KEY: ${LAB_ROOT_SECRET_KEY:-}
       BUCKET: ${BUCKET:?set BUCKET in .env}
       PREFIX: ${PREFIX:-}
       LAB_GATEWAY_ACCESS_KEY: ${LAB_GATEWAY_ACCESS_KEY:-}
@@ -271,13 +275,13 @@ services:
       LAB_ADMIN_SECRET_KEY: ${LAB_ADMIN_SECRET_KEY:-}
     restart: "no"
     depends_on:
-      minio:
+      s3:
         condition: service_healthy
     volumes:
-      - ./minio-init.sh:/minio-init.sh:ro
+      - ./s3-init.sh:/s3-init.sh:ro
     healthcheck:
-      # The script touches this file as its last step.
-      test: ["CMD", "test", "-f", "/tmp/minio-init.done"]
+      # A one-shot: it is healthy while it runs, and its exit code is the result.
+      test: ["CMD", "true"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -288,4 +292,4 @@ volumes:
   # Agent releases (M11) only; never restore data (ADR 0008). Nothing uses it in M1.
   artifacts:
   adminpath:
-  minio-data:
+  s3-data:

@@ -9,32 +9,47 @@ import (
 
 // The gateway credential must not be able to defeat bucket versioning (security
 // review of 5f4a72c; Phase 0: "append-only + versioning/lifecycle, not
-// immutability"). These tests parse the policy out of minio-init.sh, the template
+// immutability"). These tests parse the policy out of s3-init.sh, the template
 // production policies copy, and check the versioning and documentation rules.
 
-// scriptPolicy extracts the JSON heredoc written to /tmp/<file> by minio-init.sh and
-// expands its shell variables with sample values.
-func scriptPolicy(t *testing.T, script, file string) map[string]any {
+const (
+	gatewayUser = "gw"
+	adminUser   = "adm"
+)
+
+// scriptPolicy extracts the bucket policy s3-init.sh writes, expands its shell variables with
+// sample values and returns the statements of each user.
+func scriptPolicy(t *testing.T, script string) map[string][]map[string]any {
 	t.Helper()
-	re := regexp.MustCompile(`(?s)cat > /tmp/` + regexp.QuoteMeta(file) + ` <<EOF\n(.*?)\nEOF\n`)
-	m := re.FindStringSubmatch(script)
+	m := regexp.MustCompile(`(?s)cat > "\$TMP/policy\.json" <<EOF\n(.*?)\nEOF\n`).FindStringSubmatch(script)
 	if m == nil {
-		t.Fatalf("minio-init.sh has no heredoc for %s", file)
+		t.Fatal("s3-init.sh has no heredoc for policy.json")
 	}
 	body := strings.NewReplacer(
 		"$LISTPFX", `"pfx", "pfx/*"`,
 		"$OBJECTS", "arn:aws:s3:::bkt/pfx/*",
 		"$LOCKS", "arn:aws:s3:::bkt/pfx/*/locks/*",
 		"$BUCKET", "bkt",
+		"$LAB_GATEWAY_ACCESS_KEY", gatewayUser,
+		"$LAB_ADMIN_ACCESS_KEY", adminUser,
 	).Replace(m[1])
 	if strings.Contains(body, "$") {
-		t.Fatalf("%s: unexpanded variable in policy:\n%s", file, body)
+		t.Fatalf("unexpanded variable in the policy:\n%s", body)
 	}
-	var doc map[string]any
+	var doc struct{ Statement []map[string]any }
 	if err := json.Unmarshal([]byte(body), &doc); err != nil {
-		t.Fatalf("%s is not valid JSON after expansion: %v\n%s", file, err, body)
+		t.Fatalf("the policy is not valid JSON after expansion: %v\n%s", err, body)
 	}
-	return doc
+	out := map[string][]map[string]any{}
+	for i, st := range doc.Statement {
+		who, _ := st["Principal"].(map[string]any)
+		names := stringList(t, who["AWS"])
+		if len(who) != 1 || len(names) != 1 || (names[0] != gatewayUser && names[0] != adminUser) {
+			t.Fatalf("statement %d: principal %v, want exactly one of the two lab users", i, st["Principal"])
+		}
+		out[names[0]] = append(out[names[0]], st)
+	}
+	return out
 }
 
 func stringList(t *testing.T, v any) []string {
@@ -58,19 +73,17 @@ func stringList(t *testing.T, v any) []string {
 }
 
 func TestGatewayPolicyHasNoVersionOrLifecycleRights(t *testing.T) {
-	script := readDeploy(t, "compose", "minio-init.sh")
-	pol := scriptPolicy(t, script, "cryo-gateway.json")
+	pol := scriptPolicy(t, readDeploy(t, "compose", "s3-init.sh"))
 	allowed := map[string]bool{
 		"s3:GetBucketLocation": true, "s3:ListBucket": true, "s3:GetObject": true,
 		"s3:PutObject": true, "s3:DeleteObject": true,
 	}
 	forbidden := []string{"s3:DeleteObjectVersion", "s3:PutLifecycleConfiguration", "s3:PutBucketVersioning", "s3:BypassGovernanceRetention"}
-	stmts, _ := pol["Statement"].([]any)
+	stmts := pol[gatewayUser]
 	if len(stmts) == 0 {
 		t.Fatal("gateway policy has no statements")
 	}
-	for i, s := range stmts {
-		st := s.(map[string]any)
+	for i, st := range stmts {
 		if st["Effect"] != "Allow" {
 			t.Errorf("statement %d: effect %v (the template is allow-only)", i, st["Effect"])
 		}
@@ -100,28 +113,31 @@ func TestGatewayPolicyHasNoVersionOrLifecycleRights(t *testing.T) {
 		}
 	}
 	// the admin policy is where those rights live
-	admin := scriptPolicy(t, script, "cryo-admin.json")
-	as := admin["Statement"].([]any)[0].(map[string]any)
-	if got := stringList(t, as["Action"]); len(got) != 1 || got[0] != "s3:*" {
+	admin := pol[adminUser]
+	if len(admin) != 1 {
+		t.Fatalf("the admin user has %d statements, want 1", len(admin))
+	}
+	if got := stringList(t, admin[0]["Action"]); len(got) != 1 || got[0] != "s3:*" {
 		t.Errorf("admin policy actions = %v, want [s3:*]", got)
 	}
 }
 
-func TestMinioInitEnablesVersioningBeforePolicies(t *testing.T) {
-	script := readDeploy(t, "compose", "minio-init.sh")
-	mb := strings.Index(script, `mc mb --ignore-existing "$ALIAS/$BUCKET"`)
-	ver := strings.Index(script, `mc version enable "$ALIAS/$BUCKET"`)
-	pol := strings.Index(script, "mc admin policy create")
-	if mb < 0 || ver < 0 || pol < 0 || !(mb < ver && ver < pol) {
-		t.Fatalf("order wrong: mc mb %d, mc version enable %d, policy create %d", mb, ver, pol)
+func TestS3InitEnablesVersioningBeforePolicy(t *testing.T) {
+	script := readDeploy(t, "compose", "s3-init.sh")
+	mb := strings.Index(script, `must "creating the bucket"`)
+	ver := strings.Index(script, `must "enabling versioning" PUT "/$BUCKET?versioning="`)
+	read := strings.Index(script, `grep -q '<Status>Enabled</Status>' "$TMP/answer"`)
+	pol := strings.Index(script, `must "setting the bucket policy"`)
+	if mb < 0 || !(mb < ver && ver < read && read < pol) {
+		t.Fatalf("order wrong: bucket %d, versioning %d, read back %d, policy %d", mb, ver, read, pol)
 	}
-	// a failure to enable versioning must stop the script (set -eu, no `|| true`)
-	line := script[ver : ver+strings.Index(script[ver:], "\n")]
+	// "must" stops the script on a failure; nothing on that line may swallow it
+	line, _, _ := strings.Cut(script[ver:], "\n")
 	if strings.Contains(line, "||") {
 		t.Errorf("versioning failure is swallowed: %s", line)
 	}
-	if !strings.Contains(script, "mc ilm rule add --noncurrent-expire-days") {
-		t.Error("minio-init.sh has no non-current-version lifecycle example")
+	if !strings.Contains(script, "NoncurrentVersionExpiration") {
+		t.Error("s3-init.sh has no non-current-version lifecycle example")
 	}
 }
 

@@ -1,7 +1,7 @@
 # Compose reference stack
 
 One `docker compose up` gives a working server side: the console, the rclone
-gateway and the maintenance worker, plus an optional throw-away MinIO for a lab.
+gateway and the maintenance worker, plus an optional throw-away S3 target for a lab.
 The file is `docker-compose.yml`; it is meant to be read and, if you already run a
 stack, to be dropped into it as a fragment. Everything configurable is a variable
 in `.env` (start from `.env.example`). Nothing in it is specific to an installation.
@@ -15,7 +15,7 @@ Requires Docker Engine with Compose v2.20 or later (`depends_on.required`).
 | `console` | `cryo-console serve` | the database (rw), the master key (ro), the htpasswd (rw), TLS for the agent listener | **no storage credential**, no `rclone.conf` |
 | `gateway` | `rclone serve restic --append-only --private-repos` | the **gateway** storage credential (`[store]` only), the htpasswd (**ro**), TLS | the admin credential, the master key, the database |
 | `maintenance` | `cryo-console maintain --loop` | the **admin** storage credential (`[admin]` only), the master key (ro), the database (rw), the admin-path socket | any inbound port |
-| `minio`, `minio-init` | lab only (`--profile lab`) | a throw-away S3 store with a gateway user and an admin user; one locally built image (`minio.Dockerfile`) | n/a |
+| `s3`, `s3-init` | lab only (`--profile lab`) | a throw-away S3 store with a gateway user and an admin user; one locally built image (`s3-lab.Dockerfile`) | n/a |
 
 The trust boundary is architecture §8.1. Two consequences are enforced by this file:
 
@@ -48,7 +48,7 @@ key cannot remove one. Enable it on the production bucket before the first backu
 | Wasabi | Console, bucket Settings, Versioning, Enable; or the same `put-bucket-versioning` call with `--endpoint-url https://s3.<region>.wasabisys.com` |
 | Backblaze B2 | Versions are always kept; set the bucket lifecycle to "Keep all versions", or to remove old versions only after N days, never "keep only the last version". **UNCERTAIN:** a B2 application key cannot allow delete on `locks/` alone; verify in the lab what the gateway key needs |
 | IDrive e2 | e2 console, bucket Settings, Versioning, Enable (or `put-bucket-versioning` against your e2 endpoint) |
-| MinIO | `mc version enable <alias>/<bucket>` (the lab profile does this in `minio-init.sh`) |
+| MinIO | `mc version enable <alias>/<bucket>` |
 
 Rules that go with it:
 
@@ -58,7 +58,7 @@ Rules that go with it:
   the bucket limited to the prefix, and delete on
   `<prefix>/*/locks/*`. It must not hold `s3:DeleteObjectVersion`,
   `s3:PutLifecycleConfiguration`, `s3:PutBucketVersioning` or
-  `s3:BypassGovernanceRetention`. `minio-init.sh` is the policy template, and a test
+  `s3:BypassGovernanceRetention`. `s3-init.sh` is the policy template, and a test
   (`TestGatewayPolicyHasNoVersionOrLifecycleRights`) pins it.
 * Only the **admin** credential (the maintenance worker) may hold lifecycle and
   version-delete rights. Expire non-current versions only after N days, chosen longer
@@ -279,37 +279,37 @@ to clear the warning, turn admin TLS on as above.
 Plain HTTP on a mesh address is acceptable only while the mesh encrypts every hop. TLS adds the
 `Secure` cookie flag and takes that dependency away.
 
-## Lab profile (MinIO)
+## Lab profile (Versity S3 Gateway)
 
-MinIO's community edition is source only and its upstream repository
-(<https://github.com/minio/minio>) is archived: no pre-compiled binaries are published and the
-project's container images can no longer be pulled. The lab therefore builds the last pinned
-releases from the Go module proxy (`minio.Dockerfile`, the pseudo-versions in `.env.example`,
-verified against sum.golang.org) into one local image, `MINIO_LAB_IMAGE`, used by both `minio`
-and `minio-init`. This is a lab fixture, never a production target (production uses a real
-provider with bucket versioning, above). A maintained lab target is an M5 decision.
+The lab's S3 target is [Versity S3 Gateway](https://github.com/versity/versitygw) (ADR 0049), built
+from the Go module proxy at the release `VERSITY_VERSION` pins, verified against sum.golang.org,
+into one local image, `S3_LAB_IMAGE`, used by both `s3` and `s3-init`. This is a lab fixture,
+never a production target (production uses a real provider with bucket versioning, above).
 
 ```sh
-docker compose --profile lab build     # compiles minio and mc from source; a few minutes the first time
+docker compose --profile lab build     # compiles versitygw from source; a few minutes the first time
 docker compose --profile lab up -d
 ```
 
-`minio` is healthy when `http://127.0.0.1:9000/minio/health/live` answers (checked inside the
-container). The `server` command still accepts `--console-address` at the pinned release (it is
-in `cmd/server-main.go` of the module), so the embedded console stays on `MINIO_CONSOLE_PORT`;
-nothing in the lab depends on it. To inspect the store use `mc`, which is in the image (see
-[`../../test/lab/minio-lab.md`](../../test/lab/minio-lab.md)).
+`s3` is healthy when `http://127.0.0.1:9000/healthz` answers (checked inside the container).
+It has no lifecycle rules, so the expiry of old versions cannot be rehearsed in the lab.
 
-`minio-init` creates the bucket with versioning enabled and two users (policies in
-[`minio-init.sh`](minio-init.sh)): the **gateway** user may get, put and list under
+`s3-init` creates the bucket with versioning enabled and two users (policy in
+[`s3-init.sh`](s3-init.sh)): the **gateway** user may get, put and list under
 the prefix and delete only lock files (it can overwrite, which versioning makes
 recoverable; it cannot delete a version or change lifecycle or versioning); the
 **admin** user may do everything in the bucket. Put the lab keys from `.env` into the two rclone files with
-`provider = Minio` and `endpoint = http://minio:9000`. A lab host that already uses
+`provider = Other`, `endpoint = http://s3:9000` and `region = us-east-1`. A lab host that already uses
 9443 sets `GATEWAY_PORT=8000` (any free port works; the value is used on both sides of
-the mapping). The MinIO ports bind to `127.0.0.1` by default. See
-[`../../test/lab/`](../../test/lab/) for the M0 lab procedure and the smoke checks.
-Production composes simply omit the profile.
+the mapping). The S3 port binds to `127.0.0.1` by default.
+[`../../test/lab/s3-rules.py`](../../test/lab/s3-rules.py) checks that the target enforces these
+rules (CI runs it); see [`../../test/lab/`](../../test/lab/) for the M0 lab procedure and the
+smoke checks. Production composes simply omit the profile.
+
+**Coming from a lab with MinIO:** the `minio-data` volume is not used any more and its backups are
+not carried over. Replace the `MINIO_*` and `MC_*` lines of `.env` with the lab lines of
+`.env.example`, change the two rclone files as above, and start with an empty bucket.
+`docker compose --profile lab up -d --remove-orphans` removes the old containers.
 
 ## Rotating the gateway certificate
 
@@ -352,12 +352,12 @@ both empty in `config.example.json` (updates off, nothing offered):
 | `AGENT_PORT` | 8443 | agent API, public |
 | `ADMIN_BIND`, `ADMIN_PORT` | 127.0.0.1, 8080 | admin UI; rebind `ADMIN_BIND` to a mesh or VPN address (serve it over TLS: [above](#admin-ui-over-tls-on-a-mesh-address)); never the internet |
 | `GATEWAY_BIND`, `GATEWAY_PORT` | 0.0.0.0, 9443 | gateway, public (architecture DH18); lab hosts that have 9443 taken use 8000 |
-| `MINIO_BIND`, `MINIO_API_PORT`, `MINIO_CONSOLE_PORT` | 127.0.0.1, 9000, 9001 | lab only |
+| `LAB_S3_BIND`, `LAB_S3_PORT` | 127.0.0.1, 9000 | lab only |
 
 ## Upgrading
 
-`docker compose build --pull && docker compose up -d`. The lab MinIO is not upgraded: its two
-module versions are frozen at the last community release. Bump `RESTIC_VERSION` /
+`docker compose build --pull && docker compose up -d`. For the lab S3
+target, bump `VERSITY_VERSION` (its Dockerfile says where). Bump `RESTIC_VERSION` /
 `RESTIC_SHA256` and `RCLONE_VERSION` / `RCLONE_SHA256` together (the checksums come
 from the vendors' `SHA256SUMS`, linked in `.env.example`), and re-run L-APPEND-1.
 Pin base images by digest in production.
@@ -367,7 +367,7 @@ Read [`../../docs/upgrade-notes.md`](../../docs/upgrade-notes.md) first: for the
 
 `docker compose config` resolves variables and fails on a missing required one
 (`BUCKET` and the two checksums). The lab credentials default to empty so that a
-production `.env` without them still resolves; `minio-init` refuses to run with any of
+production `.env` without them still resolves; `s3-init` refuses to run with any of
 them empty. Without
 Docker, `go test ./internal/console/maintain/ -run Compose` checks the structure of
 `docker-compose.yml` and that every variable it references has an entry in `.env.example`.

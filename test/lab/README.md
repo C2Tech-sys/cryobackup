@@ -1,7 +1,7 @@
 # M0 lab procedure
 
 The M0 acceptance run (architecture §10.2): one device end to end, on a lab host you
-control, against a throw-away MinIO. This directory holds the scripts and notes for the
+control, against a throw-away S3 target. This directory holds the scripts and notes for the
 server side; the agent steps are in the agent's own documentation (ticket P1-T7) and the
 scripted end-to-end suite (`../e2e/`, ticket P1-T8) automates the whole list.
 
@@ -14,13 +14,14 @@ has it taken), `<windows-vm>` (the agent lab box).
 | --- | --- |
 | [`smoke-gateway.sh`](smoke-gateway.sh) | TLS, minimum TLS version, the `probe` login and authentication |
 | [`probe-password.py`](probe-password.py) | derives the probe password from the master key (key on stdin, never on a command line; python3) |
-| [`minio-lab.md`](minio-lab.md) | the bucket, users and policies `minio-init` creates, and how to inspect them |
+| [`s3-lab.md`](s3-lab.md) | the bucket, users and policy `s3-init` creates, and how to inspect them |
+| [`s3-rules.py`](s3-rules.py) | checks that the lab S3 target enforces the storage rules (python3; CI runs it) |
 | [`append-only.md`](append-only.md) | running L-APPEND-1 (`../../deploy/rclone/append-only-test.sh`) |
 
 ## 1. Prepare the host
 
 Docker Engine with Compose v2.20 or later; nothing else needs installing (restic and rclone
-are inside the images). Free ports for the agent API, the admin UI, the gateway and MinIO
+are inside the images). Free ports for the agent API, the admin UI, the gateway and the S3 target
 (`ss -ltn` first); nothing here uses 80 or 443.
 
 ```sh
@@ -41,8 +42,8 @@ awk '/^# =+ rclone\.gateway\.conf/{f=1;next} /^# =+ rclone\.admin\.conf/{f=0} f'
 awk '/^# =+ rclone\.admin\.conf/{f=1;next} /^# -+$/{f=0} f' rclone.conf.example > rclone.admin.conf
 ```
 
-In both files set `provider = Minio`, `endpoint = http://minio:9000`, delete the `region`
-line, and use the lab keys: `LAB_GATEWAY_ACCESS_KEY` / `LAB_GATEWAY_SECRET_KEY` in
+In both files set `provider = Other`, `endpoint = http://s3:9000` and `region = us-east-1`,
+and use the lab keys: `LAB_GATEWAY_ACCESS_KEY` / `LAB_GATEWAY_SECRET_KEY` in
 `[store]`, `LAB_ADMIN_ACCESS_KEY` / `LAB_ADMIN_SECRET_KEY` in `[admin]`. `chmod 0400` both and
 make uid 10001 the owner (`chown 10001:10001`).
 
@@ -65,13 +66,13 @@ chmod 0400 *.key && chown 10001:10001 *.key *.crt && cd ..
 ```sh
 cp config.example.json config.json       # edit public_url and gateway_url
 mkdir -p secrets && chown 10001:10001 secrets
-docker compose --profile lab build       # the lab MinIO is compiled from source: see minio-lab.md
+docker compose --profile lab build       # the lab S3 target is compiled from source: see s3-lab.md
 # one-off: database, master key, first owner account (secrets mounted writable for this run only;
 # exact flags: `cryo-console init --help`, ticket P1-T5)
 docker compose run --rm --no-deps -v "$PWD/secrets:/keys-rw" -e CRYO_MASTER_KEY_PATH=/keys-rw/master.key console init --config /config/config.json
 docker compose --profile lab up -d
-docker compose ps                        # console, gateway, maintenance, minio healthy; minio-init exited 0
-docker compose logs minio-init           # "done (bucket ..., users ...)"
+docker compose ps                        # console, gateway, maintenance, s3 healthy; s3-init exited 0
+docker compose logs s3-init              # "done (bucket ..., users ...)"
 ```
 
 Keep the offline copy of `secrets/master.key` that `init` asks for: losing it loses every
@@ -86,8 +87,8 @@ CACERT=tls/gateway.crt MASTER_KEY_FILE=secrets/master.key \
 
 All four checks must pass. `401` on the probe login means the htpasswd has not been loaded
 (the console writes it at start; check `docker compose logs console`); a `5xx` means the
-gateway cannot reach MinIO (check `rclone.gateway.conf`, `no_check_bucket = true`, the
-policy in [`minio-lab.md`](minio-lab.md)).
+gateway cannot reach the storage (check `rclone.gateway.conf`, `no_check_bucket = true`, the
+policy in [`s3-lab.md`](s3-lab.md)).
 
 Admin path liveness (from the host):
 
@@ -102,15 +103,13 @@ through an SSH tunnel or your management network) or with `cryo-console token`. 
 `<windows-vm>` install the agent with the token and `<console-name>:<AGENT_PORT>` (agent
 documentation, ticket P1-T7). Without any further click the device appears as
 PENDING_FIRST (the enrollment ran `init` through the admin path, which created its
-repository in the bucket: list it with `mc` inside the `minio` container, after
-`export MC_HOST_lab="http://$MINIO_ROOT_USER:$MINIO_ROOT_PASSWORD@127.0.0.1:9000"`, with
-`docker compose --profile lab exec -e MC_HOST_lab minio mc ls --recursive lab/<BUCKET>/<PREFIX>`;
-see [`minio-lab.md`](minio-lab.md)).
+repository in the bucket: `docker compose --profile lab exec s3 ls /data/buckets/<BUCKET>/<PREFIX>`; see
+[`s3-lab.md`](s3-lab.md)).
 
 ## 6. The M0 acceptance list (§10.2)
 
 1. The device appears as PENDING_FIRST after enrollment, with no further click.
-2. A 100 MB test tree backs up through the gateway to MinIO and the board turns green
+2. A 100 MB test tree backs up through the gateway to the lab bucket and the board turns green
    without operator action.
 3. Stopping the agent for longer than the unseen threshold turns the row red.
 4. **L-APPEND-1**: `restic forget` with the device credentials against the gateway fails

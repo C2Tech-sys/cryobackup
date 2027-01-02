@@ -361,11 +361,11 @@ func TestComposeStructure(t *testing.T) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	if strings.Join(names, ",") != "console,gateway,maintenance,minio,minio-init" {
+	if strings.Join(names, ",") != "console,gateway,maintenance,s3,s3-init" {
 		t.Fatalf("services = %v", names)
 	}
 	vols := asMap(t, doc["volumes"], "volumes")
-	for _, v := range []string{"db", "gateway-auth", "artifacts", "adminpath", "minio-data"} {
+	for _, v := range []string{"db", "gateway-auth", "artifacts", "adminpath", "s3-data"} {
 		if _, ok := vols[v]; !ok {
 			t.Errorf("volume %s is not declared", v)
 		}
@@ -393,7 +393,7 @@ func TestComposeStructure(t *testing.T) {
 	// profiles: only the lab services carry one
 	for _, n := range names {
 		p := asStrings(t, service(t, doc, n)["profiles"], n+" profiles")
-		lab := n == "minio" || n == "minio-init"
+		lab := n == "s3" || n == "s3-init"
 		if lab && (len(p) != 1 || p[0] != "lab") || !lab && len(p) != 0 {
 			t.Errorf("%s profiles = %v", n, p)
 		}
@@ -502,10 +502,10 @@ func TestComposeGatewayCommandIsArchitecture71(t *testing.T) {
 			t.Errorf("gateway mounts %q: the gateway must not reach the admin credential, the database or the master key", bad)
 		}
 	}
-	if m := asMap(t, gw["depends_on"], "gateway depends_on"); m["minio-init"] == nil {
-		t.Error("gateway does not wait for minio-init")
-	} else if mi := asMap(t, m["minio-init"], "depends_on.minio-init"); mi["required"] != "false" || mi["condition"] != "service_completed_successfully" {
-		t.Errorf("depends_on.minio-init = %v (it must be optional: production has no MinIO)", mi)
+	if m := asMap(t, gw["depends_on"], "gateway depends_on"); m["s3-init"] == nil {
+		t.Error("gateway does not wait for s3-init")
+	} else if mi := asMap(t, m["s3-init"], "depends_on.s3-init"); mi["required"] != "false" || mi["condition"] != "service_completed_successfully" {
+		t.Errorf("depends_on.s3-init = %v (it must be optional: production has no lab target)", mi)
 	}
 	if ports := strings.Join(asStrings(t, gw["ports"], "gateway ports"), " "); !strings.Contains(ports, "${GATEWAY_PORT:-9443}:${GATEWAY_PORT:-9443}") {
 		t.Errorf("gateway ports = %q", ports)
@@ -600,11 +600,11 @@ func TestComposeVariablesAreInEnvExample(t *testing.T) {
 			t.Errorf("%s in .env.example is not 64 lower-case hex digits", name)
 		}
 	}
-	// the minio-init script reads exactly the variables the compose service passes
-	script := readDeploy(t, "compose", "minio-init.sh")
-	for _, v := range []string{"MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD", "BUCKET", "LAB_GATEWAY_ACCESS_KEY", "LAB_GATEWAY_SECRET_KEY", "LAB_ADMIN_ACCESS_KEY", "LAB_ADMIN_SECRET_KEY"} {
+	// the s3-init script reads exactly the variables the compose service passes
+	script := readDeploy(t, "compose", "s3-init.sh")
+	for _, v := range []string{"LAB_ROOT_ACCESS_KEY", "LAB_ROOT_SECRET_KEY", "BUCKET", "LAB_GATEWAY_ACCESS_KEY", "LAB_GATEWAY_SECRET_KEY", "LAB_ADMIN_ACCESS_KEY", "LAB_ADMIN_SECRET_KEY"} {
 		if !strings.Contains(script, v) || !strings.Contains(src, v+":") {
-			t.Errorf("%s is not wired between docker-compose.yml and minio-init.sh", v)
+			t.Errorf("%s is not wired between docker-compose.yml and s3-init.sh", v)
 		}
 	}
 }
@@ -634,116 +634,100 @@ func TestDockerfilesVerifyChecksums(t *testing.T) {
 	}
 }
 
-// TestMinioLabIsBuiltFromPinnedModules pins the lab S3 target. MinIO publishes no images
-// or binaries any more (community edition: source only, repository archived), so the lab
-// builds minio and mc from the Go module proxy at two immutable pseudo-versions
-// (deploy/compose/minio.Dockerfile). The pseudo-versions must agree in the Dockerfile,
-// the compose defaults and .env.example, every compose build arg must be a Dockerfile
-// ARG, and nothing may point back at a registry image.
-func TestMinioLabIsBuiltFromPinnedModules(t *testing.T) {
-	const (
-		minioVer = "v0.0.0-20250907161309-07c3a429bfed" // RELEASE.2025-09-07T16-13-09Z
-		mcVer    = "v0.0.0-20250813083541-7394ce0dd2a8" // RELEASE.2025-08-13T08-35-41Z
-	)
+// TestLabS3IsBuiltFromAPinnedModule pins the lab S3 target (ADR 0049): Versity S3 Gateway,
+// built from the Go module proxy at one release that agrees in the Dockerfile, the compose
+// default and .env.example. Every compose build arg must be a Dockerfile ARG, and nothing may
+// point at a registry image. What the target does is checked by test/lab/s3-rules.py (CI).
+func TestLabS3IsBuiltFromAPinnedModule(t *testing.T) {
+	const version = "v1.12.0"
 	doc := loadCompose(t)
 	src := readDeploy(t, "compose", "docker-compose.yml")
 	envSrc := readDeploy(t, "compose", ".env.example")
-	dockerfile := readDeploy(t, "compose", "minio.Dockerfile")
+	dockerfile := readDeploy(t, "compose", "s3-lab.Dockerfile")
 
-	for _, bad := range []string{"quay.io", "docker.io", "MINIO_IMAGE", "MC_IMAGE"} {
+	for _, bad := range []string{"quay.io", "docker.io", "ghcr.io", "minio", "MINIO"} {
 		if strings.Contains(src, bad) || strings.Contains(envSrc, bad) {
-			t.Errorf("compose file or .env.example still references %q: the lab image is built, not pulled", bad)
+			t.Errorf("compose file or .env.example references %q: the lab image is Versity S3 Gateway, built, not pulled", bad)
 		}
 	}
 
-	mn := service(t, doc, "minio")
-	mi := service(t, doc, "minio-init")
-	const image = "${MINIO_LAB_IMAGE:-cryobackup/minio-lab}:${CRYO_VERSION:-dev}"
-	if mn["image"] != image {
-		t.Errorf("minio image = %v, want %s", mn["image"], image)
+	srv := service(t, doc, "s3")
+	ini := service(t, doc, "s3-init")
+	const image = "${S3_LAB_IMAGE:-cryobackup/s3-lab}:${CRYO_VERSION:-dev}"
+	if srv["image"] != image {
+		t.Errorf("s3 image = %v, want %s", srv["image"], image)
 	}
-	if mi["image"] != mn["image"] {
-		t.Errorf("minio-init image = %v: it must be the image minio builds (mc is in it)", mi["image"])
+	if ini["image"] != srv["image"] {
+		t.Errorf("s3-init image = %v: it must be the image s3 builds (versitygw and curl are in it)", ini["image"])
 	}
-	if _, ok := mi["build"]; ok {
-		t.Error("minio-init has its own build: it must reuse the minio image")
+	if _, ok := ini["build"]; ok {
+		t.Error("s3-init has its own build: it must reuse the s3 image")
 	}
 
-	build := asMap(t, mn["build"], "minio build")
-	if build["context"] != "." || build["dockerfile"] != "minio.Dockerfile" {
-		t.Errorf("minio build = %v", build)
+	build := asMap(t, srv["build"], "s3 build")
+	if build["context"] != "." || build["dockerfile"] != "s3-lab.Dockerfile" {
+		t.Errorf("s3 build = %v", build)
 	}
-	args := asMap(t, build["args"], "minio build args")
+	args := asMap(t, build["args"], "s3 build args")
 	wantArgs := map[string]string{
-		"GO_IMAGE":             "${GO_IMAGE:-golang:1.27.5-trixie}",
-		"RUNTIME_IMAGE":        "${RUNTIME_IMAGE:-debian:13.8-slim}",
-		"MINIO_MODULE_VERSION": "${MINIO_MODULE_VERSION:-" + minioVer + "}",
-		"MC_MODULE_VERSION":    "${MC_MODULE_VERSION:-" + mcVer + "}",
+		"GO_IMAGE":        "${GO_IMAGE:-golang:1.27.5-trixie}",
+		"RUNTIME_IMAGE":   "${RUNTIME_IMAGE:-debian:13.8-slim}",
+		"VERSITY_VERSION": "${VERSITY_VERSION:-" + version + "}",
 	}
 	if len(args) != len(wantArgs) {
-		t.Errorf("minio build args = %v", args)
+		t.Errorf("s3 build args = %v", args)
 	}
 	for k, want := range wantArgs {
 		if args[k] != want {
-			t.Errorf("minio build arg %s = %v, want %s", k, args[k], want)
+			t.Errorf("s3 build arg %s = %v, want %s", k, args[k], want)
 		}
 		if !regexp.MustCompile(`(?m)^ARG ` + k + `(=|$)`).MatchString(dockerfile) {
-			t.Errorf("minio.Dockerfile declares no ARG %s", k)
+			t.Errorf("s3-lab.Dockerfile declares no ARG %s", k)
 		}
 	}
-	for name, want := range map[string]string{"MINIO_MODULE_VERSION": minioVer, "MC_MODULE_VERSION": mcVer} {
-		if !regexp.MustCompile(`(?m)^` + name + `=` + regexp.QuoteMeta(want) + `$`).MatchString(envSrc) {
-			t.Errorf(".env.example does not pin %s=%s", name, want)
+	for name, body := range map[string]string{".env.example": envSrc, "s3-lab.Dockerfile": strings.ReplaceAll(dockerfile, "ARG VERSITY", "VERSITY")} {
+		if !regexp.MustCompile(`(?m)^VERSITY_VERSION=` + regexp.QuoteMeta(version) + `$`).MatchString(body) {
+			t.Errorf("%s does not pin VERSITY_VERSION=%s", name, version)
 		}
-		if !regexp.MustCompile(`(?m)^ARG ` + name + `=` + regexp.QuoteMeta(want) + `$`).MatchString(dockerfile) {
-			t.Errorf("minio.Dockerfile default for %s is not %s", name, want)
-		}
-	}
-	if !regexp.MustCompile(`(?m)^MINIO_LAB_IMAGE=cryobackup/minio-lab$`).MatchString(envSrc) {
-		t.Error(".env.example lacks MINIO_LAB_IMAGE=cryobackup/minio-lab")
 	}
 
-	// the Dockerfile builds both modules from source at the pinned versions, verified by the
-	// default checksum database, and runs as a non-root user
+	// built from source, verified by the default checksum database, run as a non-root user
 	for _, want := range []string{
 		"CGO_ENABLED=0",
-		`"github.com/minio/minio@${MINIO_MODULE_VERSION}"`,
-		`"github.com/minio/mc@${MC_MODULE_VERSION}"`,
+		`"github.com/versity/versitygw/cmd/versitygw@${VERSITY_VERSION}"`,
 		"USER 10002:10002",
 		"VOLUME /data",
-		"EXPOSE 9000 9001",
 		"ca-certificates",
 		"curl",
 	} {
 		if !strings.Contains(dockerfile, want) {
-			t.Errorf("minio.Dockerfile lacks %q", want)
+			t.Errorf("s3-lab.Dockerfile lacks %q", want)
 		}
 	}
 	for _, bad := range []string{":latest", "GONOSUMDB", "GONOSUMCHECK", "GOFLAGS=-insecure", "GOSUMDB=off", "GOINSECURE", "@latest"} {
 		if strings.Contains(dockerfile, bad) {
-			t.Errorf("minio.Dockerfile contains %q", bad)
+			t.Errorf("s3-lab.Dockerfile contains %q", bad)
 		}
 	}
 
-	// the liveness check is MinIO's documented endpoint, not `mc ready` (no alias is configured)
-	hc := strings.Join(asStrings(t, asMap(t, mn["healthcheck"], "minio healthcheck")["test"], "minio healthcheck.test"), " ")
-	if !strings.Contains(hc, "curl") || !strings.Contains(hc, "http://127.0.0.1:9000/minio/health/live") || strings.Contains(hc, "mc ") {
-		t.Errorf("minio healthcheck = %q", hc)
+	// Without --versioning-dir the server cannot keep old versions; every folder the command
+	// names must be one the image creates for the non-root user.
+	cmd := strings.Join(asStrings(t, srv["command"], "s3 command"), " ")
+	if cmd != "--port :9000 --health /healthz --iam-dir /data/iam --quiet posix --versioning-dir /data/versions /data/buckets" {
+		t.Errorf("s3 command = %q", cmd)
 	}
-
-	// --console-address is accepted by `minio server` at the pinned release (cmd/server-main.go),
-	// so the console mapping stays and must match the flag
-	cmd := strings.Join(asStrings(t, mn["command"], "minio command"), " ")
-	if cmd != "server /data --console-address :9001" {
-		t.Errorf("minio command = %q", cmd)
+	if !strings.Contains(dockerfile, "/data /data/buckets /data/versions /data/iam") {
+		t.Error("s3-lab.Dockerfile does not create the folders the s3 command uses")
 	}
-	if ports := strings.Join(asStrings(t, mn["ports"], "minio ports"), " "); !strings.Contains(ports, ":${MINIO_CONSOLE_PORT:-9001}:9001") {
-		t.Errorf("minio ports = %q", ports)
+	hc := strings.Join(asStrings(t, asMap(t, srv["healthcheck"], "s3 healthcheck")["test"], "s3 healthcheck.test"), " ")
+	if !strings.Contains(hc, "http://127.0.0.1:9000/healthz") {
+		t.Errorf("s3 healthcheck = %q", hc)
 	}
-
-	// minio-init keeps its script as the entrypoint
-	if got := strings.Join(asStrings(t, mi["entrypoint"], "minio-init entrypoint"), " "); got != "/bin/sh /minio-init.sh" {
-		t.Errorf("minio-init entrypoint = %q", got)
+	if ports := strings.Join(asStrings(t, srv["ports"], "s3 ports"), " "); ports != "${LAB_S3_BIND:-127.0.0.1}:${LAB_S3_PORT:-9000}:9000" {
+		t.Errorf("s3 ports = %q", ports)
+	}
+	if got := strings.Join(asStrings(t, ini["entrypoint"], "s3-init entrypoint"), " "); got != "/bin/sh /s3-init.sh" {
+		t.Errorf("s3-init entrypoint = %q", got)
 	}
 }
 
@@ -884,7 +868,7 @@ func TestShellScriptsParse(t *testing.T) {
 	}{
 		{"bash", []string{"..", "..", "..", "deploy", "rclone", "append-only-test.sh"}},
 		{"bash", []string{"..", "..", "..", "test", "lab", "smoke-gateway.sh"}},
-		{"sh", []string{"..", "..", "..", "deploy", "compose", "minio-init.sh"}},
+		{"sh", []string{"..", "..", "..", "deploy", "compose", "s3-init.sh"}},
 	} {
 		if _, err := exec.LookPath(tc.shell); err != nil {
 			t.Logf("%s not found: %s not syntax-checked", tc.shell, filepath.Base(tc.path[len(tc.path)-1]))
@@ -903,7 +887,7 @@ func TestShellScriptsParse(t *testing.T) {
 func TestNoSecretOnACommandLine(t *testing.T) {
 	scripts := map[string]string{
 		"append-only-test.sh": readDeploy(t, "rclone", "append-only-test.sh"),
-		"minio-init.sh":       readDeploy(t, "compose", "minio-init.sh"),
+		"s3-init.sh":          readDeploy(t, "compose", "s3-init.sh"),
 	}
 	b, err := os.ReadFile(filepath.Join("..", "..", "..", "test", "lab", "smoke-gateway.sh"))
 	if err != nil {
