@@ -178,7 +178,7 @@ func (s *Service) devPolicyView(p *auth.Principal, dev store.DeviceEffective, c 
 	if !v.CanEdit {
 		return v, nil
 	}
-	form := &OvForm{Action: "/ui/devices/" + dev.DeviceID + "/override", DiscardTo: "/devices/" + dev.DeviceID + "/policy", Zone: c.Zone, Flags: storedPathFlags(dev.Override) != nil}
+	form := &OvForm{Action: "/ui/devices/" + dev.DeviceID + "/override", DiscardTo: "/devices/" + dev.DeviceID + "/policy", Zone: c.Zone, Flags: len(storedUnlisted(dev.Override)) > 0}
 	if st != nil {
 		form.Reason, form.Expires, form.Dirty = st.reason, st.expiry, true
 		form.ReasonErr, form.ExpiresErr = st.errs["reason"], st.errs["expires_at"]
@@ -272,17 +272,17 @@ func (s *Service) deviceOverrideSet(w http.ResponseWriter, r *http.Request) {
 			s.devicePolicyPage(w, r, p, fleet, id, http.StatusBadRequest, st, "")
 			return
 		}
-		// Nothing ticked removes the override, unless it holds per-folder flags the page has no row to untick:
+		// Nothing ticked removes the override, unless it holds settings the page has no row to untick:
 		// then it is a save like any other (reason required) and only clear_all=1, which "Clear all overrides"
 		// sets, removes them too. Reason and expiry belong to an override that is kept; for one that goes they are not read.
-		if storedPathFlags(cur) == nil || vals.Get("clear_all") == "1" {
+		if len(storedUnlisted(cur)) == 0 || vals.Get("clear_all") == "1" {
 			s.clearOverride(w, r, p, id)
 			return
 		}
 	}
-	// Settings the page has no control for ride along: the per-folder flags of an override that still applies.
-	if flags := storedPathFlags(cur); flags != nil {
-		setPath(patch, pathFlagsKey, flags)
+	// Settings the page has no control for ride along, from an override that still applies.
+	for path, v := range storedUnlisted(cur) {
+		setPath(patch, path, v)
 	}
 	if st.reason == "" {
 		st.errs["reason"] = "Say why this device differs from its policy."
@@ -320,9 +320,10 @@ func (s *Service) deviceOverrideSet(w http.ResponseWriter, r *http.Request) {
 	s.devicePolicyPage(w, r, p, fleet, id, http.StatusBadRequest, st, "")
 }
 
-// storedPathFlags is selection.path_flags of an override that still applies, nil for none. The page shows
-// them as a row with no button; a save that rebuilt the patch from the ticked rows alone would drop them.
-func storedPathFlags(o *store.DeviceOverride) any {
+// storedUnlisted holds the parts of an override that still applies for which the page has no control, by
+// document path: selection.path_flags and the start conditions. The page shows them as rows with no button;
+// a save that rebuilt the patch from the ticked rows alone would drop them. Empty for none.
+func storedUnlisted(o *store.DeviceOverride) map[string]any {
 	if o == nil || o.Expired {
 		return nil
 	}
@@ -330,8 +331,14 @@ func storedPathFlags(o *store.DeviceOverride) any {
 	if json.Unmarshal(o.Patch, &patch) != nil {
 		return nil
 	}
-	sel, _ := patch["selection"].(map[string]any)
-	return sel["path_flags"] // nil when absent
+	out := map[string]any{}
+	if sel, _ := patch["selection"].(map[string]any); sel["path_flags"] != nil {
+		out[pathFlagsKey] = sel["path_flags"]
+	}
+	if c, _ := patch[conditionsKey].(map[string]any); len(c) > 0 {
+		out[conditionsKey] = c
+	}
+	return out
 }
 
 // clearOverride removes the device's override with one audit row and goes back to the page.

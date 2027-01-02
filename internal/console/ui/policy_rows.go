@@ -21,8 +21,6 @@ const notSet = "not set"
 
 // sentinelWords name the numbers that are not quantities, each from the field's own help text.
 var sentinelWords = map[string]map[float64]string{
-	"conditions.battery_floor_pct":             {0: "No floor"},
-	"conditions.run_anyway_after_minutes":      {0: "Never: conditions may delay a run forever"},
 	"throttle.memory_limit_mib":                {0: "Automatic, from the machine's memory", -1: "No cap"},
 	"throttle.gateway_down_grace_minutes":      {0: "Default (15 minutes)"},
 	"sla.seed_extension_hours":                 {0: "Off"},
@@ -585,6 +583,9 @@ func buildRows(dev store.DeviceEffective, st *ovFormState, canEdit bool) ([]PolR
 		if _, ok := unitFor(f.Path); ok || (f.Path == pathFlagsKey && f.Value == "{}") {
 			continue
 		}
+		if isCondition(f.Path) && f.Source != store.SourceOverride {
+			continue // no agent acts on it: only an override, which someone must be able to see and clear, is shown
+		}
 		k := rowKey(f.Path)
 		if _, seen := extra[k]; !seen {
 			keys = append(keys, k)
@@ -605,6 +606,9 @@ func buildRows(dev store.DeviceEffective, st *ovFormState, canEdit bool) ([]PolR
 			r.Words = fmtValue(k, extra[k][0].Value)
 		}
 		secKey, _, _ := strings.Cut(k, ".")
+		if secKey == conditionsKey {
+			secKey = "schedule" // what they would delay
+		}
 		i, ok := at[secKey]
 		if !ok {
 			i = len(out) - 1

@@ -330,6 +330,9 @@ func repairView(plan *repairPlan) *PolRepair {
 		if k := fieldKeyFor(it.Path); k != "" {
 			item.Label, item.Anchor = labelOf(k), fieldID(k)
 		}
+		if isCondition(it.Path) {
+			item.Anchor = "pol-identity" // the editor draws no such section
+		}
 		if it.Path == "" {
 			item.Section, item.Label, item.Anchor = "Policy", "Combination", "pol-identity"
 		}

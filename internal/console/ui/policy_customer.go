@@ -46,6 +46,9 @@ func effGroups(fields []store.EffectiveField, policyText string) []EffGroup {
 		if f.Value == "{}" {
 			continue // an empty map (no per-folder flags) says nothing
 		}
+		if isCondition(f.Path) && f.Source != store.SourceOverride {
+			continue // no agent acts on it
+		}
 		byPath[f.Path] = f
 		paths = append(paths, f.Path)
 	}

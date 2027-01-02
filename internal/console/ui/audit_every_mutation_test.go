@@ -581,7 +581,7 @@ func uiMutationCases() map[string]uiMutation {
 				e.login()
 				form := e.editorForm(e.policyByName("Default").ID)
 				form.Set("name", "Audit UI Template")
-				form.Set("f.conditions.battery_floor_pct", "30")
+				form.Set("f.schedule.startup_delay_s", "30")
 				return func() (*http.Response, string) { return e.post("/ui/policies", form, false) }
 			},
 		},
